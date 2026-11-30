@@ -4,17 +4,18 @@
   "source": "小说第34章舰船数值表",
   "base": { "crew": 200, "mainGun": 40, "subGun": 20, "defense": 40 },
   "combat": {
-    "maxSpeed": 28,
-    "turnRate": 32,
-    "hullRadiusKm": 0.27,
+    "maxSpeed": 2.8,
+    "turnRate": 3.2,
+    "hullRadiusKm": 0.81,
+    "shieldRadiusKm": 1.8,
     "maneuver": {
-      "maxThrustKmS2": 3.5,
-      "yawRateDps": 32,
-      "pitchRateDps": 19,
-      "rollRateDps": 58,
-      "yawAccelDps2": 128,
-      "pitchAccelDps2": 76,
-      "rollAccelDps2": 230
+      "maxThrustKmS2": 0.35,
+      "yawRateDps": 3.2,
+      "pitchRateDps": 1.9,
+      "rollRateDps": 5.8,
+      "yawAccelDps2": 12.8,
+      "pitchAccelDps2": 7.6,
+      "rollAccelDps2": 23
     },
     "maxSpreadDeg": 1.0,
     "power": {
@@ -25,15 +26,15 @@
       "weaponDrainPerShot": 1.5,
       "restartFraction": 0.2
     },
-    "gunRange": 240,
-    "shellVelocity": 260,
+    "gunRange": 2400,
+    "shellVelocity": 780,
     "reloadSeconds": 4.5,
     "gunDamage": 40,
     "accuracy": 0.88,
     "turrets": [
-      { "id": "bow.l", "mount": { "right": 0.09, "up": 0.04, "forward": 0.20 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
-      { "id": "bow.r", "mount": { "right": -0.09, "up": 0.04, "forward": 0.20 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
-      { "id": "stern", "mount": { "right": 0, "up": 0.03, "forward": -0.20 }, "yawCenter": 180, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 }
+      { "id": "bow.l", "mount": { "right": 0.27, "up": 0.12, "forward": 0.6 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
+      { "id": "bow.r", "mount": { "right": -0.27, "up": 0.12, "forward": 0.6 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
+      { "id": "stern", "mount": { "right": 0, "up": 0.09, "forward": -0.6 }, "yawCenter": 180, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 }
     ],
     "armor": { "beamDr": 0.20, "kineticDr": 0.35 },
     "shield": {

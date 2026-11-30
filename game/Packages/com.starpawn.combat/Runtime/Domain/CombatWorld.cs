@@ -14,7 +14,7 @@ namespace StarPawn.Combat.Domain
         public BattleStartSpec Spec;
         public SimClock Clock;
         /// <summary>
-        /// 全场唯一随机源。消费顺序固定，否则同 seed 结果会分叉。
+        /// 战斗随机源（武器散布等）。地形使用独立序列，消费顺序固定以保持可复现。
         /// 默认给一个 seed=0 的实例而不是留 null：手工构造世界（测试、灰盒探针）常常不走
         /// CombatRuntime.Initialize，只要有人开一枪就会在散布里 NRE。正式开战由 Initialize 按种子覆盖。
         /// </summary>
@@ -55,7 +55,7 @@ namespace StarPawn.Combat.Domain
         /// 记一条事件。shot 只为 Fire 事件准备：结构化载荷与 Detail 文案并行，
         /// 表现层读前者、副官提示读后者，两边不用互相猜。
         /// </summary>
-        public void Emit(string kind, EntityId source, EntityId target, string detail, TurretShot shot = null)
+        public void Emit(string kind, EntityId source, EntityId target, string detail, TurretShot shot = null, Vec3? hitPosition = null)
         {
             Events.Add(new BattleEvent
             {
@@ -64,6 +64,7 @@ namespace StarPawn.Combat.Domain
                 TargetId = target,
                 At = Clock,
                 Detail = detail,
+                HitPosition = hitPosition,
                 Shot = shot
             });
         }

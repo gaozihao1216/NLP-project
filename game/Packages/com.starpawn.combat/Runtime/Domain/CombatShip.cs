@@ -91,6 +91,69 @@ namespace StarPawn.Combat.Domain
         /// <summary>飞控开关。关掉后退化为纯牛顿：角速度不再被反喷衰减。</summary>
         public bool FlightAssist = true;
 
+        // 飞行辅助：玩家可切换的自主飞行辅助（自动对齐速度方向 / 自动制动）。
+        // **与上面的 FlightAssist 不是一回事**——那个是飞控阻尼（关掉就没有反喷），
+        // 这个是有阶段、有结束原因的独立辅助模式。状态机见 Systems/AssistSystem.cs。
+        /// <summary>当前辅助模式。Off 表示没有辅助在运行。</summary>
+        public AssistMode AssistMode = AssistMode.Off;
+        /// <summary>当前辅助阶段。与 AssistMode 成对，不会出现互相矛盾的状态。</summary>
+        public AssistStage AssistStage = AssistStage.Idle;
+        /// <summary>辅助结束原因。只在辅助停下来之后才有意义。</summary>
+        public AssistEndReason AssistEndReason = AssistEndReason.None;
+        public long AssistResultVersion;
+
+        // 自动朝向（飞行辅助用的共用转向能力）：辅助接管时给出目标方向与目标角速度。
+        // **与 FlightAssist 无关**——那个是飞控阻尼开关，这里是辅助自己的转向意图。
+        /// <summary>自动朝向是否接管本舰姿态轴。为 true 时姿态由 AssistTargetRate 决定。</summary>
+        public bool AssistHeadingActive;
+        /// <summary>自动朝向的世界目标方向：舰首要指向它。长度为零表示无效方向（不转）。</summary>
+        public Vec3 AssistTargetDir;
+        /// <summary>自动朝向算出的目标角速度（本体坐标，度/秒）。由 AssistSystem 每 tick 写入。</summary>
+        public Vec3 AssistTargetRate;
+        /// <summary>
+        /// 本 tick 真正生效的操舵输入（归一化）。由 MovementSystem.ResolveAppliedInput 合成，
+        /// **能源计费与运动积分读的是同一份**——否则会出现「转了没扣电」或「扣了电没转」。
+        /// </summary>
+        public Vec3 AppliedAngularInput;
+
+        // 分队导航（Systems/NavigationSystem.cs）。寻址单位是分队，执行者是主舰；
+        // 副舰跑编队保持（目标点 = 主舰位置 + 冻结偏移）。状态口径与 Assist* 一致：
+        // Stage 描述「正在做什么」，EndReason 描述「最近一次为什么结束」。
+        /// <summary>是否有导航任务在身。主舰=分队导航执行中；副舰=编队保持中（常态行为）。</summary>
+        public bool NavActive;
+        /// <summary>本舰目标点（世界坐标 km）。</summary>
+        public Vec3 NavTargetKm;
+        /// <summary>导航阶段。</summary>
+        public NavStage NavStage = NavStage.None;
+        /// <summary>导航结束原因。只在导航停下来之后才有意义。</summary>
+        public NavEndReason NavEndReason = NavEndReason.None;
+        public long NavResultVersion;
+        /// <summary>
+        /// 副舰相对主舰的编队偏移（世界坐标 km），**出场布阵时快照、整场冻结**。
+        /// 将来战略层的分队准备落地后，编队偏移由那边下发，战斗侧只读这里。
+        /// </summary>
+        public Vec3 NavFormationOffsetKm;
+        /// <summary>本舰在分队里的角色：false=主舰（执行到达链），true=副舰（编队保持）。</summary>
+        public bool NavIsEscort;
+
+        // —— 陨石避让（导航层的一部分，主舰与副舰共用同一套逻辑）——
+        /// <summary>
+        /// 绕行航点激活中：本 tick 的追踪目标暂时换成 <see cref="NavAvoidWaypointKm"/>，
+        /// 「本舰位置 → 原目标」路线重新无阻且离石足够远后自动解除。
+        /// </summary>
+        public bool NavAvoidActive;
+        /// <summary>绕行航点（世界坐标 km）：位于膨胀陨石球面外侧的通过点。</summary>
+        public Vec3 NavAvoidWaypointKm;
+        /// <summary>
+        /// 当前绕行侧（+1/-1）。一旦选定就保持（即使绕行已解除也不复位）——
+        /// 同一块石头反复触发时不会每帧左右横跳。
+        /// </summary>
+        public int NavAvoidSide;
+        /// <summary>正在绕开的陨石。石头被炮火削没（IsAlive=false）后自动解除绕行。</summary>
+        public EntityId NavAvoidObstacleId;
+        /// <summary>本 tick 被陨石挡住（两个绕行侧都通不过）：减速等待并向上反馈。</summary>
+        public bool NavBlocked;
+
         // 生存
         public float Hull;
 
@@ -189,6 +252,45 @@ namespace StarPawn.Combat.Domain
             ReloadScale = 1f;
             TurretsLoaded = n;
             TurretsInArc = 0;
+        }
+
+        /// <summary>
+        /// 重置辅助状态。新舰开局与战斗重新初始化都走这里：
+        /// 上一局的模式、阶段与结束原因都不该留在新一局里。
+        /// </summary>
+        public void ResetAssistState()
+        {
+            AssistMode = AssistMode.Off;
+            AssistStage = AssistStage.Idle;
+            AssistEndReason = AssistEndReason.None;
+            AssistResultVersion = 0;
+        }
+
+        /// <summary>
+        /// 重置导航状态（编队偏移除外——它在 Initialize 布阵时快照，与编成绑定）。
+        /// </summary>
+        public void ResetNavState()
+        {
+            NavActive = false;
+            NavTargetKm = Vec3.Zero;
+            NavStage = NavStage.None;
+            NavEndReason = NavEndReason.None;
+            NavResultVersion = 0;
+            NavIsEscort = false;
+        }
+
+        /// <summary>结束导航并写明原因：清任务、清推力与自动朝向、递增版本号。</summary>
+        public void EndNav(NavEndReason reason)
+        {
+            NavActive = false;
+            NavTargetKm = Vec3.Zero;
+            NavStage = NavStage.None;
+            NavEndReason = reason;
+            NavResultVersion++;
+            ThrustSetpoint = 0f;
+            AssistHeadingActive = false;
+            AssistTargetDir = Vec3.Zero;
+            AssistTargetRate = Vec3.Zero;
         }
 
         /// <summary>结算后的完整度必须保留小数，不能把「擦伤」写成满血或击沉。</summary>

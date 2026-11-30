@@ -4,17 +4,18 @@
   "source": "小说第34章舰船数值表",
   "base": { "crew": 1200, "mainGun": 100, "subGun": 60, "defense": 100 },
   "combat": {
-    "maxSpeed": 20,
-    "turnRate": 20,
-    "hullRadiusKm": 0.37,
+    "maxSpeed": 2,
+    "turnRate": 2,
+    "hullRadiusKm": 1.11,
+    "shieldRadiusKm": 1.8,
     "maneuver": {
-      "maxThrustKmS2": 2.5,
-      "yawRateDps": 20,
-      "pitchRateDps": 12,
-      "rollRateDps": 36,
-      "yawAccelDps2": 80,
-      "pitchAccelDps2": 48,
-      "rollAccelDps2": 144
+      "maxThrustKmS2": 0.25,
+      "yawRateDps": 2,
+      "pitchRateDps": 1.2,
+      "rollRateDps": 3.6,
+      "yawAccelDps2": 8,
+      "pitchAccelDps2": 4.8,
+      "rollAccelDps2": 14.4
     },
     "maxSpreadDeg": 1.0,
     "power": {
@@ -25,16 +26,16 @@
       "weaponDrainPerShot": 1.75,
       "restartFraction": 0.18
     },
-    "gunRange": 320,
-    "shellVelocity": 300,
+    "gunRange": 3200,
+    "shellVelocity": 900,
     "reloadSeconds": 6.0,
     "gunDamage": 100,
     "accuracy": 0.92,
     "turrets": [
-      { "id": "bow.l", "mount": { "right": 0.13, "up": 0.05, "forward": 0.27 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "bow.r", "mount": { "right": -0.13, "up": 0.05, "forward": 0.27 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "stern.l", "mount": { "right": 0.11, "up": 0.03, "forward": -0.27 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "stern.r", "mount": { "right": -0.11, "up": 0.03, "forward": -0.27 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 }
+      { "id": "bow.l", "mount": { "right": 0.39, "up": 0.15, "forward": 0.81 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
+      { "id": "bow.r", "mount": { "right": -0.39, "up": 0.15, "forward": 0.81 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
+      { "id": "stern.l", "mount": { "right": 0.33, "up": 0.09, "forward": -0.81 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
+      { "id": "stern.r", "mount": { "right": -0.33, "up": 0.09, "forward": -0.81 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 }
     ],
     "armor": { "beamDr": 0.20, "kineticDr": 0.35 },
     "shield": {

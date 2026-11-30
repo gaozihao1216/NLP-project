@@ -41,7 +41,7 @@ namespace StarPawn.Combat.Domain.Systems
         /// 由调用方按弹道算好——结算层不猜方向。
         /// </summary>
         public static HitOutcome ResolveHit(CombatWorld w, CombatShip target, EntityId source,
-            DamageChannel channel, float amount, Vec3 incomingDir)
+            DamageChannel channel, float amount, Vec3 incomingDir, Vec3? hitPosition = null)
         {
             if (target == null || !target.IsAlive || target.Stats == null || amount <= 0f)
                 return new HitOutcome(ShieldFace.Front, 0f, 0f, 0f, 0f, false, false);
@@ -89,7 +89,7 @@ namespace StarPawn.Combat.Domain.Systems
 
             if (destroyed)
             {
-                w.Emit("Destroyed", source, target.Id, "击沉");
+                w.Emit("Destroyed", source, target.Id, "击沉", hitPosition: hitPosition);
             }
             else
             {
@@ -100,7 +100,7 @@ namespace StarPawn.Combat.Domain.Systems
                     " 装甲挡 " + drA.ToString("0.00") +
                     " 入舰体 " + passed.ToString("0") +
                     " 舰体 " + target.Health01.ToString("0.00") +
-                    " 池 " + target.Buffer01.ToString("0.00"));
+                    " 池 " + target.Buffer01.ToString("0.00"), hitPosition: hitPosition);
             }
 
             return new HitOutcome(face, drS, drA, absorbed, passed, broke, destroyed);

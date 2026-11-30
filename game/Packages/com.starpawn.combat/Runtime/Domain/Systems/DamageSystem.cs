@@ -33,7 +33,7 @@ namespace StarPawn.Combat.Domain.Systems
                     if (!rock.IsAlive) continue;
                     Vec3 a = shell.PrevPos - rock.Pos;
                     Vec3 b = shell.Pos - rock.Pos;
-                    if (SegmentSphere(a, b, rock.RadiusKm, out float t) && t < bestT)
+                    if (SimGeometry.SegmentSphere(a, b, rock.RadiusKm, out float t) && t < bestT)
                     {
                         bestT = t;
                         hitRock = rock;
@@ -48,7 +48,13 @@ namespace StarPawn.Combat.Domain.Systems
                     if (!ship.IsAlive || ship.IsAlly == shell.FromAlly) continue;
                     Vec3 a = shell.PrevPos - ship.PrevPos;
                     Vec3 b = shell.Pos - ship.Pos;
-                    if (SegmentSphere(a, b, ship.RadiusKm, out float t) && t < bestT)
+                    Vec3 relativeVelocity = shell.Vel - ship.Velocity;
+                    Vec3 incoming = relativeVelocity.SqrLength > 1e-8f
+                        ? -relativeVelocity.Normalized : Vec3.Up;
+                    bool shieldActive = !ship.ShieldBroken && ship.Energy > 0f &&
+                        ShieldSystem.EffectiveDr(w, ship, ShieldSystem.FaceOf(ship, incoming)) > 0f;
+                    float radius = shieldActive ? ship.Stats.ShieldRadiusKm : ship.RadiusKm;
+                    if (SimGeometry.SegmentSphere(a, b, radius, out float t) && t < bestT)
                     {
                         bestT = t;
                         hitShip = ship;
@@ -76,7 +82,8 @@ namespace StarPawn.Combat.Domain.Systems
                         : (shell.PrevPos - hitShip.Pos).Normalized;
 
                     DamageResolver.ResolveHit(w, hitShip, shell.OwnerId,
-                        shell.Channel, shell.Damage, incoming);
+                        shell.Channel, shell.Damage, incoming,
+                        shell.PrevPos + (shell.Pos - shell.PrevPos) * bestT);
                 }
             }
 
@@ -85,38 +92,6 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Shells.Count; i++)
                 if (w.Shells[i].Alive) w.Shells[write++] = w.Shells[i];
             if (write < w.Shells.Count) w.Shells.RemoveRange(write, w.Shells.Count - write);
-        }
-
-        /// <summary>
-        /// 线段 a→b 与以原点为心、半径 r 的球是否相交，返回最早的进入参数 t∈[0,1]。
-        /// 起点已在球内按 t=0 处理。
-        /// </summary>
-        public static bool SegmentSphere(Vec3 a, Vec3 b, float r, out float t)
-        {
-            t = 0f;
-            Vec3 d = b - a;
-            float A = Vec3.Dot(d, d);
-            float C = Vec3.Dot(a, a) - r * r;
-
-            if (A < 1e-12f)
-            {
-                if (C > 0f) return false;
-                t = 0f;
-                return true;
-            }
-
-            float B = 2f * Vec3.Dot(a, d);
-            float disc = B * B - 4f * A * C;
-            if (disc < 0f) return false;
-
-            float sqrt = (float)Math.Sqrt(disc);
-            float t1 = (-B - sqrt) / (2f * A);
-            if (t1 >= 0f && t1 <= 1f) { t = t1; return true; }
-
-            float t2 = (-B + sqrt) / (2f * A);
-            if (t2 >= 0f && t2 <= 1f) { t = 0f; return true; }   // 起点在球内
-
-            return false;
         }
     }
 }

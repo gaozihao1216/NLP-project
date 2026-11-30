@@ -30,12 +30,12 @@ namespace StarPawn.Bootstrap
         /// 不传路径才走内置镜像，那是显式选择（编辑器里还没有内容、纯演示）。
         /// </para>
         /// </summary>
-        public static CampaignFacade Create(bool highCommandCoversSupply = true, string contentRoot = null)
+        public static CampaignFacade Create(bool highCommandCoversSupply = true, string contentRoot = null, bool demoSquads = false)
         {
             var services = new GameServices
             {
                 Navigation = new FakeNavigationService(new EntityId("sys.kaila")),
-                Fleet = new FakeFleetService(),
+                Fleet = new FakeFleetService(demoSquads),
                 Economy = new FakeEconomyService(highCommandCoversSupply),
                 Progression = new FakeProgressionService(),
                 Relations = new FakeRelationsService(),

@@ -25,14 +25,12 @@ namespace StarPawn.Combat.Domain.Systems
 
             if (enemies == 0)
             {
-                w.Phase = BattlePhase.Victory;
-                w.Emit("Victory", default(EntityId), default(EntityId), "敌方编队被击溃");
+                EndPhase(w, BattlePhase.Victory, default(EntityId), "敌方编队被击溃");
                 return;
             }
             if (allies == 0)
             {
-                w.Phase = BattlePhase.Defeat;
-                w.Emit("Defeat", default(EntityId), default(EntityId), "我方编队全灭");
+                EndPhase(w, BattlePhase.Defeat, default(EntityId), "我方编队全灭");
                 return;
             }
 
@@ -41,8 +39,7 @@ namespace StarPawn.Combat.Domain.Systems
                 var target = w.FindShip(obj.TargetId);
                 if (target != null && !target.IsAlive)
                 {
-                    w.Phase = BattlePhase.Defeat;
-                    w.Emit("Defeat", default(EntityId), target.Id, "护卫目标被击沉");
+                    EndPhase(w, BattlePhase.Defeat, target.Id, "护卫目标被击沉");
                     return;
                 }
             }
@@ -50,10 +47,24 @@ namespace StarPawn.Combat.Domain.Systems
             if (obj != null && obj.TimeLimitSeconds > 0f && w.Clock.Seconds >= obj.TimeLimitSeconds)
             {
                 // 限时任务超时：Survive 判达成，其余判失败。
-                w.Phase = kind == "Survive" ? BattlePhase.Victory : BattlePhase.Defeat;
-                w.Emit(w.Phase == BattlePhase.Victory ? "Victory" : "Defeat",
-                    default(EntityId), default(EntityId), "到达时限");
+                EndPhase(w, kind == "Survive" ? BattlePhase.Victory : BattlePhase.Defeat,
+                    default(EntityId), "到达时限");
             }
+        }
+
+        /// <summary>
+        /// 结束战斗：置阶段、发事件、清掉所有活动中的飞行辅助。
+        ///
+        /// 战斗一结束，辅助就没有意义了——留着会让快照显示「还在对齐中」，与实际不符。
+        /// 结束原因记成「战斗结束」，与「舰船被击沉」区分开。
+        /// </summary>
+        private static void EndPhase(CombatWorld w, BattlePhase phase, EntityId target, string detail)
+        {
+            w.Phase = phase;
+            w.Emit(phase == BattlePhase.Victory ? "Victory" : "Defeat",
+                default(EntityId), target, detail);
+            AssistSystem.ClearForBattleEnd(w);
+            NavigationSystem.ClearForBattleEnd(w);
         }
 
         public static BattleResult BuildResult(CombatWorld w)

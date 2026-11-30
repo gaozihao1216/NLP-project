@@ -66,6 +66,8 @@ namespace StarPawn.Combat.Content
             float accuracy = (float)combat.Unit("accuracy");
             float maxSpread = (float)combat.OptNonNeg("maxSpreadDeg", ResolvedShipStats.DefaultMaxSpreadDeg);
             float hullRadius = (float)combat.OptPositive("hullRadiusKm", ResolvedShipStats.HullRadiusKmFromHull(hp));
+            float shieldRadius = (float)combat.OptPositive("shieldRadiusKm", hullRadius);
+            if (shieldRadius < hullRadius) log.Add(id + ": 护盾半径不能小于舰体半径");
 
             // ---- 机动 ----
             Node man;
@@ -203,7 +205,8 @@ namespace StarPawn.Combat.Content
                 armor: armor,
                 shield: shield,
                 overload: overload,
-                turrets: turretList != null ? turretList.ToArray() : null);
+                turrets: turretList != null ? turretList.ToArray() : null,
+                shieldRadiusKm: shieldRadius);
 
             errors = new string[0];
             return true;

@@ -35,7 +35,10 @@ namespace StarPawn.Combat.Domain
             foreach (var e in spec.Allies) if (e.IsLaunchable) w.Ships.Add(MakeShip(e, true));
             foreach (var e in spec.Enemies) if (e.IsLaunchable) w.Ships.Add(MakeShip(e, false));
 
-            SpawnAsteroids(w, spec);
+            AsteroidFieldGenerator.Generate(w, spec);
+
+            // 编队偏移在布阵后快照：副舰记下相对本分队主舰的位置，整场冻结。
+            NavigationSystem.CaptureFormation(w);
 
             _w = w;
             _result = null;
@@ -66,33 +69,12 @@ namespace StarPawn.Combat.Domain
             };
             // 炮座状态（装填计时 + 逐座瞄准）由 ResetTurrets 按属性里的炮座表建；开局全部已装填。
             s.ResetTurrets();
+            // 飞行辅助：每场战斗都从 Off/未运行/无原因开始，上一局的残留不许带进来。
+            s.ResetAssistState();
+            // 导航状态同口径清零（编队偏移由 Initialize 里的 CaptureFormation 快照）。
+            s.ResetNavState();
             s.PrevPos = s.Pos;
             return s;
-        }
-
-        /// <summary>陨石只在有小行星带的地图生成；位置由 seed 决定，存档只存 seed。</summary>
-        private static void SpawnAsteroids(CombatWorld w, BattleStartSpec spec)
-        {
-            bool hasBelt = spec.BattlefieldLayout != null &&
-                spec.BattlefieldLayout.IndexOf("asteroid", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!hasBelt) return;
-
-            for (int i = 0; i < 12; i++)
-            {
-                float radius = 2f + w.Rng.NextFloat() * 4f;
-                var rock = new Obstacle
-                {
-                    Id = new EntityId(w.NextObstacleId()),
-                    Pos = new Vec3(
-                        120f + w.Rng.NextFloat() * 180f,
-                        -90f + w.Rng.NextFloat() * 180f,
-                        -90f + w.Rng.NextFloat() * 180f),
-                    RadiusKm = radius,
-                    InitialHull = Obstacle.HullForRadius(radius)
-                };
-                rock.Hull = rock.InitialHull;
-                w.Rocks.Add(rock);
-            }
         }
 
         public CommandResult Submit(CombatCommand command)
@@ -144,6 +126,40 @@ namespace StarPawn.Combat.Domain
                 if (_w.FindShip(command.ShipId) == null)
                     return CommandResult.Fail("NO_SUCH_SHIP", "没有该舰: " + command.ShipId);
             }
+            else if (command is AssistCommand assist)
+            {
+                // 飞行辅助命令。检查顺序与其它命令一致：先认船，再看船还能不能接受命令，
+                // 最后才看模式本身合不合法。
+                if (assist.ShipId.IsEmpty)
+                    return CommandResult.Fail("BAD_SHIP_ID", "辅助命令缺少舰船 ID");
+                var ship = _w.FindShip(assist.ShipId);
+                if (ship == null)
+                    return CommandResult.Fail("NO_SUCH_SHIP", "没有该舰: " + assist.ShipId);
+                if (!ship.IsAlive)
+                    return CommandResult.Fail("SHIP_DEAD", "舰船已被击沉: " + assist.ShipId);
+                // 非法枚举值直接拒绝，不静默当成 Off——那会让玩家以为辅助开上了。
+                if (!BattleRules.IsValidAssistMode(assist.Mode))
+                    return CommandResult.Fail("BAD_ASSIST_MODE", "未知的辅助模式: " + (int)assist.Mode);
+            }
+            else if (command is SquadNavigationCommand navCmd)
+            {
+                // 分队导航：分队存在、有存活主舰、目标坐标合法。主舰是唯一的到达执行者。
+                var flagship = FindSquadFlagship(navCmd.SquadIndex);
+                if (flagship == null)
+                    return CommandResult.Fail("NAV_NO_SUCH_SQUAD",
+                        "分队 " + navCmd.SquadIndex + " 不存在、无存活成员或没有存活主舰");
+                var targetCheck = BattleRules.ValidateNavTarget(
+                    navCmd.TargetX, navCmd.TargetY, navCmd.TargetZ,
+                    _w.Spec.BattlefieldCenterKm, _w.Spec.BattlefieldRadiusKm);
+                if (!targetCheck.Success) return targetCheck;
+            }
+            else if (command is SquadCancelNavigationCommand cancelCmd)
+            {
+                if (cancelCmd.SquadIndex < 0 || cancelCmd.SquadIndex >= BattleRules.MaxSquads)
+                    return CommandResult.Fail("NAV_NO_SUCH_SQUAD",
+                        "分队序号越界: " + cancelCmd.SquadIndex);
+                // 没有任务时取消是空操作，与 AssistCommand.Off 同口径，不报错。
+            }
             else
             {
                 return CommandResult.Fail("UNSUPPORTED_COMMAND", "暂不支持该命令: " + command.GetType().Name);
@@ -171,6 +187,26 @@ namespace StarPawn.Combat.Domain
             ApplyPendingCommands();
             SimpleEnemyController.Step(_w);
 
+            // 2b. 飞行辅助系统的接入点。
+            //     位置必须在「玩家与 AI 意图都收齐之后、能源结算之前」：
+            //       · 排在意图之后，辅助才知道玩家的操舵与 AI 的意图，不会各写各的；
+            //       · 排在能源之前，辅助生成的转向与推力才会被能源系统看见并计费——
+            //         排到能源之后，辅助就等于白用（这正是 AI 意图曾经踩过的坑）。
+            //     本步 AssistSystem.Step 按模式给出目标方向、目标角速度与推力档位：
+            //     AlignVelocity 压零推力只转姿态，Brake 先转向反速度方向再正向减速。
+            AssistSystem.Step(_w, dt);
+
+            // 2b'. 分队导航：紧跟辅助之后。对有任务的舰先 ApplyMode(Off) 结束辅助，
+            //     再写同一组自动朝向字段与推力档位——主舰跑到达链，副舰做编队保持。
+            //     排在能源之前的原因与辅助完全相同：导航的推力与操舵必须被计费。
+            NavigationSystem.Step(_w, dt);
+
+            // 2c. 合成「本 tick 真正生效的操舵意图」：命令输入 + 自动朝向 + 飞控回正。
+            //     必须排在能源之前、Movement 之前——能源按它计费，运动按它积分，
+            //     两边读同一份，不会出现「转了没扣电」。回正分量也在这里生成，
+            //     所以只有这一处能产生反向操舵，不会与自动朝向重复对冲。
+            MovementSystem.ResolveAppliedInput(_w, dt);
+
             // 3. 能源按上面收齐的档位与操舵输入扣电；耗尽则推进归零。
             //    必须排在 Movement 之前，让物理读到的是已经过能源约束的档位。
             PowerSystem.Step(_w, dt);
@@ -182,10 +218,21 @@ namespace StarPawn.Combat.Domain
             // 4. 物理与武器，顺序固定。
             //    Targeting 紧跟 Movement：位置/速度是本 tick 最新的，解出的提前量才不回退一帧。
             MovementSystem.Step(_w, dt);
+            // 4b. 舰-陨石碰撞：运动线段（PrevPos→Pos 恰是本 tick 位移）扫掠 + 简化响应。
+            //     必须紧跟 Movement：位置刚积分完、PrevPos 还没被下一 tick 覆盖；
+            //     排在 Targeting 之前，命中判定与解算提前量用的都是修正后的位置。
+            //     对所有控制来源一视同仁：手动操舵、敌舰 AI、导航避让失败撞同样的墙。
+            AsteroidCollisionSystem.Step(_w);
             TargetingSystem.Step(_w);
             WeaponSystem.Step(_w, dt);
             ProjectileSystem.Step(_w, dt);
             DamageSystem.Step(_w, dt);
+            // 击沉的舰：活动中的飞行辅助随舰结束（结束原因 = 阵亡）。
+            // 必须排在 ObjectiveSystem 之前：全舰覆灭时战斗同时结束，
+            // 那样结束原因会被记成「战斗结束」，就分不清「辅助是被打死的」还是「仗打完了」。
+            AssistSystem.ClearDestroyedShips(_w);
+            // 导航同口径：舰沉任务结束（原因 = 阵亡）；主舰阵亡的分队，副舰编队保持一并结束。
+            NavigationSystem.ClearDestroyedShips(_w);
             ObjectiveSystem.Step(_w, dt);
 
             _w.Clock = _w.Clock.Advance();
@@ -194,11 +241,67 @@ namespace StarPawn.Combat.Domain
                 _result = ObjectiveSystem.BuildResult(_w);
         }
 
+        /// <summary>
+        /// 测试与编辑器钩子：在指定世界坐标放一块陨石（半径 km）。
+        /// 陨石场生成器沿交战走廊布石、刻意避开中心线，而导航避让的验收需要
+        /// 「石头恰好挡在航线上」的可控场景——冒烟测试与地图编辑器都走这里。
+        /// 战斗初始化之后才可调用；ID 走世界串行号，保持确定性。
+        /// </summary>
+        public void PlaceObstacle(float x, float y, float z, float radiusKm)
+        {
+            if (_w == null) return;
+            float hull = Obstacle.HullForRadius(radiusKm);
+            _w.Rocks.Add(new Obstacle
+            {
+                Id = new EntityId(_w.NextObstacleId()),
+                Pos = new Vec3(x, y, z),
+                RadiusKm = radiusKm, InitialHull = hull, Hull = hull
+            });
+        }
+
         private void ApplyPendingCommands()
         {
             for (int i = 0; i < _pending.Count; i++)
             {
                 var cmd = _pending[i];
+
+                // 分队命令按 SquadIndex 寻址，不走基类的 ShipId 守卫。
+                // 主舰是命令落地时才查的：入队到落地之间主舰可能被击沉，落空即静默跳过。
+                if (cmd is SquadNavigationCommand navCmd)
+                {
+                    var flagship = FindSquadFlagship(navCmd.SquadIndex);
+                    if (flagship == null) continue;
+
+                    // 导航接管：先结束辅助模式，避免两个状态机同一 tick 抢推力。
+                    if (flagship.AssistMode != AssistMode.Off)
+                        AssistSystem.ApplyMode(flagship, AssistMode.Off);
+
+                    flagship.NavActive = true;
+                    flagship.NavTargetKm = new Vec3(navCmd.TargetX, navCmd.TargetY, navCmd.TargetZ);
+                    flagship.NavStage = NavStage.Turning;
+                    flagship.NavEndReason = NavEndReason.None;
+                    flagship.NavResultVersion++;
+                    _w.Emit("NavStarted", flagship.Id, default(EntityId),
+                        "分队 " + navCmd.SquadIndex + " 导航：目标 (" +
+                        navCmd.TargetX.ToString("0") + ", " + navCmd.TargetY.ToString("0") + ", " +
+                        navCmd.TargetZ.ToString("0") + ")");
+                    continue;
+                }
+                if (cmd is SquadCancelNavigationCommand cancelCmd)
+                {
+                    var flagship = FindSquadFlagship(cancelCmd.SquadIndex);
+                    if (flagship == null || (!flagship.NavActive && flagship.NavStage == NavStage.None))
+                        continue; // 本来就没有任务：取消是空操作，不覆盖上次的结果
+
+                    var reason = cancelCmd.ManualOverride
+                        ? NavEndReason.ManualOverride
+                        : NavEndReason.Cancelled;
+                    flagship.EndNav(reason);
+                    _w.Emit("NavCancelled", flagship.Id, default(EntityId),
+                        "分队 " + cancelCmd.SquadIndex + " 导航取消（" + reason + "）");
+                    continue;
+                }
+
                 var ship = _w.FindShip(cmd.ShipId);
                 if (ship == null || !ship.IsAlive) continue;
 
@@ -253,12 +356,33 @@ namespace StarPawn.Combat.Domain
                         }
                     }
                 }
+                else if (cmd is AssistCommand assist)
+                {
+                    // 循环开头已经查过「舰还在不在、还活着没有」：命令入队到落地之间
+                    // 舰可能被击沉，这一条就不该再让它改变状态。
+                    // 同一批里的多条辅助命令按提交顺序依次生效，后一条覆盖前一条。
+                    AssistSystem.ApplyMode(ship, assist.Mode);
+                }
             }
             _pending.Clear();
         }
 
         private static float Clamp(float v, float min, float max)
             => v < min ? min : (v > max ? max : v);
+
+        /// <summary>分队主舰：同分队、存活、Flagship 角色的我方舰。找不到返回 null。</summary>
+        private CombatShip FindSquadFlagship(int squadIndex)
+        {
+            if (squadIndex < 0 || squadIndex >= BattleRules.MaxSquads) return null;
+            for (int i = 0; i < _w.Ships.Count; i++)
+            {
+                var s = _w.Ships[i];
+                if (s.IsAlly && s.IsAlive && s.SquadIndex == squadIndex &&
+                    s.Role == SquadRole.Flagship)
+                    return s;
+            }
+            return null;
+        }
 
         public BattleSnapshot ReadSnapshot()
         {
@@ -275,6 +399,7 @@ namespace StarPawn.Combat.Domain
                     DefinitionId = s.DefinitionId,
                     IsAlly = s.IsAlly,
                     Role = s.Role,
+                    SquadIndex = s.SquadIndex,
                     X = s.Pos.X, Y = s.Pos.Y, Z = s.Pos.Z,
                     Yaw = yaw, Pitch = pitch, Roll = roll,
                     Vx = s.Velocity.X, Vy = s.Velocity.Y, Vz = s.Velocity.Z,
@@ -297,11 +422,26 @@ namespace StarPawn.Combat.Domain
                     PowerMode = s.Power.Preset,
                     Energy01 = s.Energy01,
                     PropulsionLocked = s.PropulsionLocked,
+                    ThrustSetpoint = s.ThrustSetpoint,
                     LockedTargetId = s.LockedTargetId,
                     AimX = s.AimPoint.X,
                     AimY = s.AimPoint.Y,
                     AimZ = s.AimPoint.Z,
-                    HasAim = s.HasAim
+                    HasAim = s.HasAim,
+                    // 飞行辅助：权威状态直接从 CombatShip 搬过来，表现层读这三个字段即可。
+                    AssistMode = s.AssistMode,
+                    AssistStage = s.AssistStage,
+                    AssistResultVersion = s.AssistResultVersion,
+                    AssistEndReason = s.AssistEndReason,
+                    NavBlocked = s.NavBlocked,
+                    // 分队导航：同口径搬运。副舰的编队保持点每 tick 更新，HUD 可画队形目标。
+                    HasNavTarget = s.NavActive,
+                    NavTargetX = s.NavTargetKm.X,
+                    NavTargetY = s.NavTargetKm.Y,
+                    NavTargetZ = s.NavTargetKm.Z,
+                    NavStage = s.NavStage,
+                    NavEndReason = s.NavEndReason,
+                    NavResultVersion = s.NavResultVersion
                 };
             }
 
@@ -333,6 +473,8 @@ namespace StarPawn.Combat.Domain
             return new BattleSnapshot
             {
                 Clock = _w.Clock,
+                BattlefieldCenterKm = _w.Spec.BattlefieldCenterKm,
+                BattlefieldRadiusKm = _w.Spec.BattlefieldRadiusKm,
                 Ships = ships,
                 Projectiles = shells,
                 Obstacles = rocks,

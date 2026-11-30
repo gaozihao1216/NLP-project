@@ -16,6 +16,7 @@ namespace StarPawn.Fleet.Contracts
         public float HullIntegrity01;
         public bool IsInFleet;
         public SquadRole AssignedRole;
+        public int SquadIndex;
         public ShipReadiness Readiness;
     }
 

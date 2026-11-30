@@ -306,6 +306,10 @@ namespace StarPawn.Combat.Contracts
         public FleetEntry[] Allies;
         public FleetEntry[] Enemies;
         public string BattlefieldLayout;
+        public Vec3 BattlefieldCenterKm;
+        public float BattlefieldRadiusKm = BattleRules.MaxNavTargetRadiusKm;
+        /// <summary>陨石布局的目标数量，受安全约束可少生成，0 表示关闭。</summary>
+        public int AsteroidCount = 40;
         public BattleObjective Objective;
         public int RandomSeed;
         public float FixedStep;
@@ -388,6 +392,7 @@ namespace StarPawn.Combat.Contracts
 
         /// <summary>碰撞半径 km。舰体尺寸参数，不由血量推导（血量只是缺省值来源）。</summary>
         public readonly float HullRadiusKm;
+        public readonly float ShieldRadiusKm;
         /// <summary>机动参数：推力加速度、三轴转速上限与角加速度。</summary>
         public readonly ManeuverProfile Maneuver;
         /// <summary>散布角上限（度）。精度 1 时无散布，精度 0 时达到该上限。</summary>
@@ -457,12 +462,13 @@ namespace StarPawn.Combat.Contracts
             float shieldCapacity, float shieldRegenPerSec, float accuracy01,
             float hullRadiusKm, ManeuverProfile maneuver, float maxSpreadDeg, PowerProfile power,
             ArmorProfile armor, ShieldProfile shield, OverloadProfile overload,
-            TurretProfile[] turrets = null)
+            TurretProfile[] turrets = null, float? shieldRadiusKm = null)
         {
             MaxHull = maxHull; MaxSpeedKps = maxSpeedKps; TurnRateDps = turnRateDps;
             GunDamage = gunDamage; GunRangeKm = gunRangeKm; ShellVelocityKps = shellVelocityKps;
             ReloadSeconds = reloadSeconds; Accuracy01 = accuracy01;
             HullRadiusKm = hullRadiusKm; Maneuver = maneuver;
+            ShieldRadiusKm = shieldRadiusKm ?? hullRadiusKm;
             MaxSpreadDeg = maxSpreadDeg > 0f ? maxSpreadDeg : DefaultMaxSpreadDeg;
             Power = power; Armor = armor; Shield = shield; Overload = overload;
 
@@ -536,6 +542,113 @@ namespace StarPawn.Combat.Contracts
     /// <summary>能量三档预设。原作靠一句口令切换，不做实时滑条。</summary>
     public enum PowerPreset { Navigation, Balanced, Engagement, Custom }
 
+    /// <summary>
+    /// 飞行辅助模式：玩家要求舰船自己完成的一段自主飞行。
+    ///
+    /// **与 <see cref="HelmCommand.FlightAssist"/> 不是一回事**：那个是飞控阻尼开关
+    /// （关掉后退化为纯牛顿，角速度不再被反喷衰减）；这里是「自动对齐 / 自动制动」这类
+    /// 有明确阶段与结束条件的自主行为，状态独立保存（见 CombatShip 的 Assist* 字段）。
+    ///
+    /// 零值是 Off：默认值与「显式取消」都落在它上面，手工构造的旧快照因此天然安全。
+    /// </summary>
+    public enum AssistMode
+    {
+        /// <summary>不启用任何辅助。零值。</summary>
+        Off = 0,
+        /// <summary>舰首自动对齐当前速度方向。</summary>
+        AlignVelocity = 1,
+        /// <summary>先自动转向速度反方向，再用主推进反向减速。</summary>
+        Brake = 2,
+    }
+
+    /// <summary>
+    /// 辅助阶段。与 <see cref="AssistMode"/> 成对出现：模式决定合法的阶段集合，
+    /// 两者不会互相矛盾（判定见 <see cref="BattleRules.IsLegalAssistStage"/>）。
+    /// </summary>
+    public enum AssistStage
+    {
+        /// <summary>未运行。只有 AssistMode.Off 才有这个阶段。</summary>
+        Idle = 0,
+        /// <summary>对齐中：正在把舰首转向速度方向。</summary>
+        Aligning = 1,
+        /// <summary>制动转向中：正在把舰首转向速度反方向。</summary>
+        BrakeTurning = 2,
+        /// <summary>减速中：已经摆正，正在用主推进反向制动。</summary>
+        Braking = 3,
+    }
+
+    /// <summary>
+    /// 辅助结束原因。**只在辅助停下来之后才有意义**；再次启动新模式会清掉旧原因，
+    /// 所以它永远描述「最近这一次辅助为什么结束」。
+    /// </summary>
+    public enum AssistEndReason
+    {
+        /// <summary>尚未结束：辅助仍在运行，或从未启动过。零值。</summary>
+        None = 0,
+        /// <summary>玩家手动取消（请求 AssistMode.Off）。</summary>
+        Cancelled = 1,
+        /// <summary>辅助自己判定目标达成。</summary>
+        Completed = 2,
+        /// <summary>舰船被击沉，辅助随舰结束。</summary>
+        ShipLost = 3,
+        /// <summary>战斗结束，辅助随战斗结束。</summary>
+        BattleEnded = 4,
+        /// <summary>
+        /// 速度过低、没有可处理的速度方向（仅 AlignVelocity 用）。
+        ///
+        /// 为什么不沿用 Completed：HUD 读快照给出反馈时，「对齐好了」与「速度太低没法对齐」
+        /// 是两句完全不同的话，玩家看到后者才知道该先加速。事件流里早有 AssistTooSlow，
+        /// 但表现层只读快照、不接事件，所以在快照层面也把它分出来。
+        /// </summary>
+        TooSlow = 5,
+    }
+
+    /// <summary>
+    /// 分队导航阶段。与 <see cref="NavEndReason"/> 成对出现，口径与 AssistStage/AssistEndReason 相同：
+    /// 阶段描述「正在做什么」，结束原因描述「最近一次为什么结束」。
+    /// 主舰跑完整的转向/航行/制动链；副舰是编队保持（目标点 = 主舰位置 + 冻结偏移），
+    /// 阶段子集相同（含陨石避让的 Blocked）。
+    /// </summary>
+    public enum NavStage
+    {
+        /// <summary>没有导航任务。零值，默认安全。</summary>
+        None = 0,
+        /// <summary>转向中：舰首还没摆到目标方向，主推进为 0。</summary>
+        Turning = 1,
+        /// <summary>航行中：朝目标方向推进（副舰：朝编队保持点移动）。</summary>
+        Cruising = 2,
+        /// <summary>制动中：闭合速度超出期望曲线，负档反推减速。</summary>
+        Braking = 3,
+        /// <summary>已到达并保持（副舰：编队位置保持中）。任务完成后的驻留状态。</summary>
+        Arrived = 4,
+        /// <summary>
+        /// 被陨石挡住：预测检测到无法用单个绕行航点解决（密集障碍 / 目标贴石），
+        /// 减速等待并向上反馈。是普通阶段的**覆盖态**——任务仍在，障碍解除后自动恢复。
+        /// </summary>
+        Blocked = 5,
+    }
+
+    /// <summary>
+    /// 分队导航结束原因。与 AssistEndReason 同口径：零值 = 尚未结束或从未启动。
+    /// </summary>
+    public enum NavEndReason
+    {
+        /// <summary>导航仍在运行，或从未启动。零值。</summary>
+        None = 0,
+        /// <summary>到达目标点（位置与速度都在容差内）。</summary>
+        Arrived = 1,
+        /// <summary>玩家通过地图/命令主动取消。</summary>
+        Cancelled = 2,
+        /// <summary>手动接管（按住姿态键/Shift/空格换档）自动取消。</summary>
+        ManualOverride = 3,
+        /// <summary>任务被拒绝或被清理：目标出任务区域等（预留）。</summary>
+        OutOfRegion = 4,
+        /// <summary>主舰被击沉，分队导航随舰结束。</summary>
+        ShipLost = 5,
+        /// <summary>战斗结束。</summary>
+        BattleEnded = 6,
+    }
+
     public sealed class BattleObjective
     {
         public string Kind;           // "DestroyAll" / "Survive" / "ProtectTarget"
@@ -599,10 +712,51 @@ namespace StarPawn.Combat.Contracts
         public PowerPreset Preset;
     }
 
+    /// <summary>
+    /// 切换飞行辅助模式。<see cref="AssistMode.Off"/> 表示显式取消当前辅助。
+    ///
+    /// 与其它命令一样是入队语义：Submit 只做校验并入队，真正的状态切换发生在下一个固定步
+    /// （CombatRuntime.ApplyPendingCommands）。同一批里有多条辅助命令时按提交顺序依次生效，
+    /// 后一条覆盖前一条。
+    /// </summary>
+    public sealed class AssistCommand : CombatCommand
+    {
+        public AssistMode Mode;
+    }
+
+    /// <summary>
+    /// 分队导航命令：把一支分队送到目标点。**寻址单位是分队，执行者是该分队的主舰**——
+    /// 主舰跑完整的到达链（转向/航行/制动），副舰由编队保持跟随（见 NavigationSystem）。
+    ///
+    /// 目标是世界坐标（km）。入队语义与其它命令一致：Submit 校验入队，下一个固定步统一应用。
+    /// 提交前校验：坐标有限、目标在任务区域内、分队存在且有存活主舰。
+    /// 同一分队已有任务时新命令直接覆盖旧目标（Q4 默认值）。
+    /// </summary>
+    public sealed class SquadNavigationCommand : CombatCommand
+    {
+        /// <summary>目标分队（0..MaxSquads-1）。不使用基类的 ShipId 寻址。</summary>
+        public int SquadIndex;
+        public float TargetX;
+        public float TargetY;
+        public float TargetZ;
+    }
+
+    /// <summary>
+    /// 取消一支分队的导航任务。副舰的编队保持不受影响（那是常态行为）。
+    /// ManualOverride 区分「地图取消」与「手动接管自动取消」——两者在 HUD 是两种反馈。
+    /// </summary>
+    public sealed class SquadCancelNavigationCommand : CombatCommand
+    {
+        public int SquadIndex;
+        public bool ManualOverride;
+    }
+
     /// <summary>只读战场快照。表现层消费它，不能把插值结果写回仿真。</summary>
     public sealed class BattleSnapshot
     {
         public SimClock Clock;
+        public Vec3 BattlefieldCenterKm;
+        public float BattlefieldRadiusKm = BattleRules.MaxNavTargetRadiusKm;
         public ShipSnapshot[] Ships;
         public ProjectileSnapshot[] Projectiles;
         public ObstacleSnapshot[] Obstacles;
@@ -616,6 +770,8 @@ namespace StarPawn.Combat.Contracts
         public ContentId DefinitionId;
         public bool IsAlly;
         public SquadRole Role;
+        /// <summary>所属分队（0..MaxSquads-1）。表现层用它做分队选择与高亮。</summary>
+        public int SquadIndex;
         public float X;
         public float Y;
         public float Z;
@@ -660,6 +816,13 @@ namespace StarPawn.Combat.Contracts
         public float Energy01;
         /// <summary>能源耗尽导致推进被锁（推力档位已被强制归零）。</summary>
         public bool PropulsionLocked;
+        /// <summary>
+        /// 本 tick 实际生效的主推力档位（−0.5..1）。**不是**玩家按下的档位：
+        /// 辅助接管期间它会被压成 0 或写成制动的正值，能源锁定后恒为 0。
+        /// HUD 要显示「自动制动中，推力 65%」或者判断「辅助想推但被能源卡住」
+        /// （本字段为 0 而 PropulsionLocked 为真）时读它——这两件事都没法从别的字段推出来。
+        /// </summary>
+        public float ThrustSetpoint;
         /// <summary>当前锁定目标；为空表示未锁定。</summary>
         public EntityId LockedTargetId;
         /// <summary>仿真为本舰解算出的开火瞄准点（含提前量）。HUD 画提前量准星读它。</summary>
@@ -674,6 +837,31 @@ namespace StarPawn.Combat.Contracts
         /// 与开火判定读的是同一份数据，所以「快照说能打」与「按开火真的出弹」不会打架。
         /// </summary>
         public TurretSnapshot[] Turrets;
+        /// <summary>
+        /// 本舰当前的飞行辅助模式。Off 表示没有辅助在运行。
+        /// **与 HelmCommand.FlightAssist（飞控阻尼开关）无关**，两者不要混用。
+        /// </summary>
+        public AssistMode AssistMode;
+        /// <summary>本舰当前的辅助阶段。与 AssistMode 成对，不会出现「模式 Off 但还在对齐中」。</summary>
+        public AssistStage AssistStage;
+        /// <summary>辅助结束原因。只在辅助已经停下来之后才有意义。</summary>
+        public AssistEndReason AssistEndReason;
+        /// <summary>每次辅助结束递增，用于识别相同原因的重复结果。</summary>
+        public long AssistResultVersion;
+        /// <summary>本舰是否有导航任务在身（主舰=分队导航，副舰=编队保持）。</summary>
+        public bool HasNavTarget;
+        /// <summary>本舰目标点（世界坐标 km）：主舰是分队目标，副舰是编队保持点。</summary>
+        public float NavTargetX;
+        public float NavTargetY;
+        public float NavTargetZ;
+        /// <summary>本舰导航阶段。与 NavEndReason 成对出现。</summary>
+        public NavStage NavStage;
+        /// <summary>导航结束原因。只在导航停下来之后才有意义。</summary>
+        public NavEndReason NavEndReason;
+        /// <summary>每次导航结束递增，用于识别相同原因的重复结果。</summary>
+        public long NavResultVersion;
+        /// <summary>本 tick 被陨石挡住（无法选出安全绕行航点）：减速等待，HUD 应提示。</summary>
+        public bool NavBlocked;
     }
 
     /// <summary>
@@ -754,6 +942,12 @@ namespace StarPawn.Combat.Contracts
         {
             if (spec == null) return CommandResult.Fail("NULL_SPEC", "战斗输入为空");
             if (spec.BattleId.IsEmpty) return CommandResult.Fail("BAD_BATTLE_ID", "缺少战斗 ID");
+            if (spec.AsteroidCount < 0 || spec.AsteroidCount > 200)
+                return CommandResult.Fail("BAD_ASTEROID_COUNT", "陨石数量必须在 0 到 200 之间");
+            if (float.IsNaN(spec.BattlefieldRadiusKm) || float.IsInfinity(spec.BattlefieldRadiusKm) ||
+                spec.BattlefieldRadiusKm <= 0f || float.IsNaN(spec.BattlefieldCenterKm.Length) ||
+                float.IsInfinity(spec.BattlefieldCenterKm.Length))
+                return CommandResult.Fail("BAD_BATTLEFIELD", "战场中心和半径必须有限，半径必须为正");
             if (spec.FixedStep <= 0f) return CommandResult.Fail("BAD_FIXED_STEP", "仿真步长必须为正");
             if (spec.Allies == null || spec.Enemies == null)
                 return CommandResult.Fail("MISSING_FLEET", "敌我编成不能为空");
@@ -783,6 +977,9 @@ namespace StarPawn.Combat.Contracts
         {
             if (stats == null) return CommandResult.Fail("MISSING_STATS", "缺少已解析的战斗属性");
             if (stats.MaxHull <= 0f) return CommandResult.Fail("BAD_STATS", "最大血量必须为正");
+            if (float.IsNaN(stats.ShieldRadiusKm) || float.IsInfinity(stats.ShieldRadiusKm) ||
+                stats.ShieldRadiusKm < stats.HullRadiusKm)
+                return CommandResult.Fail("BAD_STATS", "护盾半径必须有限且不小于舰体半径");
             if (stats.HullRadiusKm <= 0f) return CommandResult.Fail("BAD_STATS", "碰撞半径必须为正");
             var m = stats.Maneuver;
             if (m.MaxThrustKmS2 <= 0f) return CommandResult.Fail("BAD_STATS", "最大推力必须为正");
@@ -842,6 +1039,67 @@ namespace StarPawn.Combat.Contracts
         }
 
         private static bool InUnit(float v) => !float.IsNaN(v) && v >= -1.0001f && v <= 1.0001f;
+
+        /// <summary>
+        /// 辅助模式必须是枚举里真实存在的值。**非法值不能静默当成 Off**——
+        /// 静默降级会让玩家以为辅助开上了，而实际什么都没发生。
+        /// </summary>
+        public static bool IsValidAssistMode(AssistMode mode)
+        {
+            switch (mode)
+            {
+                case AssistMode.Off:
+                case AssistMode.AlignVelocity:
+                case AssistMode.Brake:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// 模式与阶段的合法组合。状态机只允许保存这些配对，
+        /// 所以快照里不会出现「模式 Off 却停在减速中」这种自相矛盾的组合。
+        /// </summary>
+        public static bool IsLegalAssistStage(AssistMode mode, AssistStage stage)
+        {
+            switch (mode)
+            {
+                case AssistMode.Off:
+                    return stage == AssistStage.Idle;
+                case AssistMode.AlignVelocity:
+                    return stage == AssistStage.Aligning;
+                case AssistMode.Brake:
+                    return stage == AssistStage.BrakeTurning || stage == AssistStage.Braking;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// 导航目标允许的区域半径（km，相对战场原点）。实施方向 Q1 的初值 400：
+        /// 战场尺度 0–320 km，出场阵位在 ±260 km 内，400 km 给足余量又拦住天外飞点。
+        /// </summary>
+        public const float MaxNavTargetRadiusKm = 400f;
+
+        /// <summary>
+        /// 分队导航目标的坐标校验：有限 + 在任务区域内。
+        /// 分队存在性与主舰存活需要查世界，由 CombatRuntime.Submit 负责，这里只做纯数值检查。
+        /// </summary>
+        public static CommandResult ValidateNavTarget(float x, float y, float z,
+            Vec3 center = default(Vec3), float radius = MaxNavTargetRadiusKm)
+        {
+            if (float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(z) ||
+                float.IsInfinity(x) || float.IsInfinity(y) || float.IsInfinity(z))
+                return CommandResult.Fail("NAV_INVALID_TARGET", "导航目标坐标必须是有限数");
+
+            double dx = (double)x - center.X, dy = (double)y - center.Y, dz = (double)z - center.Z;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > (double)radius * radius)
+                return CommandResult.Fail("NAV_OUT_OF_REGION",
+                    "目标超出任务区域（距战场原点不得超过 " + radius + " km）");
+            return CommandResult.Ok();
+        }
     }
 
     /// <summary>
@@ -950,6 +1208,8 @@ namespace StarPawn.Combat.Contracts
         /// 其他事件为 null。
         /// </summary>
         public TurretShot Shot;
+        /// <summary>命中时的实际世界位置，旧事件可为空。</summary>
+        public Vec3? HitPosition;
     }
 
     /// <summary>

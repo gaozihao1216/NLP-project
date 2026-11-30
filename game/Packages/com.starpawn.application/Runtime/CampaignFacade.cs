@@ -153,23 +153,22 @@ namespace StarPawn.Application
             var fleet = _s.Fleet.Read();
             var currentSystem = _s.Navigation.Read().CurrentSystemId;
             var allies = new List<FleetEntry>();
-            int i = 0;
             foreach (var ship in fleet.Ships)
             {
                 if (!ship.IsInFleet || !_s.Fleet.IsLaunchable(ship.ShipId)) continue;
                 // 三维出场：全队朝 +Z 列阵，横向按序错开。二维时代的「各自偏转 heading」在 3D 里
                 // 会让舰首指向上级方向，已改为统一朝敌。
-                float lateral = i * 30f - 15f;
+                float lateral = (ship.SquadIndex % 2) * 1200f - 600f +
+                    (ship.AssignedRole == FleetSquadRole.Flagship ? 0f : 60f);
                 allies.Add(new FleetEntry
                 {
                     ShipId = ship.ShipId, DefinitionId = ship.DefinitionId,
                     Role = ToCombatRole(ship.AssignedRole),
-                    SquadIndex = ToSquadIndex(ship.AssignedRole),
-                    Spawn = new SpawnPoint(lateral, 0f, 0f, 0f, 0f, 0f),
+                    SquadIndex = ship.SquadIndex,
+                    Spawn = new SpawnPoint(lateral, 0f, (ship.SquadIndex / 2) * 600f - 300f, 0f, 0f, 0f),
                     Stats = ResolveStats(ship),
                     InheritedHull01 = ship.HullIntegrity01
                 });
-                i++;
             }
             var enemies = new List<FleetEntry>();
             for (int j = 0; j < enemyShipIds.Length; j++)
@@ -178,8 +177,8 @@ namespace StarPawn.Application
                     ShipId = enemyShipIds[j], DefinitionId = new ContentId("ship.a_patrol"),
                     Role = CombatSquadRole.Escort,
                     SquadIndex = j % BattleRules.MaxSquads,
-                    // 敌舰摆在 +Z 前方 260 km、横向散开，正面朝向玩家；不再用旧的 (300,120) 斜上方点位。
-                    Spawn = new SpawnPoint(-60f + j * 60f, 0f, 260f, 180f, 0f, 0f),
+                    // 敌舰摆在 +Z 前方 2600 km、横向散开，正面朝向玩家；不再用旧的 (300,120) 斜上方点位。
+                    Spawn = new SpawnPoint(-600f + j * 600f, 0f, 2600f, 180f, 0f, 0f),
                     Stats = StatsFor("ship.a_patrol"),
                     InheritedHull01 = 1f
                 });
@@ -192,6 +191,8 @@ namespace StarPawn.Application
                 TargetSystemId = targetSystemId ?? currentSystem,
                 Allies = allies.ToArray(), Enemies = enemies.ToArray(),
                 BattlefieldLayout = "asteroid_belt_01",
+                BattlefieldCenterKm = new Vec3(0f, 0f, 1300f),
+                BattlefieldRadiusKm = 3500f,
                 Objective = new BattleObjective { Kind = "DestroyAll", TimeLimitSeconds = 300f },
                 RandomSeed = 20261122, FixedStep = 1f / 30f
             };
@@ -201,18 +202,6 @@ namespace StarPawn.Application
             _activeBattleId = spec.BattleId;
             _s.Combat.Initialize(spec);
             return spec;
-        }
-
-        private static int ToSquadIndex(FleetSquadRole role)
-        {
-            switch (role)
-            {
-                case FleetSquadRole.Flagship: return 0;
-                case FleetSquadRole.Escort: return 1;
-                case FleetSquadRole.Scout: return 2;
-                case FleetSquadRole.Carrier: return 3;
-                default: return 1;
-            }
         }
 
         /// <summary>

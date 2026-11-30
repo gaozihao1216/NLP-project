@@ -9,7 +9,7 @@ namespace StarPawn.Fleet.Domain
     {
         private readonly List<OwnedShipState> _ships = new List<OwnedShipState>();
 
-        public FakeFleetService()
+        public FakeFleetService(bool demoSquads = false)
         {
             _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.flag.001"),
                 DefinitionId = new ContentId("ship.g_cruiser"), Name = "唐龙座舰",
@@ -19,6 +19,18 @@ namespace StarPawn.Fleet.Domain
                 DefinitionId = new ContentId("ship.d_destroyer"), Name = "护航舰",
                 HullIntegrity01 = 1f, IsInFleet = true,
                 AssignedRole = SquadRole.Escort, Readiness = ShipReadiness.Ready });
+            if (demoSquads)
+                for (int squad = 1; squad < 4; squad++)
+                {
+                    _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.flag.demo." + squad),
+                        DefinitionId = new ContentId("ship.g_cruiser"), Name = "分队主舰 " + (squad + 1),
+                        HullIntegrity01 = 1f, IsInFleet = true, SquadIndex = squad,
+                        AssignedRole = SquadRole.Flagship, Readiness = ShipReadiness.Ready });
+                    _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.esc.demo." + squad),
+                        DefinitionId = new ContentId("ship.d_destroyer"), Name = "分队副舰 " + (squad + 1),
+                        HullIntegrity01 = 1f, IsInFleet = true, SquadIndex = squad,
+                        AssignedRole = SquadRole.Escort, Readiness = ShipReadiness.Ready });
+                }
         }
 
         public FleetSnapshot Read()
@@ -32,7 +44,7 @@ namespace StarPawn.Fleet.Domain
                 {
                     ShipId = s.ShipId, DefinitionId = s.DefinitionId, Name = s.Name,
                     HullIntegrity01 = s.HullIntegrity01, IsInFleet = s.IsInFleet,
-                    AssignedRole = s.AssignedRole, Readiness = s.Readiness
+                    AssignedRole = s.AssignedRole, SquadIndex = s.SquadIndex, Readiness = s.Readiness
                 };
             }
             var formation = new List<EntityId>();
@@ -109,7 +121,7 @@ namespace StarPawn.Fleet.Domain
                 {
                     ShipId = s.ShipId, DefinitionId = s.DefinitionId, Name = s.Name,
                     HullIntegrity01 = s.HullIntegrity01, IsInFleet = s.IsInFleet,
-                    AssignedRole = s.AssignedRole, Readiness = s.Readiness
+                    AssignedRole = s.AssignedRole, SquadIndex = s.SquadIndex, Readiness = s.Readiness
                 });
             return snap;
         }

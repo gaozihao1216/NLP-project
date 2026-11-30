@@ -3,8 +3,12 @@
 // 缓冲池的回充也归 ShieldSystem。PowerSystem 只管持续负载与储能状态。
 //
 // 为什么把耗电放在 Movement 之前：这一 tick 的推力档位与操舵输入已经由 ApplyPendingCommands
-// 写好了，Power 先按「这一 tick 打算怎么飞、打几发」扣电，再决定推力是否被锁。
-// 于是 Movement 读到的 ThrustSetpoint 一定是已经过能源约束的值，物理侧不需要知道能源存在。
+// 与 ResolveAppliedInput 写好了，Power 先按「这一 tick 打算怎么飞、打几发」扣电，
+// 再决定推力是否被锁。于是 Movement 读到的 ThrustSetpoint 一定是已经过能源约束的值，
+// 物理侧不需要知道能源存在。
+//
+// 转向负载读的是 AppliedAngularInput（最终执行意图），不是命令输入：
+// 飞控回正与自动朝向都是真实转动，必须计费——命令输入为零时它以为舰在空转。
 //
 // 为什么用滞回：能源归零瞬间把推进锁死，若一有电就解锁，会出现「每 tick 抖一下」的断续推力。
 // 必须回充到 RestartFraction 以上才恢复，玩家看到的是「熄火 → 滑行 → 重新点火」。
@@ -36,9 +40,12 @@ namespace StarPawn.Combat.Domain.Systems
                 var prof = s.Stats.Power;
                 float eff = PropulsionEfficiency(s.Power.Propulsion);
 
-                float turnUse = (Math.Abs(s.AngularInput.X) +
-                                 Math.Abs(s.AngularInput.Y) +
-                                 Math.Abs(s.AngularInput.Z)) / 3f;
+                // 转向负载按**最终执行意图**算，不是按命令输入算。
+                // 飞控自动回正与自动朝向都会真的转动舰体，它们产生的电费不能漏掉——
+                // 只看命令输入的话，回正那一段一直白用（命令输入是零，能源系统以为没在转）。
+                float turnUse = (Math.Abs(s.AppliedAngularInput.X) +
+                                 Math.Abs(s.AppliedAngularInput.Y) +
+                                 Math.Abs(s.AppliedAngularInput.Z)) / 3f;
                 // 飞控反喷的电费忽略：RCS 单次脉冲的能耗比主推进小一个量级，
                 // 且松键后的残余减速本来就不该让玩家觉得「停下来也要花电」。
                 float turnDrain = prof.TurnDrainPerSec * turnUse / eff;

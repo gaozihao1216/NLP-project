@@ -44,6 +44,8 @@ namespace StarPawn.Combat.Domain
             foreach (var e in spec.Enemies) if (e.IsLaunchable) ships.Add(Make(e, false));
             _snapshot = new BattleSnapshot
             {
+                BattlefieldCenterKm = spec.BattlefieldCenterKm,
+                BattlefieldRadiusKm = spec.BattlefieldRadiusKm,
                 Clock = new SimClock(0, spec.FixedStep),
                 Ships = ships.ToArray(),
                 Projectiles = new ProjectileSnapshot[0],
@@ -58,6 +60,7 @@ namespace StarPawn.Combat.Domain
             return new ShipSnapshot
             {
                 ShipId = e.ShipId, DefinitionId = e.DefinitionId, IsAlly = ally, Role = e.Role,
+                SquadIndex = e.SquadIndex,
                 X = e.Spawn.X, Y = e.Spawn.Y, Z = e.Spawn.Z,
                 Yaw = e.Spawn.Yaw, Pitch = e.Spawn.Pitch, Roll = e.Spawn.Roll,
                 Speed = 0f, Health01 = e.InheritedHull01, IsAlive = true, Reload01 = 1f,
@@ -125,6 +128,40 @@ namespace StarPawn.Combat.Domain
                 // 假实现不解算提前量，只把锁定关系记下来，够 UI 流程跑通。
                 foreach (var s in _snapshot.Ships)
                     if (s.ShipId == lockCmd.ShipId) s.LockedTargetId = lockCmd.TargetId;
+                return CommandResult.Ok();
+            }
+            if (command is SquadNavigationCommand navCmd)
+            {
+                // 假实现不跑运动积分，只把主舰的导航状态记进快照，够 UI 流程跑通。
+                var check = BattleRules.ValidateNavTarget(navCmd.TargetX, navCmd.TargetY, navCmd.TargetZ,
+                    _snapshot.BattlefieldCenterKm, _snapshot.BattlefieldRadiusKm);
+                if (!check.Success) return check;
+                foreach (var s in _snapshot.Ships)
+                {
+                    if (s.IsAlly && s.SquadIndex == navCmd.SquadIndex && s.Role == SquadRole.Flagship)
+                    {
+                        s.HasNavTarget = true;
+                        s.NavTargetX = navCmd.TargetX;
+                        s.NavTargetY = navCmd.TargetY;
+                        s.NavTargetZ = navCmd.TargetZ;
+                        s.NavStage = NavStage.Cruising;
+                    }
+                }
+                return CommandResult.Ok();
+            }
+            if (command is SquadCancelNavigationCommand cancelCmd)
+            {
+                foreach (var s in _snapshot.Ships)
+                {
+                    if (s.IsAlly && s.SquadIndex == cancelCmd.SquadIndex && s.Role == SquadRole.Flagship)
+                    {
+                        s.HasNavTarget = false;
+                        s.NavStage = NavStage.None;
+                        s.NavEndReason = cancelCmd.ManualOverride
+                            ? NavEndReason.ManualOverride
+                            : NavEndReason.Cancelled;
+                    }
+                }
                 return CommandResult.Ok();
             }
             return CommandResult.Fail("UNSUPPORTED_COMMAND", "假实现不支持该命令: " + command.GetType().Name);
@@ -204,6 +241,13 @@ namespace StarPawn.Combat.Domain
                     Buffer01 = s.Buffer01, ShieldBroken = s.ShieldBroken,
                     FaceDrFront = s.FaceDrFront, FaceDrSide = s.FaceDrSide, FaceDrRear = s.FaceDrRear,
                     PowerMode = s.PowerMode, Energy01 = s.Energy01,
+                    PropulsionLocked = s.PropulsionLocked, ThrustSetpoint = s.ThrustSetpoint,
+                    // 飞行辅助：假实现不跑辅助状态机，字段保持枚举零值（Off/未运行/无原因），
+                    // 照样搬运一次，免得以后假实现补上辅助时这里被漏掉。
+                    AssistMode = s.AssistMode,
+                    AssistStage = s.AssistStage,
+                    AssistResultVersion = s.AssistResultVersion,
+                    AssistEndReason = s.AssistEndReason,
                     Turrets = s.Turrets
                 };
             }
@@ -222,7 +266,8 @@ namespace StarPawn.Combat.Domain
                   Health01 = o.Health01, IsAlive = o.IsAlive };
             }
             return new BattleSnapshot
-            { Clock = _snapshot.Clock, Ships = ships, Projectiles = proj, Obstacles = obs, Phase = _snapshot.Phase };
+            { BattlefieldCenterKm = _snapshot.BattlefieldCenterKm, BattlefieldRadiusKm = _snapshot.BattlefieldRadiusKm,
+                Clock = _snapshot.Clock, Ships = ships, Projectiles = proj, Obstacles = obs, Phase = _snapshot.Phase };
         }
 
         public BattleEvent[] DrainEvents()

@@ -544,3 +544,30 @@ Unity 里能不能用取决于 API Compatibility Level 与是否额外塞了 DLL
 
 **已知边界**：本条只做「JSON → 运行时属性」的通路，path 由调用方给。
 Unity 打包后 content 在哪（StreamingAssets / Addressables）仍是 B 的装配问题，不在本任务范围内。
+
+
+## 簇状陨石生成（2026-11-29）
+
+`CombatRuntime.Initialize` 调用 `AsteroidFieldGenerator.Generate`。布局名包含 `asteroid` 时启用，`BattleStartSpec.AsteroidCount` 默认 40，允许 0–200。数量为目标预算，受到安全约束时可以少生成。
+
+生成版本为 2。独立种子由战斗种子异或固定盐派生，复用确定性线性同余随机源，地形不消耗武器散布序列。四个簇中心沿敌我可出战编队中心的连线分段布置，横向交替偏置。簇内采用 Box-Muller 截断高斯采样，各轴最多偏离两倍标准差，形成拉长的碎石簇。
+
+85% 的半径采样在 1–4 km，15% 在 6–10 km。中心通道半径取部署间距的 1.5%，至少 12 km；各舰出生安全距离取部署间距的 3%，至少 25 km，另加舰船球半径和陨石半径。陨石表面间距至少 4 km，每块最多尝试 100 次。中央通道是敌我编队中心间的一条直通走廊，其余区域仍需后续导航处理避障。
+
+相同生成版本、种子和部署参数会生成相同布局。未来存档若要跨生成算法版本恢复原战场，应保存最终障碍物数据或保留对应版本的生成器。
+
+
+## 战术地图数据与表现（2026-11-30）
+
+`TacticalMapData` 在 Presentation 中将战斗快照投影成带世界坐标及球坐标的条目，固定参考原点并维护显示范围。`MapSphericalPosition` 提供球坐标和相对世界位置的双向转换，原点处方位角及仰角约定为零。仿真坐标保持世界 XYZ，地图为读取快照的表现模型。
+
+`TacticalMapView` 使用运行时图层 30、独立相机和简化标记。球网格采用 LineRenderer，材质使用 Unlit/Color。主战斗相机剔除图层 30，地图相机仅渲染图层 30。地图打开时禁用战斗相机，关闭时恢复。M 切换、Esc 返回和战斗结束由 BattleSceneController 统一管理，战斗 HUD 在地图打开期间隐藏。新战斗会重设地图原点、比例尺和相机观察参数。
+
+
+### 地图与分队的固定战场更新（2026-11-30）
+
+OwnedShipState.SquadIndex 独立于 AssignedRole，快照和检查点保留归属。Unity 的 BattleDemoLauncher 通过 GameBootstrap.Create(demoSquads: true) 装配四队主副舰，普通调用仍可使用原有两舰初始资产。
+
+BattleStartSpec 和 BattleSnapshot 携带 BattlefieldCenterKm 与 BattlefieldRadiusKm。真实与 Fake 运行时使用该范围校验导航目标，地图读取同一范围。旧调用的缺省值仍为原点、400 km；Unity 演示明确指定中心 (0,0,1300) km、半径 3500 km。
+
+TacticalMapSelection 维护世界空间有限红线和第二射线最近点约束，TacticalMapView 做像素容差校验并在确认后提交 SquadNavigationCommand。地图侧栏与三维相机视口分开，主场景地图图层保持隔离。

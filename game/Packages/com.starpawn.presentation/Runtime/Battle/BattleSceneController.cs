@@ -30,10 +30,19 @@ namespace StarPawn.Presentation
         private Func<CampaignFacade> _facadeFactory;
         private BattleViewRegistry _registry;
         private BattleHud _hud;
+        private TacticalMapView _map;
+        public bool MapOpen { get; private set; }
 
-        private float _camDistance = 8f;
-        private float _orbitYaw;
-        private float _orbitPitch;
+        private float _camDistance = 24f;
+        private float _viewYaw;
+        private float _viewPitch;
+        private bool _waitingForFireRelease;
+        private bool _scopeActive;
+        private ShipView _hiddenShip;
+
+        public bool ControlsActive => Cursor.lockState == CursorLockMode.Locked &&
+            !MapOpen && !ResultShown && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyDown(KeyCode.M);
+        public bool CanFire => ControlsActive && !_waitingForFireRelease;
 
         /// <summary>
         /// 由组合根调用：创建场景总控并把门面交进来。
@@ -56,6 +65,11 @@ namespace StarPawn.Presentation
 
             StarfieldBuilder.Build();
             MainCamera = BuildCamera();
+            var mapObject = new GameObject("TacticalMap");
+            mapObject.transform.SetParent(transform, false);
+            _map = mapObject.AddComponent<TacticalMapView>();
+            _map.Initialize();
+            _map.Controller = this;
 
             GameObject views = new GameObject("BattleViews");
             _registry = views.AddComponent<BattleViewRegistry>();
@@ -73,6 +87,11 @@ namespace StarPawn.Presentation
             _hud.Registry = _registry;
             _hud.Input = InputState;
 
+        }
+
+        private void Start()
+        {
+            // Launch 在 AddComponent 返回后注入门面，Start 时依赖才已就绪。
             StartBattle();
         }
 
@@ -83,8 +102,9 @@ namespace StarPawn.Presentation
             cam.clearFlags = CameraClearFlags.Skybox;
             cam.backgroundColor = new Color(0.01f, 0.01f, 0.03f);
             cam.fieldOfView = 60f;
+            cam.cullingMask &= ~((1 << ShipView.ScopeHiddenLayer) | (1 << TacticalMapView.MapLayer));
             cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = 60000f;
+            cam.farClipPlane = 20000f;
             go.tag = "MainCamera";
             go.transform.position = new Vector3(0f, 5f, -15f);
             go.transform.rotation = Quaternion.Euler(10f, 0f, 0f);
@@ -93,13 +113,16 @@ namespace StarPawn.Presentation
 
         private void StartBattle()
         {
+            SetMapOpen(false, false);
             Result = null;
             ResultShown = false;
             SettleMessage = null;
+            RestoreScopeShip();
+            _scopeActive = false;
             _registry.ResetAll();
             _registry.Fx.ClearAll();
 
-            // 与 CLI 同一套敌舰编成：3 艘巡逻艇，260 km 正面。
+            // 与 CLI 同一套敌舰编成：3 艘巡逻艇，2600 km 正面。
             EntityId[] enemies =
             {
                 new EntityId("enemy.0"),
@@ -109,6 +132,11 @@ namespace StarPawn.Presentation
             _facade.LaunchBattle(enemies);
             Snapshot = _facade.ReadBattleSnapshot();
             InputState.ResetFor(null);
+            _hud.ResetAssistFeedback();
+            _map.ResetFor(Snapshot);
+            ResetViewToShip();
+            MainCamera.fieldOfView = 60f;
+            CapturePointer();
         }
 
         private void FixedUpdate()
@@ -128,13 +156,21 @@ namespace StarPawn.Presentation
         {
             if (Snapshot != null) _registry.Sync(Snapshot);
 
-            UpdateOrbit();
-            FollowCamera();
+            if (!ResultShown && Input.GetKeyDown(KeyCode.M)) SetMapOpen(!MapOpen, true);
+            else if (MapOpen && Input.GetKeyDown(KeyCode.Escape)) SetMapOpen(false, false);
+            if (MapOpen)
+            {
+                _map.Refresh(Snapshot);
+                _map.HandleInput();
+            }
+            else UpdateOrbit();
 
             if (!ResultShown && _facade.TryGetBattleResult(out BattleResult result))
             {
                 Result = result;
                 ResultShown = true;
+                SetMapOpen(false, false);
+                ReleasePointer();
                 CommandResult settle = _facade.SettleBattle(result.BattleId);
                 SettleMessage = settle.Success
                     ? "结算完成：击沉 " + result.DestroyedEnemyIds.Length + " / 损失 " + result.LostAllyIds.Length +
@@ -150,49 +186,172 @@ namespace StarPawn.Presentation
             }
         }
 
-        /// <summary>右键拖动环绕旗舰（yaw/pitch 偏移），松手缓慢回正。左键留给开火，滚轮留给变焦。</summary>
-        private void UpdateOrbit()
+        public CommandResult NavigateSelectedSquad(Vec3 target)
         {
-            if (Input.GetMouseButton(1))
+            return _facade.SubmitCombatCommand(new SquadNavigationCommand
             {
-                _orbitYaw += Input.GetAxis("Mouse X") * 2.5f;
-                _orbitPitch = Mathf.Clamp(_orbitPitch + Input.GetAxis("Mouse Y") * 1.8f, -60f, 60f);
+                SquadIndex = InputState.CurrentSquadIndex,
+                TargetX = target.X, TargetY = target.Y, TargetZ = target.Z
+            });
+        }
+
+        private void SetMapOpen(bool open, bool captureOnClose)
+        {
+            MapOpen = open;
+            _map.CancelSelection();
+            _map.gameObject.SetActive(open);
+            MainCamera.enabled = !open;
+            if (open)
+            {
+                _scopeActive = false;
+                ReleasePointer();
+                _map.Refresh(Snapshot);
             }
-            else
+            else if (captureOnClose && !ResultShown) CapturePointer();
+        }
+
+        private void LateUpdate()
+        {
+            // 所有舰体 View 更新后再追踪，使用同一份显示位置避免相对抖动。
+            FollowCamera();
+            float targetFov = _scopeActive ? 30f : 60f;
+            MainCamera.fieldOfView = Mathf.Lerp(MainCamera.fieldOfView, targetFov,
+                1f - (float)Math.Exp(-12f * Time.deltaTime));
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
             {
-                float k = Mathf.Clamp01(Time.deltaTime * 2f);
-                _orbitYaw = Mathf.Lerp(_orbitYaw, 0f, k);
-                _orbitPitch = Mathf.Lerp(_orbitPitch, 0f, k);
+                ReleasePointer();
+                Instance = null;
             }
         }
 
-        /// <summary>追舰第三人称：贴在旗舰后方上方（叠加右键环视偏移），滚轮缩放。旗舰阵亡后镜头悬停在最后位置。</summary>
+        private void CapturePointer()
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+            // 用于重新捕获光标的点击不应同时发射。
+            _waitingForFireRelease = true;
+        }
+
+        private void ReleasePointer()
+        {
+            RestoreScopeShip();
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) ReleasePointer();
+        }
+
+        private void OnDisable()
+        {
+            if (Instance == this)
+            {
+                SetMapOpen(false, false);
+                ReleasePointer();
+            }
+        }
+
+        private void ResetViewToShip()
+        {
+            ShipSnapshot player = FindPlayerShip();
+            _viewYaw = player != null ? player.Yaw : 0f;
+            _viewPitch = player != null ? Mathf.Clamp(player.Pitch, -80f, 80f) : 0f;
+        }
+
+        /// <summary>世界空间观察方向独立于舰体姿态，右键只控制瞄准镜。</summary>
+        private void UpdateOrbit()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) ReleasePointer();
+            else if (!ResultShown && Cursor.lockState != CursorLockMode.Locked &&
+                     Input.GetMouseButtonDown(0))
+            {
+                CapturePointer();
+                return;
+            }
+
+            if (!Input.GetMouseButton(0)) _waitingForFireRelease = false;
+            if (ControlsActive)
+            {
+                if (Input.GetKeyDown(KeyCode.R)) ResetViewToShip();
+                float sensitivity = Input.GetMouseButton(1) ? 0.8f : 2.5f;
+                _viewYaw = (_viewYaw + Input.GetAxis("Mouse X") * sensitivity) % 360f;
+                _viewPitch = Mathf.Clamp(_viewPitch - Input.GetAxis("Mouse Y") * sensitivity, -80f, 80f);
+                _camDistance = Mathf.Clamp(_camDistance - Input.mouseScrollDelta.y * 2.4f, 9f, 240f);
+            }
+
+
+        }
+
+        /// <summary>位置跟随显示中的旗舰，旋转只使用鼠标观察方向。</summary>
         private void FollowCamera()
         {
             ShipSnapshot player = FindPlayerShip();
-            if (player != null)
+            if (player == null)
             {
-                _camDistance = Mathf.Clamp(_camDistance - Input.mouseScrollDelta.y * 0.8f, 3f, 80f);
-
-                Vector3 pos = SimMath.ToWorld(player.X, player.Y, player.Z);
-                Quaternion rot = Quaternion.Euler(player.Pitch, player.Yaw, player.Roll);
-                Vector3 forward = rot * Vector3.forward;
-
-                Quaternion orbit = Quaternion.Euler(_orbitPitch, _orbitYaw, 0f);
-                Vector3 desired = pos + orbit * (-forward * _camDistance + Vector3.up * (_camDistance * 0.35f));
-                float k = Mathf.Clamp01(Time.deltaTime * 3.5f);
-                MainCamera.transform.position = Vector3.Lerp(MainCamera.transform.position, desired, k);
-                MainCamera.transform.LookAt(pos + forward * 10f);
+                _scopeActive = false;
+                RestoreScopeShip();
+                return;
             }
+
+            ShipView view = _registry.TryGetShipView(player.ShipId);
+            Vector3 pos = view != null
+                ? view.transform.position : SimMath.ToWorld(player.X, player.Y, player.Z);
+            Vector3 pivot = pos + Vector3.up * 1.8f;
+            Vector3 scopePosition = view != null ? view.ScopePosition : pivot;
+            bool scopeRequested = ControlsActive && Input.GetMouseButton(1);
+            if (scopeRequested != _scopeActive)
+            {
+                // 切换前先记录中心射线的世界落点，再从新观察位置看向它。
+                if (BattleInputController.TryReticleAimPoint(MainCamera, Snapshot, out Vector3 aimPoint))
+                {
+                    Vector3 origin = scopeRequested ? scopePosition : pivot;
+                    Vector3 direction = aimPoint - origin;
+                    if (direction.sqrMagnitude > 1e-6f)
+                    {
+                        _viewYaw = (float)Math.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+                        _viewPitch = Mathf.Clamp(-(float)Math.Atan2(direction.y,
+                            Math.Sqrt(direction.x * direction.x + direction.z * direction.z)) *
+                            Mathf.Rad2Deg, -80f, 80f);
+                    }
+                }
+                _scopeActive = scopeRequested;
+            }
+
+            if (_hiddenShip != null && (!_scopeActive || _hiddenShip != view)) RestoreScopeShip();
+            if (_scopeActive && view != null)
+            {
+                view.SetScopeHidden(true);
+                _hiddenShip = view;
+            }
+
+            Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
+            MainCamera.transform.position = _scopeActive
+                ? scopePosition : pivot - rotation * Vector3.forward * _camDistance;
+            MainCamera.transform.rotation = rotation;
         }
 
+        private void RestoreScopeShip()
+        {
+            if (_hiddenShip != null) _hiddenShip.SetScopeHidden(false);
+            _hiddenShip = null;
+        }
+
+        /// <summary>当前操作分队的主舰（1/2/3/4 切换）。相机、瞄准镜与自舰剔除都以它为准。</summary>
         private ShipSnapshot FindPlayerShip()
         {
             if (Snapshot == null || Snapshot.Ships == null) return null;
+            int squad = InputState != null ? InputState.CurrentSquadIndex : 0;
             for (int i = 0; i < Snapshot.Ships.Length; i++)
             {
                 ShipSnapshot s = Snapshot.Ships[i];
-                if (s.IsAlly && s.Role == SquadRole.Flagship && s.IsAlive) return s;
+                if (s.IsAlly && s.SquadIndex == squad &&
+                    s.Role == SquadRole.Flagship && s.IsAlive) return s;
             }
             return null;
         }

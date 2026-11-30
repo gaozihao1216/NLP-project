@@ -18,8 +18,25 @@ namespace StarPawn.Presentation
         public EntityId ShipId { get; private set; }
         public bool IsAliveMark { get; private set; }
 
+        // 运行时灰盒专用层，仅供主相机在瞄准镜中剔除当前自舰。
+        public const int ScopeHiddenLayer = 31;
+        private bool _scopeHidden;
+
+        public Vector3 ScopePosition => transform.position +
+            transform.rotation * new Vector3(0f, 0.66f, 1.05f);
+
+        public void SetScopeHidden(bool hidden)
+        {
+            if (_scopeHidden == hidden) return;
+            _scopeHidden = hidden;
+            int layer = hidden ? ScopeHiddenLayer : 0;
+            foreach (Transform part in GetComponentsInChildren<Transform>(true))
+                part.gameObject.layer = layer;
+        }
+
         private Color _baseColor;
         private Transform _body;
+        private bool _hasPosition;
         private readonly List<Transform> _turrets = new List<Transform>();
 
         public void Build(ShipSnapshot s)
@@ -31,7 +48,7 @@ namespace StarPawn.Presentation
             GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
             body.name = "Body";
             body.transform.SetParent(transform, false);
-            body.transform.localScale = new Vector3(0.5f, 0.28f, 0.9f);
+            body.transform.localScale = new Vector3(1.5f, 0.84f, 2.7f);
             DisableCollider(body);
             _body = body.transform;
 
@@ -39,8 +56,8 @@ namespace StarPawn.Presentation
             GameObject nose = GameObject.CreatePrimitive(PrimitiveType.Cube);
             nose.name = "NoseMark";
             nose.transform.SetParent(transform, false);
-            nose.transform.localPosition = new Vector3(0f, 0f, 0.52f);
-            nose.transform.localScale = new Vector3(0.06f, 0.06f, 0.16f);
+            nose.transform.localPosition = new Vector3(0f, 0f, 1.56f);
+            nose.transform.localScale = new Vector3(0.18f, 0.18f, 0.48f);
             SetColor(nose, new Color(1f, 0.85f, 0.3f));
             DisableCollider(nose);
         }
@@ -56,7 +73,12 @@ namespace StarPawn.Presentation
             }
             gameObject.SetActive(true);
 
-            transform.position = SimMath.ToWorld(s.X, s.Y, s.Z);
+            Vector3 position = SimMath.ToWorld(s.X, s.Y, s.Z);
+            // 平滑固定步长快照，首帧直接落位，避免从原点飞入。
+            transform.position = _hasPosition
+                ? Vector3.Lerp(transform.position, position, Mathf.Clamp01(Time.deltaTime * 15f))
+                : position;
+            _hasPosition = true;
             transform.rotation = Quaternion.Euler(s.Pitch, s.Yaw, s.Roll);
 
             if (_body != null)
@@ -88,8 +110,9 @@ namespace StarPawn.Presentation
                 {
                     GameObject gun = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     gun.name = "Turret." + turrets[i].TurretId;
+                    gun.layer = gameObject.layer;
                     gun.transform.SetParent(transform, false);
-                    gun.transform.localScale = new Vector3(0.1f, 0.1f, 0.32f);
+                    gun.transform.localScale = new Vector3(0.3f, 0.3f, 0.96f);
                     SetColor(gun, new Color(0.32f, 0.34f, 0.38f));
                     DisableCollider(gun);
                     _turrets.Add(gun.transform);

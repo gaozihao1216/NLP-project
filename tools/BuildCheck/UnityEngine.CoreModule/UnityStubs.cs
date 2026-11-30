@@ -195,6 +195,7 @@ namespace UnityEngine
         public GameObject gameObject { get; internal set; }
         public Transform transform { get; internal set; }
 
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component => new T[0];
         public T GetComponent<T>() where T : Component => null;
         public T GetComponentInChildren<T>() where T : Component => null;
     }
@@ -215,6 +216,7 @@ namespace UnityEngine
 
         public Transform transform { get; internal set; }
         public string tag { get; set; }
+        public int layer { get; set; }
         public bool activeSelf { get; internal set; } = true;
 
         public void SetActive(bool value) { activeSelf = value; }
@@ -260,6 +262,16 @@ namespace UnityEngine
 
     public class MeshRenderer : Renderer { }
 
+    public class LineRenderer : Renderer
+    {
+        public bool enabled { get; set; }
+        public bool useWorldSpace { get; set; }
+        public bool loop { get; set; }
+        public float widthMultiplier { get; set; }
+        public int positionCount { get; set; }
+        public void SetPosition(int index, Vector3 position) { }
+    }
+
     public class Collider : Behaviour { }
     public class BoxCollider : Collider { }
     public class SphereCollider : Collider { }
@@ -279,6 +291,9 @@ namespace UnityEngine
 
     public class Camera : Behaviour
     {
+        public Rect rect { get; set; }
+        public float depth { get; set; }
+        public int cullingMask { get; set; }
         public CameraClearFlags clearFlags { get; set; }
         public Color backgroundColor { get; set; }
         public float fieldOfView { get; set; }
@@ -319,7 +334,7 @@ namespace UnityEngine
         public void Apply() { }
     }
 
-    public class Material
+    public class Material : Object
     {
         public Material(Shader shader) { }
         public Color color { get; set; }
@@ -341,10 +356,19 @@ namespace UnityEngine
     {
         None, Space, Return, Escape, Tab,
         W, A, S, D, Q, E, R, F, G, T, X, Z,
+        F1, F2, F3, F4, M,
         Alpha0, Alpha1, Alpha2, Alpha3, Alpha4,
         Mouse0, Mouse1,
         UpArrow, DownArrow, LeftArrow, RightArrow,
         LeftShift, LeftControl
+    }
+
+    public enum CursorLockMode { None, Locked, Confined }
+
+    public static class Cursor
+    {
+        public static CursorLockMode lockState { get; set; }
+        public static bool visible { get; set; }
     }
 
     public static class Input
@@ -362,11 +386,40 @@ namespace UnityEngine
 
     // ---- GUI（Unity 里在 IMGUIModule；桩合并） ----
 
+    public enum TextAnchor
+    {
+        UpperLeft, UpperCenter, UpperRight,
+        MiddleLeft, MiddleCenter, MiddleRight,
+        LowerLeft, LowerCenter, LowerRight
+    }
+
+    /// <summary>IMGUI 样式。桩只给 HUD 会用到的两个成员（对齐与字号）。</summary>
+    public class GUIStyle
+    {
+        public TextAnchor alignment { get; set; } = TextAnchor.UpperLeft;
+        public int fontSize { get; set; } = 12;
+        public GUIStyle() { }
+        public GUIStyle(GUIStyle other)
+        {
+            if (other != null) { alignment = other.alignment; fontSize = other.fontSize; }
+        }
+    }
+
+    public class GUISkin
+    {
+        public GUIStyle label { get; set; } = new GUIStyle();
+        public GUIStyle box { get; set; } = new GUIStyle();
+    }
+
     public static class GUI
     {
         public static Color color { get; set; } = Color.white;
+        public static GUISkin skin { get; set; } = new GUISkin();
+        public static bool Button(Rect rect, string text) => false;
         public static void Box(Rect rect, string text) { }
+        public static void Box(Rect rect, string text, GUIStyle style) { }
         public static void Label(Rect rect, string text) { }
+        public static void Label(Rect rect, string text, GUIStyle style) { }
         public static void DrawTexture(Rect rect, Texture2D image) { }
     }
 

@@ -1,14 +1,28 @@
-// 玩家输入 → 战斗命令。键位以 docs/combat-controls.md 第 0/2 节为准（2026-11-27 按文档重写）。
+// 玩家输入 → 战斗命令。键位以 docs/combat-controls.md 第 0/2 节为准（2026-11-30 分队版）。
 //
 // 分档（combat-controls.md §0）：
 //   核心  W/S 俯仰、A/D 偏航、空格 推力档循环
-//   常用  左键开火、Tab 锁定
-//   辅助  Q/E 滚转、F 飞控、1/2/3 能源档
+//   常用  左键开火、Tab 锁定、1/2/3/4 切换分队
+//   辅助  Q/E 滚转、F 飞控、F1/F2/F3 能源档、G 速度对齐、X 自动制动
 //   高级  Shift 反推
 //
+// 分队切换：1/2/3/4 把操舵/开火/锁定的接收舰切到该分队的主舰，相机与地图选中态同步。
+// 切换时清空本地的推力档位与锁定——那是上一艘舰的状态，不该带到新舰上。
+//
+// 手动接管（ combat-controls.md §2）：按住姿态键/Shift 或按空格换档，除了取消辅助，
+// 也会取消**当前分队主舰的导航任务**（SquadCancelNavigationCommand，先于本步操舵命令提交）；
+// 副舰的编队保持不受影响。
+//
+// 辅助模式（combat-controls.md §2.3）：G / X 一键开、再按取消；两种之间直接互切。
+// **持续发送 ≠ 主动接管**：Tick 每 tick 都发 HelmCommand，但那只代表「当前控制状态」，
+// 不能拿它去取消辅助——否则辅助每 tick 都会被打断。真正的接管信号只有两个：
+//   1) 玩家按住姿态键（WASD/QE）或 Shift 反推（Tick 里判，先发 Off 再发 HelmCommand）；
+//   2) 玩家按了空格（Update 里判，档位循环本身就是一次推力指令）。
+// 顺序不能反：命令按提交顺序生效，先 Helm 后 Off 会把刚写进去的手动推力清零。
+//
 // 鼠标三维瞄准（§2.1，锁定微调除外）：
-//   光标压在舰上 → 射线与包围球求交，取最近命中点；
-//   光标在空白处 → 射线与"距相机 200 km、垂直于相机朝向的过场平面"求交；
+//   中心准星压在舰上 → 射线与包围球求交，取最近命中点；
+//   中心准星在空白处 → 射线与"距相机 200 km、垂直于相机朝向的过场平面"求交；
 //   已锁定       → 不发 AimCommand（仿真按锁定目标解提前量；±3° 微调待契约支持，
 //                  见 combat-controls.md 缺口清单"鼠标只能给世界点"一行）。
 //
@@ -30,14 +44,16 @@ namespace StarPawn.Presentation
     {
         /// <summary>推力档位循环（combat-controls.md §2：0 → 1/3 → 2/3 → 1 → 0；档位数[待定]，按文档示例四档）。</summary>
         private static readonly float[] ThrustSteps = { 0f, 1f / 3f, 2f / 3f, 1f };
-        /// <summary>光标拾取舰用的包围球半径（km）。舰体碰撞半径 0.2–0.37，拾取放宽到 1 km 好点。</summary>
-        private const float PickRadiusKm = 1f;
+        /// <summary>中心准星拾取舰用的包围球半径（km）。舰体碰撞半径 0.2–0.37，拾取放宽到 1 km 好点。</summary>
+        private const float PickRadiusKm = 3f;
         /// <summary>空白处瞄准的过场平面距离（km，距相机，§2.1）。</summary>
-        private const float AimPlaneDistanceKm = 200f;
+        private const float AimPlaneDistanceKm = 2000f;
 
         /// <summary>玩家操控的旗舰。快照里找不到（阵亡）时 HasPlayer=false，不发操舵命令。</summary>
         public EntityId PlayerShipId { get; private set; }
         public bool HasPlayer { get; private set; }
+        /// <summary>当前操作分队（1/2/3/4 切换，0 起算）。操舵/开火/锁定的接收舰 = 该分队主舰。</summary>
+        public int CurrentSquadIndex { get; private set; }
 
         public float ThrustSetpoint { get; private set; }
         public bool FlightAssist { get; private set; }
@@ -46,6 +62,13 @@ namespace StarPawn.Presentation
         /// <summary>未锁定且本 tick 鼠标给出了瞄准点时为 true（HUD 显示瞄准模式用）。</summary>
         public bool ManualAimActive { get; private set; }
 
+        /// <summary>
+        /// 最近一次请求的辅助模式（含 Off）。HUD 用它说清「刚结束的是哪一种辅助」：
+        /// 静止的舰开对齐会在同一 tick 里开完又结束，快照里从头到尾都是 Off，
+        /// 只有发起方知道刚才点的是 G 还是 X。
+        /// </summary>
+        public AssistMode AssistRequested { get; private set; }
+
         /// <summary>最近一次被拒绝的命令 / 输入提示（HUD 显示失败原因，不再靠猜）。</summary>
         public string LastCommandError { get; private set; }
 
@@ -53,11 +76,28 @@ namespace StarPawn.Presentation
         private CampaignFacade _facade; // Tick 时缓存，供离散输入（锁定/能量档）提交命令
         private int _thrustStep;
         private bool _assist = true;
+        private AssistMode? _pendingAssistMode;
+        private int _pendingAssistTick;
+
+        // 物理步确认前按最后一条已接受请求判断，避免 Update 快于 FixedUpdate 时漏取消。
+        private AssistMode CurrentAssistMode
+        {
+            get
+            {
+                BattleSnapshot snap = _facade != null ? _facade.ReadBattleSnapshot() : null;
+                if (_pendingAssistMode.HasValue && snap != null && snap.Clock.Tick > _pendingAssistTick)
+                    _pendingAssistMode = null;
+                if (_pendingAssistMode.HasValue) return _pendingAssistMode.Value;
+                ShipSnapshot player = snap != null ? FindFlagship(snap, CurrentSquadIndex) : _player;
+                return player != null ? player.AssistMode : AssistMode.Off;
+            }
+        }
 
         public void ResetFor(BattleStartSpec spec)
         {
             PlayerShipId = new EntityId();
             HasPlayer = false;
+            CurrentSquadIndex = 0;
             _thrustStep = 0;
             ThrustSetpoint = 0f;
             _assist = true;
@@ -65,6 +105,9 @@ namespace StarPawn.Presentation
             LockedTargetId = new EntityId();
             PowerMode = PowerPreset.Balanced;
             ManualAimActive = false;
+            AssistRequested = AssistMode.Off;
+            _pendingAssistMode = null;
+            _pendingAssistTick = 0;
             LastCommandError = null;
             _player = null;
         }
@@ -72,12 +115,57 @@ namespace StarPawn.Presentation
         /// <summary>离散输入放 Update（按一下只触发一次）。</summary>
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.Space)) CycleThrust();
-            if (Input.GetKeyDown(KeyCode.F)) _assist = !_assist;
+            var controller = BattleSceneController.Instance;
+            if (controller == null || controller.ResultShown) return;
+            // 1/2/3/4：切换操作分队（combat-controls.md §2，2026-11-30）。
+            if (Input.GetKeyDown(KeyCode.Alpha1)) SelectSquad(0);
+            if (Input.GetKeyDown(KeyCode.Alpha2)) SelectSquad(1);
+            if (Input.GetKeyDown(KeyCode.Alpha3)) SelectSquad(2);
+            if (Input.GetKeyDown(KeyCode.Alpha4)) SelectSquad(3);
+            if (!controller.ControlsActive) return;
+            if (Input.GetKeyDown(KeyCode.Space))
+            {
+                // 档位循环本身就是一次推力指令：先取消导航/辅助，再换档，本步的手动推力才不会被覆盖。
+                CycleThrust();
+                CancelNavForManualInput();
+                CancelAssistForManualInput();
+            }
+            if (Input.GetKeyDown(KeyCode.F))
+            {
+                _assist = !_assist;
+                // 辅助的方向控制依赖飞控把残余角速度收干净，关掉飞控后两者会互相打架，
+                // 所以关飞控时一并把正在跑的辅助取消。
+                if (!_assist) CancelAssistForManualInput();
+            }
+            if (Input.GetKeyDown(KeyCode.G)) ToggleAssist(AssistMode.AlignVelocity);
+            if (Input.GetKeyDown(KeyCode.X)) ToggleAssist(AssistMode.Brake);
             if (Input.GetKeyDown(KeyCode.Tab)) ToggleLock();
-            if (Input.GetKeyDown(KeyCode.Alpha1)) SendPower(PowerPreset.Navigation);
-            if (Input.GetKeyDown(KeyCode.Alpha2)) SendPower(PowerPreset.Balanced);
-            if (Input.GetKeyDown(KeyCode.Alpha3)) SendPower(PowerPreset.Engagement);
+            // 能源三档让位给分队切换，改 F1/F2/F3（辅助档）。
+            if (Input.GetKeyDown(KeyCode.F1)) SendPower(PowerPreset.Navigation);
+            if (Input.GetKeyDown(KeyCode.F2)) SendPower(PowerPreset.Balanced);
+            if (Input.GetKeyDown(KeyCode.F3)) SendPower(PowerPreset.Engagement);
+        }
+
+        /// <summary>
+        /// 切换操作分队。清空本地推力档位与锁定——那是上一艘舰的状态；
+        /// 新分队主舰从「零推力、未锁定」开始，和它开局的默认一致。
+        /// </summary>
+        public void SelectSquad(int squadIndex)
+        {
+            if (CurrentSquadIndex == squadIndex) return;
+            BattleSnapshot snapshot = _facade != null ? _facade.ReadBattleSnapshot() : null;
+            if (snapshot == null || FindFlagship(snapshot, squadIndex) == null)
+            {
+                LastCommandError = "该分队没有存活主舰";
+                return;
+            }
+            _pendingAssistMode = null;
+            CurrentSquadIndex = squadIndex;
+            _thrustStep = 0;
+            ThrustSetpoint = 0f;
+            LockedTargetId = new EntityId();
+            FindPlayer(snapshot);
+            LastCommandError = null;
         }
 
         /// <summary>持续输入放 FixedUpdate（每 tick 提交一次当前状态）。</summary>
@@ -88,6 +176,30 @@ namespace StarPawn.Presentation
 
             FindPlayer(snap);
             if (!HasPlayer || _player == null) return;
+
+            var controller = BattleSceneController.Instance;
+            bool controls = controller != null && controller.ControlsActive;
+
+            // 手动接管：玩家真的在给姿态/反推输入时，先取消导航与辅助，再让本步的手动输入生效。
+            // 注意这里判的是**按键状态**，不是「本 tick 有没有发 HelmCommand」——
+            // 后者每 tick 都成立，拿它当接管信号会让辅助永远开不起来。
+            if (controls && (AttitudeHeld() || Input.GetKey(KeyCode.LeftShift)))
+            {
+                CancelNavForManualInput();
+                CancelAssistForManualInput();
+            }
+
+            if (!controls)
+            {
+                // 中心准星释放时停止持续输入；推力档位仍维持已有设定。
+                // 已开启的辅助不受影响：辅助由仿真每 tick 自己推进，不依赖这里的输入。
+                Submit(new HelmCommand
+                {
+                    ShipId = PlayerShipId, Thrust = ThrustSetpoint, FlightAssist = _assist
+                });
+                ManualAimActive = false;
+                return;
+            }
 
             // 角加速度输入：按住有效（仿真侧每 tick 清零，飞控负责回正）。
             float pitch = (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f);
@@ -109,7 +221,7 @@ namespace StarPawn.Presentation
             });
 
             // 左键开火：按住即射，装填/射界/能源由仿真把关（§5.2 的检查顺序在仿真侧）。
-            if (Input.GetMouseButton(0))
+            if (controller.CanFire && Input.GetMouseButton(0))
             {
                 Submit(new FireCommand { ShipId = PlayerShipId });
             }
@@ -120,7 +232,7 @@ namespace StarPawn.Presentation
             {
                 Camera cam = BattleSceneController.Instance != null
                     ? BattleSceneController.Instance.MainCamera : null;
-                if (cam != null && TryMouseAimPoint(cam, snap, out Vector3 aimKm))
+                if (cam != null && TryReticleAimPoint(cam, snap, out Vector3 aimKm))
                 {
                     ManualAimActive = true;
                     Submit(new AimCommand
@@ -140,6 +252,72 @@ namespace StarPawn.Presentation
             ThrustSetpoint = ThrustSteps[_thrustStep];
         }
 
+        /// <summary>G / X：同一个键再按一次取消，按另一个键直接切过去。</summary>
+        private void ToggleAssist(AssistMode mode)
+        {
+            if (!HasPlayer) return;
+            RequestAssist(CurrentAssistMode == mode ? AssistMode.Off : mode);
+        }
+
+        /// <summary>
+        /// 请求辅助模式。**开启与切换都把客户端记住的推力档位清零**——辅助期间推力由辅助决定，
+        /// 结束时仿真也把档位留在 0；客户端若还记着开辅助之前的高档位，下一次 HelmCommand
+        /// 就会把舰重新推起来，「完成后保持零推力」和「下一次空格从低档开始」两条都会破。
+        /// </summary>
+        private void RequestAssist(AssistMode mode)
+        {
+            if (!HasPlayer || _facade == null) return;
+            BattleSnapshot before = _facade.ReadBattleSnapshot();
+            CommandResult result = _facade.SubmitCombatCommand(
+                new AssistCommand { ShipId = PlayerShipId, Mode = mode });
+            if (!result.Success)
+            {
+                LastCommandError = result.Error.ToString();
+                return;
+            }
+            _pendingAssistMode = mode;
+            _pendingAssistTick = before.Clock.Tick;
+            AssistRequested = mode;
+            if (mode != AssistMode.Off)
+            {
+                _thrustStep = 0;
+                ThrustSetpoint = 0f;
+            }
+
+        }
+
+        /// <summary>
+        /// 手动接管：取消当前分队主舰的导航任务（副舰编队保持不受影响）。
+        /// **必须在提交本步的手动输入之前调用**——命令按提交顺序生效，反了的话
+        /// 取消会把刚写进去的手动操舵清零。
+        /// </summary>
+        private void CancelNavForManualInput()
+        {
+            if (!HasPlayer || _facade == null) return;
+            if (_player == null || !_player.HasNavTarget) return;
+            Submit(new SquadCancelNavigationCommand
+            {
+                SquadIndex = CurrentSquadIndex,
+                ManualOverride = true
+            });
+        }
+
+        /// <summary>
+        /// 手动接管：取消正在跑的辅助。**必须在提交本步的手动输入之前调用**——
+        /// 命令按提交顺序生效，反了的话 Off 会把刚写进去的手动推力清零。
+        /// </summary>
+        private void CancelAssistForManualInput()
+        {
+            if (!HasPlayer || CurrentAssistMode == AssistMode.Off) return;
+            RequestAssist(AssistMode.Off);
+        }
+
+        /// <summary>玩家是否按住任一姿态键。按住即视为接管，辅助让位。</summary>
+        private static bool AttitudeHeld()
+            => Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.S) ||
+               Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.D) ||
+               Input.GetKey(KeyCode.Q) || Input.GetKey(KeyCode.E);
+
         private void ToggleLock()
         {
             if (!HasPlayer) return;
@@ -152,22 +330,22 @@ namespace StarPawn.Presentation
                 return;
             }
 
-            // 未锁定 → 锁定光标下的敌舰（§2.1：光标压舰）。光标下没有就不锁，提示玩家。
+            // 未锁定 → 锁定中心准星下的敌舰（§2.1：中心准星压舰）。中心准星下没有就不锁，提示玩家。
             Camera cam = BattleSceneController.Instance != null
                 ? BattleSceneController.Instance.MainCamera : null;
             BattleSnapshot snap = BattleSceneController.Instance != null
                 ? BattleSceneController.Instance.Snapshot : null;
             if (cam == null || snap == null || snap.Ships == null) return;
 
-            ShipSnapshot underCursor = PickShipUnderCursor(cam, snap, hostileOnly: true);
-            if (underCursor == null)
+            ShipSnapshot underReticle = PickShipAtReticle(cam, snap, hostileOnly: true);
+            if (underReticle == null)
             {
-                LastCommandError = "光标下没有敌舰，按 Tab 前先把准星移到敌舰上";
+                LastCommandError = "准星下没有敌舰，按 Tab 前先把中心准星对准敌舰";
                 return;
             }
 
-            LockedTargetId = underCursor.ShipId;
-            Submit(new LockTargetCommand { ShipId = PlayerShipId, TargetId = underCursor.ShipId });
+            LockedTargetId = underReticle.ShipId;
+            Submit(new LockTargetCommand { ShipId = PlayerShipId, TargetId = underReticle.ShipId });
         }
 
         private void SendPower(PowerPreset preset)
@@ -184,11 +362,11 @@ namespace StarPawn.Presentation
 
         // ---- 鼠标 → 世界点（§2.1 的前两条规则）----
 
-        private static bool TryMouseAimPoint(Camera cam, BattleSnapshot snap, out Vector3 aimKm)
+        public static bool TryReticleAimPoint(Camera cam, BattleSnapshot snap, out Vector3 aimKm)
         {
             aimKm = Vector3.zero;
 
-            ShipSnapshot ship = PickShipUnderCursor(cam, snap, hostileOnly: false);
+            ShipSnapshot ship = PickShipAtReticle(cam, snap, hostileOnly: false);
             if (ship != null)
             {
                 aimKm = SimMath.ToWorld(ship.X, ship.Y, ship.Z);
@@ -196,7 +374,7 @@ namespace StarPawn.Presentation
             }
 
             // 空白处：射线与"距相机 200 km、垂直于相机朝向的平面"求交。
-            Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+            Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f));
             Vector3 fwd = cam.transform.forward;
             float denom = Vector3.Dot(ray.direction, fwd);
             if (Mathf.Abs(denom) < 1e-4f) return false;
@@ -208,21 +386,22 @@ namespace StarPawn.Presentation
         }
 
         /// <summary>
-        /// 光标下的舰（§2.1 第一条：射线与包围球求交，取沿射线最近者）。
+        /// 中心准星下的舰（§2.1 第一条：射线与包围球求交，取沿射线最近者）。
         /// hostileOnly=true 只挑敌舰（Tab 锁定用），false 友敌都算（AimCommand 瞄准用）。
         /// </summary>
-        private static ShipSnapshot PickShipUnderCursor(Camera cam, BattleSnapshot snap, bool hostileOnly)
+        private static ShipSnapshot PickShipAtReticle(Camera cam, BattleSnapshot snap, bool hostileOnly)
         {
             if (snap == null || snap.Ships == null) return null;
 
-            Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+            Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f));
             ShipSnapshot best = null;
             float bestT = float.MaxValue;
 
             for (int i = 0; i < snap.Ships.Length; i++)
             {
                 ShipSnapshot s = snap.Ships[i];
-                if (!s.IsAlive) continue;
+                if (!s.IsAlive || (BattleSceneController.Instance != null &&
+                    s.ShipId == BattleSceneController.Instance.InputState.PlayerShipId)) continue;
                 if (hostileOnly && s.IsAlly) continue;
 
                 Vector3 center = SimMath.ToWorld(s.X, s.Y, s.Z);
@@ -250,27 +429,27 @@ namespace StarPawn.Presentation
 
         private void FindPlayer(BattleSnapshot snap)
         {
-            if (_player != null && _player.IsAlive && _player.IsAlly)
-            {
-                HasPlayer = true;
-                return;
-            }
+            // **每次都用当前快照重绑**，不要缓存上一次的 ShipSnapshot：快照是每 tick 新建的
+            // 一组对象，缓存住的那个永远停在当时的数值上——辅助模式、锁定目标这些逐帧变化的
+            // 字段就读不到了（表现层会一直以为「辅助没开」）。
+            _player = FindFlagship(snap, CurrentSquadIndex);
+            HasPlayer = _player != null;
+            if (HasPlayer) PlayerShipId = _player.ShipId;
+        }
 
-            _player = null;
-            if (snap.Ships == null) { HasPlayer = false; return; }
-
+        /// <summary>
+        /// 存活的我方旗舰，限定当前操作分队。找不到返回 null（阵亡 / 快照未就绪）。
+        /// </summary>
+        private static ShipSnapshot FindFlagship(BattleSnapshot snap, int squadIndex)
+        {
+            if (snap == null || snap.Ships == null) return null;
             for (int i = 0; i < snap.Ships.Length; i++)
             {
                 ShipSnapshot s = snap.Ships[i];
-                if (s.IsAlly && s.Role == SquadRole.Flagship && s.IsAlive)
-                {
-                    _player = s;
-                    PlayerShipId = s.ShipId;
-                    HasPlayer = true;
-                    return;
-                }
+                if (s.IsAlly && s.SquadIndex == squadIndex &&
+                    s.Role == SquadRole.Flagship && s.IsAlive) return s;
             }
-            HasPlayer = false; // 旗舰阵亡：不再发命令，HUD 显示败北
+            return null;
         }
 
         private void Submit(CombatCommand cmd)

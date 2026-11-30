@@ -110,22 +110,22 @@ namespace StarPawn.Presentation
                         break;
 
                     case "Hit":
-                        Fx.Flash(PositionOf(e.TargetId, 1.2f),
+                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.2f)),
                             new Color(1f, 0.75f, 0.25f), 1.1f);
                         break;
 
                     case "Critical":
-                        Fx.Flash(PositionOf(e.TargetId, 1.4f),
+                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.4f)),
                             new Color(1f, 0.45f, 0.15f), 1.8f, 0.3f);
                         break;
 
                     case "Ricochet":
-                        Fx.Flash(PositionOf(e.TargetId, 1.0f),
+                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.0f)),
                             new Color(0.85f, 0.9f, 1f), 0.6f, 0.15f);
                         break;
 
                     case "Destroyed":
-                        Fx.Flash(PositionOf(e.TargetId, 1.5f),
+                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.5f)),
                             new Color(1f, 0.5f, 0.2f), 3.5f, 0.5f);
                         break;
 

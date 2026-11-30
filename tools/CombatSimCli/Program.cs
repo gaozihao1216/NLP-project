@@ -28,6 +28,10 @@ internal static class Program
     /// <summary>从内容目录加载的舰船配置表；Main 里初始化，退出前一直有效。</summary>
     private static ShipCatalog Catalog;
 
+    /// <summary>--nav 参数：分队序号与目标点（-1 表示未启用）。</summary>
+    private static int NavSquad = -1;
+    private static float NavX, NavY, NavZ;
+
     private static int Main(string[] args)
     {
         int seed = 20261122;
@@ -47,6 +51,14 @@ internal static class Program
                 case "--enemies": enemyCount = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                 case "--seconds": maxSeconds = float.Parse(args[++i], CultureInfo.InvariantCulture); break;
                 case "--content": contentRoot = args[++i]; break;
+                case "--nav":
+                    // 分队导航验收入口：--nav squad,x,y,z（世界坐标 km）。
+                    string[] parts = args[++i].Split(',');
+                    NavSquad = int.Parse(parts[0], CultureInfo.InvariantCulture);
+                    NavX = float.Parse(parts[1], CultureInfo.InvariantCulture);
+                    NavY = float.Parse(parts[2], CultureInfo.InvariantCulture);
+                    NavZ = float.Parse(parts[3], CultureInfo.InvariantCulture);
+                    break;
                 default:
                     Console.WriteLine("未知参数: " + args[i]);
                     return 2;
@@ -65,6 +77,17 @@ internal static class Program
         var spec = BuildSpec(seed, enemyCount);
         var runtime = new CombatRuntime();
         runtime.Initialize(spec);
+
+        // 分队导航：命令在开局提交，主舰跑到达链，副舰编队跟随。
+        if (NavSquad >= 0)
+        {
+            var navCheck = runtime.Submit(new SquadNavigationCommand
+            {
+                SquadIndex = NavSquad,
+                TargetX = NavX, TargetY = NavY, TargetZ = NavZ
+            });
+            Console.WriteLine("导航命令提交: " + (navCheck.Success ? "接受" : navCheck.Error.ToString()));
+        }
 
         Console.WriteLine("=== StarPawn 三维战斗仿真 ===");
         Console.WriteLine("seed=" + seed + "  dt=" + spec.FixedStep.ToString("0.####") + "s  lead=" + useLead);
@@ -161,14 +184,14 @@ internal static class Program
         var allies = new List<FleetEntry>
         {
             MakeEntry("ship.g_cruiser", "ally.cruiser", true, 0, new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f), 1f),
-            MakeEntry("ship.a_patrol", "ally.patrol", true, 1, new SpawnPoint(-30f, 10f, -20f, 0f, 0f, 0f), 1f),
+            MakeEntry("ship.a_patrol", "ally.patrol", true, 1, new SpawnPoint(-300f, 100f, -200f, 0f, 0f, 0f), 1f),
         };
 
         var enemies = new List<FleetEntry>();
         for (int i = 0; i < enemyCount; i++)
         {
             enemies.Add(MakeEntry("ship.a_patrol", "enemy." + i, false, i % 4,
-                new SpawnPoint(-40f + i * 40f, 0f, 250f, 180f, 0f, 0f), 1f));
+                new SpawnPoint(-400f + i * 400f, 0f, 2500f, 180f, 0f, 0f), 1f));
         }
 
         return new BattleStartSpec
@@ -201,6 +224,7 @@ internal static class Program
     /// <summary>
     /// 用命令驱动我方（相当于一个会瞄准的玩家）：读快照 → 算提前量 → 发 Helm/Aim/Fire。
     /// 全程走 Submit，不绕过装填与射程限制。
+    /// 带 --nav 时跳过该分队主舰：它的操舵与推力归导航系统，脚本玩家不再抢。
     /// </summary>
     private static void DrivePlayerSide(CombatRuntime runtime, bool useLead)
     {
@@ -210,6 +234,7 @@ internal static class Program
         foreach (var s in snap.Ships)
         {
             if (!s.IsAlly || !s.IsAlive) continue;
+            if (NavSquad >= 0 && s.SquadIndex == NavSquad && s.Role == SquadRole.Flagship) continue;
 
             var stats = Catalog.Get(s.DefinitionId.ToString());
             ShipSnapshot target = NearestEnemy(snap, s);

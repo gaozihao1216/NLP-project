@@ -81,6 +81,447 @@ internal static class Program
             new ShieldProfile(frontDr, sideDr, rearDr, 0.25f, 4f, 8f, drainPerDamage, 0.3f),
             new OverloadProfile(120f, 1.5f, 300f, 6f));
 
+    /// <summary>
+    /// 飞行辅助测试用的编成：一艘我方 + 一艘够不到的敌舰（5000 km，远超任何射程与装填时间）。
+    ///
+    /// 敌舰必须留着——战斗一开局就判「敌方全灭」的话，这一批测试全都在第一帧就结束了。
+    /// 但它离得够远，既打不到也照不到我方，可以当纯粹的背景板。
+    /// 我方限速给 200 km/s，免得「航速被钳住」把速度类断言变成假通过。
+    /// </summary>
+    private static BattleStartSpec AssistSpec(string battleId, EntityId allyId, EntityId enemyId,
+        float timeLimit = 600f, string kind = "Survive")
+        => new BattleStartSpec
+        {
+            BattleId = new EntityId(battleId),
+            MissionId = "mission.smoke",
+            OriginSystemId = new EntityId("sys.kaila"),
+            TargetSystemId = new EntityId("sys.kaila"),
+            Allies = new[]
+            {
+                new FleetEntry
+                {
+                    ShipId = allyId, DefinitionId = new ContentId("ship.test"),
+                    Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                    Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                    Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                        0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                    InheritedHull01 = 1f
+                }
+            },
+            Enemies = new[]
+            {
+                new FleetEntry
+                {
+                    ShipId = enemyId, DefinitionId = new ContentId("ship.test"),
+                    Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                    Spawn = new SpawnPoint(0f, 0f, 5000f, 180f, 0f, 0f),
+                    Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                        0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                    InheritedHull01 = 1f
+                }
+            },
+            BattlefieldLayout = "open_space",
+            Objective = new BattleObjective { Kind = kind, TimeLimitSeconds = timeLimit },
+            RandomSeed = 41,
+            FixedStep = 1f / 30f
+        };
+
+    /// <summary>
+    /// 自动朝向测试用的最小世界：只有一艘舰与时钟。
+    /// </summary>
+    private static CombatWorld HeadingWorld(CombatShip ship, float dt = 1f / 30f)
+    {
+        var w = new CombatWorld { Clock = new SimClock(0, dt) };
+        w.Ships.Add(ship);
+        return w;
+    }
+
+    /// <summary>
+    /// 跑一个固定步长，顺序与 CombatRuntime.Step 一致：
+    /// 辅助算目标角速度 → 合成最终操舵意图 → 能源结算 → 运动积分。
+    /// </summary>
+    private static void HeadingTick(CombatWorld w)
+    {
+        float dt = w.Clock.FixedStep;
+        AssistSystem.Step(w, dt);
+        MovementSystem.ResolveAppliedInput(w, dt);
+        PowerSystem.Step(w, dt);
+        MovementSystem.Step(w, dt);
+        w.Clock = w.Clock.Advance();
+    }
+
+    /// <summary>自动朝向测试用的舰：满血，姿态与角速度由调用方给。</summary>
+    private static CombatShip HeadingShip(ResolvedShipStats stats, Quat attitude,
+        float yawRate = 0f, float pitchRate = 0f, float rollRate = 0f)
+    {
+        var s = new CombatShip
+        {
+            Id = new EntityId("ship.heading"),
+            Stats = stats,
+            Attitude = attitude,
+            AngularVelocity = new Vec3(pitchRate, yawRate, rollRate),
+            Hull = stats.MaxHull,
+            ShieldBuffer = stats.Overload.BufferCapacity,
+            // 留一半电：满电时回充会把扣电盖住，测不出「回正到底扣没扣电」。
+            Energy = stats.Power.Capacity * 0.5f,
+            Power = PowerAllocation.Balanced
+        };
+        s.ResetTurrets();
+        return s;
+    }
+
+    /// <summary>两向量夹角（度）。</summary>
+    private static float AngleDeg(Vec3 a, Vec3 b)
+    {
+        float d = Vec3.Dot(a.Normalized, b.Normalized);
+        if (d > 1f) d = 1f; else if (d < -1f) d = -1f;
+        return (float)Math.Acos(d) * 57.29578f;
+    }
+
+    /// <summary>
+    /// 几何滚转量：机体右轴与世界 +Y 的夹角（度）。
+    /// 90 = 舰体水平（机翼水平），0 = 侧滚 90°（机翼指向天上）。
+    /// 用几何量而不是欧拉角，滚转接近 ±90° 时不退化。
+    /// </summary>
+    private static float GeometricRoll(CombatShip s)
+    {
+        Vec3 f = s.Attitude.Forward;
+        Vec3 r = s.Attitude.Right;
+        Vec3 rp = r - f * Vec3.Dot(r, f);
+        Vec3 up = Vec3.Up - f * Vec3.Dot(Vec3.Up, f);
+        if (rp.Length < 1e-6f || up.Length < 1e-6f) return 0f;
+        float d = Vec3.Dot(rp.Normalized, up.Normalized);
+        if (d > 1f) d = 1f; else if (d < -1f) d = -1f;
+        return (float)Math.Acos(d) * 57.29578f;
+    }
+
+    /// <summary>
+    /// 跑自动朝向直到超时，返回最后一帧的方向误差（度），
+    /// 并带出残余角速度、出现过的最大操舵输入、以及是否出现过 NaN。
+    /// </summary>
+    private static float RunHeading(CombatShip ship, Vec3 target, int maxTicks,
+                                    out Vec3 omega, out float maxInput, out bool finite)
+    {
+        var w = HeadingWorld(ship);
+        maxInput = 0f;
+        finite = true;
+        for (int i = 0; i < maxTicks; i++)
+        {
+            AssistSystem.AimHeading(ship, target);
+            HeadingTick(w);
+
+            var a = ship.AppliedAngularInput;
+            float m = Math.Max(Math.Abs(a.X), Math.Max(Math.Abs(a.Y), Math.Abs(a.Z)));
+            if (m > maxInput) maxInput = m;
+            if (float.IsNaN(a.X) || float.IsNaN(a.Y) || float.IsNaN(a.Z) ||
+                float.IsNaN(ship.AngularVelocity.X) || float.IsNaN(ship.AngularVelocity.Y) ||
+                float.IsNaN(ship.Attitude.Forward.X) || float.IsNaN(ship.Attitude.Forward.Y))
+                finite = false;
+        }
+        omega = ship.AngularVelocity;
+        return AngleDeg(ship.Attitude.Forward, target);
+    }
+
+    /// <summary>转向负载口径：能源系统按最终执行意图算的那一份。</summary>
+    private static float TurnUse(CombatShip s)
+        => (Math.Abs(s.AppliedAngularInput.X) +
+            Math.Abs(s.AppliedAngularInput.Y) +
+            Math.Abs(s.AppliedAngularInput.Z)) / 3f;
+
+    /// <summary>
+    /// AlignVelocity 测试用的编成：我方一艘 + 5000 km 外的敌舰。
+    /// 敌舰留着是为了让战斗不因「敌方全灭」提前结束，但远到打不到也照不到我方。
+    /// 我方用指定属性与初始姿态，方便造不同机动能力、不同初始朝向的舰。
+    /// </summary>
+    private static BattleStartSpec AlignSpec(string battleId, EntityId allyId, EntityId enemyId,
+        ResolvedShipStats allyStats, float yaw = 0f, float pitch = 0f, float roll = 0f,
+        float timeLimit = 3000f)
+        => new BattleStartSpec
+        {
+            BattleId = new EntityId(battleId),
+            MissionId = "mission.smoke",
+            OriginSystemId = new EntityId("sys.kaila"),
+            TargetSystemId = new EntityId("sys.kaila"),
+            Allies = new[]
+            {
+                new FleetEntry
+                {
+                    ShipId = allyId, DefinitionId = new ContentId("ship.test"),
+                    Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                    Spawn = new SpawnPoint(0f, 0f, 0f, yaw, pitch, roll),
+                    Stats = allyStats,
+                    InheritedHull01 = 1f
+                }
+            },
+            Enemies = new[]
+            {
+                new FleetEntry
+                {
+                    ShipId = enemyId, DefinitionId = new ContentId("ship.test"),
+                    Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                    Spawn = new SpawnPoint(0f, 0f, 5000f, 180f, 0f, 0f),
+                    Stats = allyStats,
+                    InheritedHull01 = 1f
+                }
+            },
+            BattlefieldLayout = "open_space",
+            Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = timeLimit },
+            RandomSeed = 47,
+            FixedStep = 1f / 30f
+        };
+
+    /// <summary>
+    /// 跑一遍完整的 AlignVelocity 流程，返回结束时的方向误差（度）。
+    /// 两次调用应当给出同样的值——这是确定性检查的抓手。
+    /// </summary>
+    private static float AlignOutcome(string battleId, ResolvedShipStats stats)
+    {
+        var ally = new EntityId("ally.align");
+        var enemy = new EntityId("enemy.far");
+        var rt = new CombatRuntime();
+        rt.Initialize(AlignSpec(battleId, ally, enemy, stats));
+        BuildSideSlip(rt, ally, 60, 120, -1f);
+        var run = RunAlign(rt, ally, 600);
+        return AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+    }
+
+    /// <summary>
+    /// 造出「有速度、但舰首没对上」的场景。
+    ///
+    /// 真实运行时开局速度恒为 0（SpawnPoint 不含速度），只能先推一段造出速度，
+    /// 再停推、只转舰首，造出侧滑。推力档位是粘滞的：停推那一帧要显式写 Thrust=0。
+    /// </summary>
+    private static void BuildSideSlip(CombatRuntime rt, EntityId ally, int thrustTicks,
+        int turnTicks, float yaw, float pitch = 0f, float roll = 0f)
+    {
+        for (int i = 0; i < thrustTicks; i++)
+        {
+            rt.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+            rt.Step();
+        }
+        for (int i = 0; i < turnTicks; i++)
+        {
+            rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Yaw = yaw, Pitch = pitch, Roll = roll });
+            rt.Step();
+        }
+    }
+
+    /// <summary>快照里的舰首方向（世界坐标）。</summary>
+    private static Vec3 ForwardOf(ShipSnapshot s)
+        => Quat.FromEulerDeg(s.Yaw, s.Pitch, s.Roll).Forward;
+
+    /// <summary>快照里的速度矢量（世界坐标）。</summary>
+    private static Vec3 VelocityOf(ShipSnapshot s) => new Vec3(s.Vx, s.Vy, s.Vz);
+
+    /// <summary>快照里的几何滚转量（右轴与世界 +Y 的夹角，90 = 水平）。</summary>
+    private static float GeometricRollOf(ShipSnapshot s)
+    {
+        var q = Quat.FromEulerDeg(s.Yaw, s.Pitch, s.Roll);
+        Vec3 f = q.Forward;
+        Vec3 r = q.Right;
+        Vec3 rp = r - f * Vec3.Dot(r, f);
+        Vec3 up = Vec3.Up - f * Vec3.Dot(Vec3.Up, f);
+        if (rp.Length < 1e-6f || up.Length < 1e-6f) return 0f;
+        float d = Vec3.Dot(rp.Normalized, up.Normalized);
+        if (d > 1f) d = 1f; else if (d < -1f) d = -1f;
+        return (float)Math.Acos(d) * 57.29578f;
+    }
+
+    /// <summary>快照里机体上轴与世界 +Y 的夹角（度）：0 = 舰体正立，90 = 侧躺，180 = 倒扣。</summary>
+    private static float UpTiltOf(ShipSnapshot s)
+        => AngleDeg(Quat.FromEulerDeg(s.Yaw, s.Pitch, s.Roll).Up, Vec3.Up);
+
+    /// <summary>AlignVelocity 跑一遍的结果。</summary>
+    private sealed class AlignRun
+    {
+        public bool SubmitOk;
+        public string SubmitError = "";
+        public int Ticks;
+        public bool Ended;
+        public string EndEvent = "";
+        public ShipSnapshot Snap;
+        public float MaxOmega;
+        public float MaxSpeedDrift;
+    }
+
+    /// <summary>
+    /// 提交 AssistCommand(AlignVelocity) 并跑若干 tick，记录结束时刻、事件与轨迹。
+    /// yawHold &gt; 0 表示每 tick 持续给一个偏航指令（模拟玩家与辅助对抗）。
+    /// </summary>
+    private static AlignRun RunAlign(CombatRuntime rt, EntityId ally, int maxTicks,
+        float yawHold = 0f, bool keepThrust = false)
+    {
+        var run = new AlignRun();
+        var res = rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+        run.SubmitOk = res.Success;
+        run.SubmitError = res.Error.Code;
+
+        var prevMode = AssistMode.Off;
+        var firstSpeed = -1f;
+
+        for (int i = 0; i < maxTicks; i++)
+        {
+            if (keepThrust || yawHold != 0f)
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = keepThrust ? 1f : 0f, Yaw = yawHold });
+            rt.Step();
+            run.Ticks = i + 1;
+
+            var s = rt.ReadSnapshot().Ships[0];
+            if (firstSpeed < 0f) firstSpeed = s.Speed;
+            float drift = Math.Abs(s.Speed - firstSpeed);
+            if (drift > run.MaxSpeedDrift) run.MaxSpeedDrift = drift;
+
+            float omega = (float)Math.Sqrt(s.PitchRate * s.PitchRate + s.YawRate * s.YawRate +
+                                           s.RollRate * s.RollRate);
+            if (omega > run.MaxOmega) run.MaxOmega = omega;
+
+            foreach (var e in rt.DrainEvents())
+                if (e.Kind == "AssistAligned" || e.Kind == "AssistTooSlow") run.EndEvent = e.Kind;
+
+            // 结束信号有两个来源：模式从 AlignVelocity 变成 Off，
+            // 或者辅助在**同一帧内**开完又结束（低速退出：模式还没被观测到就已经是 Off）。
+            if (run.EndEvent != "") run.Ended = true;
+            if (prevMode == AssistMode.AlignVelocity && s.AssistMode == AssistMode.Off) run.Ended = true;
+            prevMode = s.AssistMode;
+            run.Snap = s;
+            if (run.Ended) break;
+        }
+        if (run.Snap == null) run.Snap = rt.ReadSnapshot().Ships[0];
+        return run;
+    }
+
+    /// <summary>Brake 跑一遍的结果与沿途观测。</summary>
+    private sealed class BrakeRun
+    {
+        public bool SubmitOk;
+        public string SubmitError = "";
+        public int Ticks;
+        public int TurnTicks;             // 处于 BrakeTurning 的 tick 数
+        public int BrakeTicks;            // 处于 Braking 的 tick 数
+        public bool EndPaused;            // 退回转向的阶段事件是否出现过
+        public bool Ended;
+        public ShipSnapshot Snap;
+        public float StartSpeed;
+        public float MinSpeed = float.MaxValue;
+        public float MaxSpeedRise;        // 减速阶段速度的最大回升量（振荡指标）
+        public float MaxThrustWhileTurning;   // 转向阶段出现过的最大推力档位
+        public float MinSpeedWhileTurning = float.MaxValue;
+        public float MaxSpeedWhileTurning;
+        public float MinThrustWhileBraking = float.MaxValue;
+        public float MaxSpeedStepWhileLocked; // 锁定期间的速度变化量（应当为 0）
+        public float MaxThrustWhileLocked;    // 锁定期间快照里的推力档位（应当为 0）
+        public float MaxErrWhileBraking;      // 减速阶段舰首与反速度方向的最大夹角
+        public bool SawLocked;            // 是否观测到「推进锁定 + 减速阶段」
+        public bool LockedSpeedChanged;   // 锁定期间速度变过
+        public bool StageIllegal;
+        public bool NonFinite;
+        public float EnergyAtStart;
+        public float EnergyMin = float.MaxValue;
+    }
+
+    /// <summary>
+    /// 提交 AssistCommand(Brake) 并跑若干 tick，记录阶段时长、推力、速度与能源轨迹。
+    /// thrustHold != 0 表示每 tick 持续给一个推力命令（模拟玩家与辅助对抗）。
+    /// </summary>
+    private static BrakeRun RunBrake(CombatRuntime rt, EntityId ally, int maxTicks,
+        float thrustHold = 0f)
+    {
+        var run = new BrakeRun();
+        var res = rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+        run.SubmitOk = res.Success;
+        run.SubmitError = res.Error.Code;
+
+        var prevMode = AssistMode.Off;
+        float prevSpeed = -1f;
+        run.EnergyAtStart = rt.ReadSnapshot().Ships[0].Energy01;
+
+        for (int i = 0; i < maxTicks; i++)
+        {
+            if (thrustHold != 0f)
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = thrustHold });
+            rt.Step();
+            run.Ticks = i + 1;
+
+            var s = rt.ReadSnapshot().Ships[0];
+            if (run.StartSpeed <= 0f) run.StartSpeed = s.Speed;
+            if (s.Speed < run.MinSpeed) run.MinSpeed = s.Speed;
+            if (s.Energy01 < run.EnergyMin) run.EnergyMin = s.Energy01;
+            if (!BattleRules.IsLegalAssistStage(s.AssistMode, s.AssistStage)) run.StageIllegal = true;
+            if (float.IsNaN(s.Speed) || float.IsNaN(s.Yaw) || float.IsNaN(s.Vx) ||
+                float.IsNaN(s.YawRate)) run.NonFinite = true;
+
+            if (s.AssistStage == AssistStage.BrakeTurning)
+            {
+                run.TurnTicks++;
+                if (s.ThrustSetpoint > run.MaxThrustWhileTurning)
+                    run.MaxThrustWhileTurning = s.ThrustSetpoint;
+                if (s.Speed < run.MinSpeedWhileTurning) run.MinSpeedWhileTurning = s.Speed;
+                if (s.Speed > run.MaxSpeedWhileTurning) run.MaxSpeedWhileTurning = s.Speed;
+            }
+            else if (s.AssistStage == AssistStage.Braking)
+            {
+                run.BrakeTicks++;
+                if (s.ThrustSetpoint < run.MinThrustWhileBraking)
+                    run.MinThrustWhileBraking = s.ThrustSetpoint;
+                // 减速时舰首必须还朝着反速度方向：夹角大说明推力带出去了侧向分量。
+                if (s.Speed > 1e-4f)
+                {
+                    float err = AngleDeg(VelocityOf(s), -ForwardOf(s));
+                    if (err > run.MaxErrWhileBraking) run.MaxErrWhileBraking = err;
+                }
+                // 减速阶段的速度只该往下走；回升说明在振荡或推力方向错了。
+                if (prevSpeed >= 0f && s.Speed > prevSpeed + 1e-5f)
+                {
+                    float rise = s.Speed - prevSpeed;
+                    if (rise > run.MaxSpeedRise) run.MaxSpeedRise = rise;
+                }
+            }
+
+            // 能源等待：推进被锁却仍停在减速阶段——实际推力必须是 0，速度不能动。
+            if (s.PropulsionLocked && s.AssistStage == AssistStage.Braking)
+            {
+                run.SawLocked = true;
+                if (s.ThrustSetpoint > run.MaxThrustWhileLocked)
+                    run.MaxThrustWhileLocked = s.ThrustSetpoint;
+                if (prevSpeed >= 0f && Math.Abs(s.Speed - prevSpeed) > 1e-6f)
+                    run.LockedSpeedChanged = true;
+                if (Math.Abs(s.Speed - prevSpeed) > run.MaxSpeedStepWhileLocked)
+                    run.MaxSpeedStepWhileLocked = Math.Abs(s.Speed - prevSpeed);
+            }
+            prevSpeed = s.Speed;
+
+            foreach (var e in rt.DrainEvents())
+            {
+                if (e.Kind == "AssistBrakeHold") run.EndPaused = true;
+                if (e.Kind == "AssistStopped") run.Ended = true;
+            }
+            // 结束信号有两个来源：模式从 Brake 变成 Off，或同一帧内开完又结束。
+            if (prevMode == AssistMode.Brake && s.AssistMode == AssistMode.Off) run.Ended = true;
+            prevMode = s.AssistMode;
+
+            run.Snap = s;
+            if (run.Ended) break;
+        }
+        if (run.Snap == null) run.Snap = rt.ReadSnapshot().Ships[0];
+        return run;
+    }
+
+    /// <summary>
+    /// 用「反推」造出「舰首已经指向速度反方向」的场景：
+    /// 舰首朝 yawDeg，给负档位 → 加速度沿 -Forward，速度反向于舰首建立起来，
+    /// 于是「速度反方向」正好就是舰首。比掉头 180° 快得多。
+    /// </summary>
+    private static void BuildReverseVelocity(CombatRuntime rt, EntityId ally, int ticks)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            rt.Submit(new HelmCommand { ShipId = ally, Thrust = -0.5f });
+            rt.Step();
+        }
+        rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f });
+        rt.Step();
+    }
+
     private static GameServices Build(out CampaignFacade facade)
     {
         var s = new GameServices
@@ -423,17 +864,19 @@ internal static class Program
 
             // 弹速 7 km/tick 的情形：起止点都在球外，但线段穿过 → 必须判命中
             float t;
-            bool through = StarPawn.Combat.Domain.Systems.DamageSystem.SegmentSphere(
+            bool through = StarPawn.Combat.Domain.Systems.SimGeometry.SegmentSphere(
                 new Vec3(0f, 0f, -5f), new Vec3(0f, 0f, 5f), 0.3f, out t);
             Check("扫掠碰撞：高速穿过也命中", through);
 
-            bool graze = StarPawn.Combat.Domain.Systems.DamageSystem.SegmentSphere(
+            bool graze = StarPawn.Combat.Domain.Systems.SimGeometry.SegmentSphere(
                 new Vec3(0.5f, 0f, -5f), new Vec3(0.5f, 0f, 5f), 0.3f, out t);
             Check("扫掠碰撞：擦过不误判", !graze);
         }
 
         // 16. 反喷回正：线性减速到 0，不阶跃、不反向过冲
         {
+            // 回正分量现在由 ResolveAxis 统一生成（StepAxis 只做积分），
+            // 这里走真实路径：命令输入为空 + 飞控开着。
             float omega = 45f;
             float prev = omega;
             bool monotonic = true;
@@ -441,8 +884,10 @@ internal static class Program
             int ticks = 0;
             while (omega != 0f && ticks < 300)
             {
+                float input = StarPawn.Combat.Domain.Systems.MovementSystem.ResolveAxis(
+                    omega, 0f, 0f, false, 180f, true, 1f / 30f);
                 omega = StarPawn.Combat.Domain.Systems.MovementSystem.StepAxis(
-                    omega, 0f, 45f, 180f, true, 1f / 30f);
+                    omega, input, 45f, 180f, true, 1f / 30f);
                 if (Math.Abs(omega) > Math.Abs(prev)) monotonic = false;
                 if (omega * prev < 0f) overshoot = true;
                 prev = omega;
@@ -455,8 +900,12 @@ internal static class Program
             // 关掉飞控 = 纯牛顿：角速度必须保持
             float kept = 45f;
             for (int i = 0; i < 60; i++)
+            {
+                float input = StarPawn.Combat.Domain.Systems.MovementSystem.ResolveAxis(
+                    kept, 0f, 0f, false, 180f, false, 1f / 30f);
                 kept = StarPawn.Combat.Domain.Systems.MovementSystem.StepAxis(
-                    kept, 0f, 45f, 180f, false, 1f / 30f);
+                    kept, input, 45f, 180f, false, 1f / 30f);
+            }
             Check("关飞控后角速度保持（纯牛顿）", Math.Abs(kept - 45f) < 0.001f, "omega=" + kept);
         }
 
@@ -939,17 +1388,35 @@ internal static class Program
                 Check("三份舰体配置全部解析通过", errors.Length == 0 && disk.Count == 3,
                     "count=" + disk.Count + " errors=" + string.Join("; ", errors));
 
+                foreach (string definition in new[] { "ship.a_patrol", "ship.d_destroyer", "ship.g_cruiser" })
+                {
+                    ResolvedShipStats configured, mirrored;
+                    bool diskFound = disk.TryGet(definition, out configured);
+                    bool mirrorFound = ShipCatalog.Builtin.TryGet(definition, out mirrored);
+                    Check("内置与磁盘尺度一致 " + definition, diskFound && mirrorFound &&
+                        Math.Abs(configured.MaxSpeedKps - mirrored.MaxSpeedKps) < 1e-5f &&
+                        Math.Abs(configured.GunRangeKm - mirrored.GunRangeKm) < 1e-5f &&
+                        Math.Abs(configured.ShellVelocityKps - mirrored.ShellVelocityKps) < 1e-5f &&
+                        Math.Abs(configured.HullRadiusKm - mirrored.HullRadiusKm) < 1e-5f &&
+                        Math.Abs(configured.Maneuver.YawAccelDps2 - mirrored.Maneuver.YawAccelDps2) < 1e-5f,
+                        definition);
+                }
+
                 ResolvedShipStats cruiser;
                 bool ok = disk.TryGet("ship.g_cruiser", out cruiser);
                 Check("读到的数值与 JSON 一致（关键项抽查）",
                     ok &&
                     Math.Abs(cruiser.MaxHull - 800f) < 1e-3f &&
+                    Math.Abs(cruiser.MaxSpeedKps - 2f) < 1e-4f &&
+                    Math.Abs(cruiser.GunRangeKm - 3200f) < 1e-4f &&
+                    Math.Abs(cruiser.ShellVelocityKps - 900f) < 1e-4f &&
+                    Math.Abs(cruiser.HullRadiusKm - 1.11f) < 1e-4f &&
                     Math.Abs(cruiser.GunDamage - 100f) < 1e-3f &&
                     Math.Abs(cruiser.Accuracy01 - 0.92f) < 1e-4f &&
                     Math.Abs(cruiser.Shield.FrontDr - 0.85f) < 1e-4f &&
                     Math.Abs(cruiser.Overload.Threshold - 120f) < 1e-3f &&
                     Math.Abs(cruiser.Power.TurnDrainPerSec - 0.9f) < 1e-4f &&
-                    Math.Abs(cruiser.Maneuver.MaxThrustKmS2 - 2.5f) < 1e-4f,
+                    Math.Abs(cruiser.Maneuver.MaxThrustKmS2 - 0.25f) < 1e-4f,
                     ok ? cruiser.MaxHull + "/" + cruiser.GunDamage + "/" + cruiser.Shield.FrontDr : "缺少 ship.g_cruiser");
 
                 // 内置镜像只是兜底，一旦与 JSON 漂移就会让「测试通过但游戏里的数是旧的」。
@@ -1526,6 +1993,2307 @@ internal static class Program
                 beamCheck.Success ? "居然通过了" : beamCheck.Error.ToString());
         }
 
+
+        // 外层护盾能接住擦过舰体的炮弹，破盾或断电后同一路径应穿过。
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var sphereStats);
+            foreach (string mode in new[] { "active", "broken", "unpowered" })
+            {
+                var world = new CombatWorld();
+                var target = new CombatShip
+                {
+                    Id = new EntityId("sphere.target"), Stats = sphereStats,
+                    IsAlly = false, Hull = sphereStats.MaxHull,
+                    Attitude = Quat.FromEulerDeg(0f, 0f, 0f),
+                    ShieldBuffer = sphereStats.Overload.BufferCapacity,
+                    Energy = mode == "unpowered" ? 0f : sphereStats.Power.Capacity,
+                    ShieldBroken = mode == "broken"
+                };
+                world.Ships.Add(target);
+                world.Shells.Add(new Projectile
+                {
+                    OwnerId = new EntityId("sphere.shooter"), FromAlly = true,
+                    PrevPos = new Vec3(1.2f, 0f, 10f), Pos = new Vec3(1.2f, 0f, -10f),
+                    Vel = new Vec3(0f, 0f, -600f), Damage = 1f
+                });
+                DamageSystem.Step(world, 1f / 30f);
+                bool shouldHit = mode == "active";
+                Check("球形护盾擦边判定 " + mode, (world.Shells.Count == 0) == shouldHit, mode);
+                if (shouldHit)
+                {
+                    var hit = world.Events.Find(e => e.Kind == "Hit");
+                    Check("命中事件携带球面接触点", hit != null && hit.HitPosition.HasValue &&
+                        Math.Abs(hit.HitPosition.Value.Length - sphereStats.ShieldRadiusKm) < 1e-4f,
+                        "护盾半径=" + sphereStats.ShieldRadiusKm);
+                }
+            }
+            string legacyJson = File.ReadAllText(Path.Combine(FindContentShipsDir(), "a_patrol.json"));
+            string withoutShield = legacyJson.Replace("\"shieldRadiusKm\": 1.8,", "");
+            bool parsed = ShipConfigParser.TryParse(withoutShield, out var legacyId,
+                out var legacyStats, out var legacyErrors);
+            Check("旧配置缺省护盾半径兼容舰体球", parsed &&
+                Math.Abs(legacyStats.ShieldRadiusKm - legacyStats.HullRadiusKm) < 1e-5f,
+                string.Join("; ", legacyErrors));
+            bool invalid = ShipConfigParser.TryParse(legacyJson.Replace("\"shieldRadiusKm\": 1.8",
+                "\"shieldRadiusKm\": 0.1"), out legacyId, out legacyStats, out legacyErrors);
+            Check("拒绝护盾小于舰体的配置", !invalid, string.Join("; ", legacyErrors));
+        }
+
+        // 多种子、三种交战朝向，验证布局约束和地形随机源隔离。
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var stats);
+            bool placementValid = true, reproducible = true, isolated = true;
+            bool fullCount = true, varied = false;
+            Vec3 previous = Vec3.Zero;
+            for (int seed = 1; seed <= 12; seed++)
+            {
+                Vec3 end = seed % 3 == 0 ? new Vec3(2600f, 0f, 0f) :
+                    seed % 3 == 1 ? new Vec3(0f, 2600f, 0f) : new Vec3(0f, 0f, 2600f);
+                var spec = new BattleStartSpec
+                {
+                    BattleId = new EntityId("asteroid.test"), RandomSeed = seed,
+                    BattlefieldLayout = "asteroid_belt_01", FixedStep = 1f / 30f,
+                    Allies = new[] { new FleetEntry { ShipId = new EntityId("a"), Stats = stats,
+                        Spawn = new SpawnPoint(0f, 0f, 0f), InheritedHull01 = 1f } },
+                    Enemies = new[] { new FleetEntry { ShipId = new EntityId("b"), Stats = stats,
+                        Spawn = new SpawnPoint(end.X, end.Y, end.Z, 0f, 0f, 0f), InheritedHull01 = 1f } }
+                };
+                var first = new CombatRuntime();
+                var second = new CombatRuntime();
+                first.Initialize(spec);
+                second.Initialize(spec);
+                var rocks = first.ReadSnapshot().Obstacles;
+                var copy = second.ReadSnapshot().Obstacles;
+                fullCount &= rocks.Length == 40;
+                reproducible &= rocks.Length == copy.Length;
+                for (int i = 0; i < rocks.Length; i++)
+                {
+                    var rock = rocks[i];
+                    Vec3 pos = new Vec3(rock.X, rock.Y, rock.Z);
+                    float t = Math.Max(0f, Math.Min(1f, Vec3.Dot(pos, end) / end.SqrLength));
+                    placementValid &= Vec3.Distance(pos, end * t) >= 39f + rock.RadiusKm - 1e-3f;
+                    placementValid &= pos.Length >= 78f + stats.ShieldRadiusKm + rock.RadiusKm - 1e-3f &&
+                        Vec3.Distance(pos, end) >= 78f + stats.ShieldRadiusKm + rock.RadiusKm - 1e-3f;
+                    reproducible &= i < copy.Length && rock.X == copy[i].X && rock.Y == copy[i].Y &&
+                        rock.Z == copy[i].Z && rock.RadiusKm == copy[i].RadiusKm;
+                    for (int j = 0; j < i; j++)
+                        placementValid &= Vec3.Distance(pos, new Vec3(rocks[j].X, rocks[j].Y, rocks[j].Z)) >=
+                            rock.RadiusKm + rocks[j].RadiusKm + AsteroidFieldGenerator.SurfaceGapKm - 1e-3f;
+                }
+                if (rocks.Length > 0)
+                {
+                    Vec3 current = new Vec3(rocks[0].X, rocks[0].Y, rocks[0].Z);
+                    if (seed > 1) varied |= Vec3.Distance(previous, current) > 1f;
+                    previous = current;
+                }
+                var world = new CombatWorld { Spec = spec, Rng = new DeterministicRandom(seed) };
+                AsteroidFieldGenerator.Generate(world, spec);
+                isolated &= world.Rng.NextFloat() == new DeterministicRandom(seed).NextFloat();
+                spec.AsteroidCount = 0;
+                first.Initialize(spec);
+                placementValid &= first.ReadSnapshot().Obstacles.Length == 0;
+                spec.AsteroidCount = 40;
+                spec.BattlefieldLayout = "empty_space";
+                first.Initialize(spec);
+                placementValid &= first.ReadSnapshot().Obstacles.Length == 0;
+            }
+            Check("陨石多种子安全区、通道、间距及空地图", placementValid);
+            Check("陨石默认预算在标准布局中完整生成", fullCount);
+            Check("同种子与布局的地形完全可复现", reproducible);
+            Check("不同种子产生不同布局", varied);
+            Check("地形生成不消耗战斗随机序列", isolated);
+        }
+
+        // 35. 飞行辅助：模式、阶段、结束原因的状态切换（走真实 CombatRuntime 的命令入口）
+        {
+            var ally = new EntityId("ally.assist");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AssistSpec("battle.assist", ally, enemy));
+
+            // 先造出「有速度、但舰首没对上」：AlignVelocity 有实际算法了，
+            // 静止的船会因为「速度过低没有可对齐的方向」立刻结束，测不到状态机。
+            // 侧滑的对齐要一百多 tick 才收敛，下面这十来帧里模式一直是开着的。
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+
+            var s0 = rt.ReadSnapshot().Ships[0];
+            Check("辅助初始为 Off", s0.AssistMode == AssistMode.Off, s0.AssistMode.ToString());
+            Check("辅助初始未运行", s0.AssistStage == AssistStage.Idle, s0.AssistStage.ToString());
+            Check("辅助初始没有结束原因", s0.AssistEndReason == AssistEndReason.None, s0.AssistEndReason.ToString());
+
+            // Submit 只校验并入队，落地要等下一帧（和其它命令同一套入队语义）。
+            var ok = rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            Check("辅助命令提交成功", ok.Success, ok.Error.Code);
+            Check("辅助命令提交后尚未生效", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.Off);
+
+            rt.Step();
+            var s1 = rt.ReadSnapshot().Ships[0];
+            Check("下一帧进入对齐阶段",
+                s1.AssistMode == AssistMode.AlignVelocity && s1.AssistStage == AssistStage.Aligning,
+                s1.AssistMode + "/" + s1.AssistStage);
+            Check("模式与阶段配对合法", BattleRules.IsLegalAssistStage(s1.AssistMode, s1.AssistStage));
+
+            // 换模式：旧阶段与旧结束原因一起清掉
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var s2 = rt.ReadSnapshot().Ships[0];
+            Check("切到制动模式进入制动转向阶段",
+                s2.AssistMode == AssistMode.Brake && s2.AssistStage == AssistStage.BrakeTurning,
+                s2.AssistMode + "/" + s2.AssistStage);
+            Check("换模式后没有残留结束原因", s2.AssistEndReason == AssistEndReason.None, s2.AssistEndReason.ToString());
+
+            // 重复请求同一模式：进度保持，不能被命令重置
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var s3 = rt.ReadSnapshot().Ships[0];
+            Check("重复请求同一模式保持现有阶段",
+                s3.AssistMode == AssistMode.Brake && s3.AssistStage == AssistStage.BrakeTurning,
+                s3.AssistMode + "/" + s3.AssistStage);
+
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt.Step();
+            var s4 = rt.ReadSnapshot().Ships[0];
+            Check("切回对齐模式回到对齐阶段",
+                s4.AssistMode == AssistMode.AlignVelocity && s4.AssistStage == AssistStage.Aligning,
+                s4.AssistMode + "/" + s4.AssistStage);
+
+            // Off = 显式取消
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rt.Step();
+            var s5 = rt.ReadSnapshot().Ships[0];
+            Check("Off 取消当前辅助",
+                s5.AssistMode == AssistMode.Off && s5.AssistStage == AssistStage.Idle,
+                s5.AssistMode + "/" + s5.AssistStage);
+            Check("取消原因记为手动取消", s5.AssistEndReason == AssistEndReason.Cancelled, s5.AssistEndReason.ToString());
+
+            // 取消后再开：旧结束原因必须清掉，否则会挂在新模式上
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var s6 = rt.ReadSnapshot().Ships[0];
+            Check("重新开启后旧结束原因被清除",
+                s6.AssistMode == AssistMode.Brake && s6.AssistEndReason == AssistEndReason.None,
+                s6.AssistMode + "/" + s6.AssistEndReason);
+
+            // 同一批里的多条命令：后一条覆盖前一条
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var s7 = rt.ReadSnapshot().Ships[0];
+            Check("同一批的多条辅助命令后一条覆盖前一条",
+                s7.AssistMode == AssistMode.Brake && s7.AssistStage == AssistStage.BrakeTurning,
+                s7.AssistMode + "/" + s7.AssistStage);
+
+            // Off 之后的 Off 是空操作：不能把上一次留下的结束原因冲掉
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rt.Step();
+            var s8 = rt.ReadSnapshot().Ships[0];
+            Check("重复请求 Off 不改变已记录的结束原因",
+                s8.AssistMode == AssistMode.Off && s8.AssistEndReason == AssistEndReason.Cancelled,
+                s8.AssistMode + "/" + s8.AssistEndReason);
+        }
+
+        // 36. 飞行辅助命令的拒绝路径
+        {
+            var ally = new EntityId("ally.assist");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AssistSpec("battle.assist.reject", ally, enemy));
+
+            var noShip = rt.Submit(new AssistCommand { ShipId = new EntityId("ghost"), Mode = AssistMode.Brake });
+            Check("不存在的舰船被拒绝", !noShip.Success && noShip.Error.Code == "NO_SUCH_SHIP", noShip.Error.Code);
+
+            var noId = rt.Submit(new AssistCommand { ShipId = new EntityId(), Mode = AssistMode.Brake });
+            Check("缺少舰船 ID 被拒绝", !noId.Success && noId.Error.Code == "BAD_SHIP_ID", noId.Error.Code);
+
+            var badMode = rt.Submit(new AssistCommand { ShipId = ally, Mode = (AssistMode)99 });
+            Check("非法辅助模式被拒绝", !badMode.Success && badMode.Error.Code == "BAD_ASSIST_MODE", badMode.Error.Code);
+
+            var negMode = rt.Submit(new AssistCommand { ShipId = ally, Mode = (AssistMode)(-1) });
+            Check("越界的负数模式被拒绝", !negMode.Success && negMode.Error.Code == "BAD_ASSIST_MODE", negMode.Error.Code);
+
+            // 被拒的命令不该在下一步偷偷生效
+            rt.Step();
+            Check("被拒绝的命令不改变状态", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.Off);
+        }
+
+        // 37. 辅助模式切换本身不碰运动：速度、姿态、角速度都不许变
+        {
+            var ally = new EntityId("ally.assist");
+            var enemy = new EntityId("enemy.far");
+            var spec = AssistSpec("battle.assist.motion", ally, enemy);
+            // 开局偏航 30°：先沿舰首加速，再把舰首转回来，制造一个真实的侧滑场景。
+            spec.Allies[0].Spawn = new SpawnPoint(0f, 0f, 0f, 30f, 0f, 0f);
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+
+            // 加速 2 秒：推力沿舰首，速度也沿舰首
+            for (int i = 0; i < 60; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+                rt.Step();
+            }
+            // 停推并把舰首转回来：速度矢量不动、姿态变 → 侧滑
+            for (int i = 0; i < 30; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Yaw = -1f });
+                rt.Step();
+            }
+            // 松开操舵，等飞控把残余角速度收干净
+            for (int i = 0; i < 20; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f });
+                rt.Step();
+            }
+
+            var before = rt.ReadSnapshot().Ships[0];
+            float velYaw = (float)Math.Atan2(before.Vx, before.Vz) * 57.29578f;
+            Check("侧滑场景已成立：速度方向与舰首不同",
+                before.Speed > 0.5f && Math.Abs(velYaw - before.Yaw) > 5f,
+                "speed=" + before.Speed.ToString("0.00") + " 速度向=" + velYaw.ToString("0.0") +
+                "° 舰首=" + before.Yaw.ToString("0.0") + "°");
+            Check("残余角速度已收干净",
+                Math.Abs(before.YawRate) < 0.06f && Math.Abs(before.PitchRate) < 0.06f,
+                "yawRate=" + before.YawRate.ToString("0.000"));
+
+            // 辅助**从不直接改速度**：三种模式都成立。
+            // 姿态则分两种情况：还没接算法的模式（Brake / Off）不动姿态；
+            // AlignVelocity 已经接上实际算法（第三小节），切过去它会真的转船——这是设计如此。
+            foreach (var mode in new[] { AssistMode.AlignVelocity, AssistMode.Brake, AssistMode.Off })
+            {
+                rt.Submit(new AssistCommand { ShipId = ally, Mode = mode });
+                rt.Step();
+                var after = rt.ReadSnapshot().Ships[0];
+                Check("辅助模式切换不改变速度（" + mode + "）",
+                    Math.Abs(after.Vx - before.Vx) < 1e-4f &&
+                    Math.Abs(after.Vy - before.Vy) < 1e-4f &&
+                    Math.Abs(after.Vz - before.Vz) < 1e-4f,
+                    "Δv=(" + (after.Vx - before.Vx).ToString("0.0000") + ", " +
+                            (after.Vy - before.Vy).ToString("0.0000") + ", " +
+                            (after.Vz - before.Vz).ToString("0.0000") + ")");
+            }
+
+            // 尚未接算法的模式：既不改姿态也不产生自动转向。
+            // 基线要重新取：上面那次 AlignVelocity 已经真的把舰首转了一点。
+            // （Brake 已接上第四小节的算法，单独断言，见下。）
+            // 先让飞控把上面几次切换留下的残余角速度收干净，
+            // 否则测到的是上一步的惯性，不是「Off 有没有在驱动姿态」。
+            for (int i = 0; i < 60; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f });
+                rt.Step();
+            }
+            var baseline = rt.ReadSnapshot().Ships[0];
+            Check("收干净后侧滑仍在、角速度已归零",
+                baseline.Speed > 0.5f && Math.Abs(baseline.YawRate) < 0.06f,
+                "speed=" + baseline.Speed.ToString("0.00") + " ωy=" + baseline.YawRate.ToString("0.000"));
+
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rt.Step();
+            var offSnap = rt.ReadSnapshot().Ships[0];
+            Check("Off 不改变姿态",
+                Math.Abs(offSnap.Yaw - baseline.Yaw) < 1e-3f &&
+                Math.Abs(offSnap.Pitch - baseline.Pitch) < 1e-3f &&
+                Math.Abs(offSnap.Roll - baseline.Roll) < 1e-3f,
+                "Δyaw=" + (offSnap.Yaw - baseline.Yaw).ToString("0.0000"));
+            Check("Off 不产生自动转向",
+                Math.Abs(offSnap.YawRate) < 0.06f && Math.Abs(offSnap.PitchRate) < 0.06f,
+                "yawRate=" + offSnap.YawRate.ToString("0.000"));
+
+            // Brake 已经从「未接算法」变成「有算法」：它会真的转向速度反方向，
+            // 但**转向阶段推力必须为零**——还没摆正就推，只会把速度推向别的方向。
+            var velBefore = VelocityOf(offSnap);
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var brakeStart = rt.ReadSnapshot().Ships[0];
+            Check("制动起步在转向阶段",
+                brakeStart.AssistMode == AssistMode.Brake && brakeStart.AssistStage == AssistStage.BrakeTurning,
+                brakeStart.AssistMode + "/" + brakeStart.AssistStage);
+            Check("制动转向阶段推力为零", brakeStart.ThrustSetpoint == 0f,
+                brakeStart.ThrustSetpoint.ToString("0.000"));
+            Check("制动转向阶段不改变速度",
+                (VelocityOf(brakeStart) - velBefore).Length < 1e-4f,
+                "Δv=" + (VelocityOf(brakeStart) - velBefore).Length.ToString("0.00000"));
+        }
+
+        // 38. 舰船被击沉：活动中的辅助随之结束；已阵亡的舰不再接受辅助命令
+        {
+            var fragile = new EntityId("ally.fragile");
+            var healthy = new EntityId("ally.healthy");
+            var enemy = new EntityId("enemy.close");
+            var spec = new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.assist.death"),
+                MissionId = "mission.smoke",
+                OriginSystemId = new EntityId("sys.kaila"),
+                TargetSystemId = new EntityId("sys.kaila"),
+                Allies = new[]
+                {
+                    // 血量 0.6：一发就沉。继承战损在 (0,1] 里都合法。
+                    new FleetEntry
+                    {
+                        ShipId = fragile, DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                        Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(120f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.20f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 0.005f
+                    },
+                    // 第二艘友舰：让战斗在脆弱舰沉掉之后还能继续，
+                    // 否则 Submit 只会回 BATTLE_FINISHED，测不到 SHIP_DEAD 这一支。
+                    new FleetEntry
+                    {
+                        ShipId = healthy, DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                        Spawn = new SpawnPoint(0f, 0f, -200f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(800f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.37f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Enemies = new[]
+                {
+                    // 精度 1 = 零散布：这一发必中，测试不靠概率。
+                    // 装填 0.01 s：几乎每 tick 一发。
+                    new FleetEntry
+                    {
+                        ShipId = enemy, DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 2,
+                        Spawn = new SpawnPoint(0f, 0f, 60f, 180f, 0f, 0f),
+                        // 精度 1 = 零散布：这一发必中，测试不靠概率。
+                        // 装填 0.01 s：几乎每 tick 一发。弹速 100：飞行 0.6 s（18 tick），
+                        // 给「造场景 → 开辅助 → 被击沉」留出时间窗。
+                        Stats = new ResolvedShipStats(120f, 20f, 30f, 100f, 180f, 100f, 0.01f, 50f, 2f, 1f,
+                            0.20f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                BattlefieldLayout = "open_space",
+                Objective = new BattleObjective { Kind = "DestroyAll", TimeLimitSeconds = 600f },
+                RandomSeed = 43,
+                FixedStep = 1f / 30f
+            };
+
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+
+            // 先推几帧造出速度：AlignVelocity 有实际算法了，速度过低会立刻结束辅助。
+            // 5 帧 ≈ 0.42 km/s，远高于 0.02 km/s 的低速阈值。
+            for (int i = 0; i < 5; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = fragile, Thrust = 1f });
+                rt.Step();
+            }
+            // 再给几帧偏航输入，攒出一个残余角速度：
+            // 否则「方向已对齐、角速度为零」会在开辅助的第一帧就判定完成，辅助根本活不到被击沉。
+            for (int i = 0; i < 3; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = fragile, Thrust = 0f, Yaw = 1f });
+                rt.Step();
+            }
+
+            rt.Submit(new AssistCommand { ShipId = fragile, Mode = AssistMode.AlignVelocity });
+            rt.Step();
+            Check("脆弱舰已开启对齐辅助", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.AlignVelocity);
+
+            // 持续给一个偏航指令：命令输入优先于自动朝向，辅助因此无法收敛、一直开着，
+            // 直到这艘舰被击沉——这样才测得到「辅助随舰阵亡」这条清理路径。
+            bool fragileDead = false;
+            for (int i = 0; i < 600 && !fragileDead; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = fragile, Thrust = 0f, Yaw = 0.5f });
+                rt.Step();
+                foreach (var sh in rt.ReadSnapshot().Ships)
+                    if (sh.ShipId == fragile && !sh.IsAlive) fragileDead = true;
+            }
+            Check("脆弱舰被击沉", fragileDead);
+
+            var dead = rt.ReadSnapshot().Ships[0];
+            Check("阵亡后活动辅助被清理",
+                dead.AssistMode == AssistMode.Off && dead.AssistStage == AssistStage.Idle,
+                dead.AssistMode + "/" + dead.AssistStage);
+            Check("阵亡结束原因与战斗结束区分开",
+                dead.AssistEndReason == AssistEndReason.ShipLost, dead.AssistEndReason.ToString());
+
+            var toDead = rt.Submit(new AssistCommand { ShipId = fragile, Mode = AssistMode.Brake });
+            Check("已阵亡的舰不再接受辅助命令",
+                !toDead.Success && toDead.Error.Code == "SHIP_DEAD", toDead.Error.Code);
+        }
+
+        // 39. 战斗结束：活动中的辅助随战斗结束，结束原因与阵亡区分开
+        {
+            var ally = new EntityId("ally.assist");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AssistSpec("battle.assist.end", ally, enemy, timeLimit: 1f));
+            // 先推几帧造出速度：Brake 有实际算法了，静止的船会立刻完成、测不到「战斗结束清理」。
+            // 舰首仍沿速度方向，所以接下来是 180° 掉头——1 秒的限时内转不完，辅助一直开着。
+            for (int i = 0; i < 8; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+                rt.Step();
+            }
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            Check("战斗结束前辅助在运行", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.Brake);
+
+            for (int i = 0; i < 120; i++) rt.Step();
+            var s = rt.ReadSnapshot().Ships[0];
+            Check("战斗确实结束", rt.ReadSnapshot().Phase != BattlePhase.Running, rt.ReadSnapshot().Phase.ToString());
+            Check("战斗结束后活动辅助被清理",
+                s.AssistMode == AssistMode.Off && s.AssistStage == AssistStage.Idle,
+                s.AssistMode + "/" + s.AssistStage);
+            Check("战斗结束原因与阵亡区分开",
+                s.AssistEndReason == AssistEndReason.BattleEnded, s.AssistEndReason.ToString());
+        }
+
+        // 40. 重新初始化战斗：上一局的辅助状态不许带进新一局
+        {
+            var ally = new EntityId("ally.assist");
+            var enemy = new EntityId("enemy.far");
+            var spec = AssistSpec("battle.assist.reinit", ally, enemy);
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+            // 同样先造速度：静止的船开 Brake 会当场完成，模式留不到下一帧。
+            for (int i = 0; i < 8; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+                rt.Step();
+            }
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            Check("重新初始化前辅助在运行", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.Brake);
+
+            rt.Initialize(spec);
+            var s = rt.ReadSnapshot().Ships[0];
+            Check("重新初始化后没有上一局残留",
+                s.AssistMode == AssistMode.Off && s.AssistStage == AssistStage.Idle &&
+                s.AssistEndReason == AssistEndReason.None,
+                s.AssistMode + "/" + s.AssistStage + "/" + s.AssistEndReason);
+        }
+
+        // 41. 旧调用点继续可用：假实现与手工构造的快照靠枚举零值拿到安全默认状态
+        {
+            var fake = new FakeCombatRuntime();
+            fake.Initialize(AssistSpec("battle.assist.fake", new EntityId("ally.a"), new EntityId("enemy.b")));
+            var fs = fake.ReadSnapshot().Ships[0];
+            Check("假实现的辅助字段落在安全默认值",
+                fs.AssistMode == AssistMode.Off && fs.AssistStage == AssistStage.Idle &&
+                fs.AssistEndReason == AssistEndReason.None,
+                fs.AssistMode + "/" + fs.AssistStage + "/" + fs.AssistEndReason);
+
+            // 手工构造的快照：不填辅助字段也必须是「无辅助」的默认状态
+            var handmade = new ShipSnapshot { ShipId = new EntityId("ally.x") };
+            Check("手工构造的快照默认没有辅助",
+                handmade.AssistMode == AssistMode.Off && handmade.AssistStage == AssistStage.Idle &&
+                handmade.AssistEndReason == AssistEndReason.None);
+        }
+
+        // 42. 自动朝向的退化情况与输入合法性
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ship = HeadingShip(patrol, Quat.Identity);
+
+            // 无效方向：方向都没有，转什么都是瞎转——必须给零而不是 NaN 或随机转向。
+            var zeroRates = AssistSystem.HeadingRates(ship, Vec3.Zero);
+            Check("零长度目标方向不产生转向",
+                zeroRates.X == 0f && zeroRates.Y == 0f && zeroRates.Z == 0f, zeroRates.ToString());
+            var tinyRates = AssistSystem.HeadingRates(ship, new Vec3(1e-9f, 0f, 0f));
+            Check("极短目标方向不产生转向",
+                tinyRates.X == 0f && tinyRates.Y == 0f && tinyRates.Z == 0f, tinyRates.ToString());
+
+            // 已经对准
+            var aligned = AssistSystem.HeadingRates(ship, new Vec3(0f, 0f, 1f));
+            Check("已对准时目标角速度为零",
+                aligned.X == 0f && aligned.Y == 0f && aligned.Z == 0f, aligned.ToString());
+
+            // 正后方：最小旋转轴不唯一，必须定死一条规则，且不能逐帧翻转
+            var behind = AssistSystem.HeadingRates(ship, new Vec3(0f, 0f, -1f));
+            var behindAgain = AssistSystem.HeadingRates(ship, new Vec3(0f, 0f, -1f));
+            Check("正后方时朝固定方向掉头（不靠噪声翻转）",
+                behind.Y > 0f && behind.X == 0f && behind.Y == behindAgain.Y && behind.X == behindAgain.X,
+                behind.ToString());
+
+            // 正上方 / 正下方：不能出现万向锁式的角度跳变
+            var up = AssistSystem.HeadingRates(ship, new Vec3(0f, 1f, 0f));
+            var down = AssistSystem.HeadingRates(ship, new Vec3(0f, -1f, 0f));
+            Check("正上方走俯仰轴", up.X < 0f && Math.Abs(up.Y) < 1e-3f, up.ToString());
+            Check("正下方走俯仰轴", down.X > 0f && Math.Abs(down.Y) < 1e-3f, down.ToString());
+
+            // 输入必须落在合法范围且无 NaN
+            var input = AssistSystem.AimAt(ship, new Vec3(1f, 0f, 0f), 1f / 30f);
+            Check("自动朝向输入在 [-1,1]",
+                input.X >= -1f && input.X <= 1f && input.Y >= -1f && input.Y <= 1f &&
+                input.Z >= -1f && input.Z <= 1f, input.ToString());
+            Check("自动朝向输入无 NaN",
+                !float.IsNaN(input.X) && !float.IsNaN(input.Y) && !float.IsNaN(input.Z));
+        }
+
+        // 43. 自动朝向收敛：多个初始姿态 × 多个目标方向（真实固定步长的能源与运动流程）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);    // 偏航 4.5°/s，角加速度 18
+            ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var cruiser);  // 偏航 2°/s，角加速度 8
+
+            // tick 预算按真实转速给：巡洋舰偏航 2 °/s，转 90° 就要 45 s，
+            // 转 180° 要 90 s，再加制动段——慢舰必须给够时间。
+            var cases = new (string name, ResolvedShipStats stats, Quat attitude, Vec3 target, int ticks)[]
+            {
+                ("巡逻艇 右转 90°", patrol, Quat.Identity, new Vec3(1f, 0f, 0f), 4000),
+                ("巡逻艇 初始偏航 30° 转向斜前方", patrol, Quat.FromEulerDeg(30f, 0f, 0f),
+                    new Vec3(0.6f, 0.2f, 0.77f), 4000),
+                ("巡逻艇 已滚转 60° 右转 90°", patrol, Quat.FromEulerDeg(0f, 0f, 60f),
+                    new Vec3(1f, 0f, 0f), 4000),
+                ("巡洋舰 右转 90°", cruiser, Quat.Identity, new Vec3(1f, 0f, 0f), 20000),
+                ("巡洋舰 目标正后方", cruiser, Quat.Identity, new Vec3(0f, 0f, -1f), 30000),
+                ("巡洋舰 目标正上方", cruiser, Quat.Identity, new Vec3(0f, 1f, 0f), 30000),
+                ("巡洋舰 目标正下方", cruiser, Quat.Identity, new Vec3(0f, -1f, 0f), 30000),
+            };
+
+            foreach (var c in cases)
+            {
+                var ship = HeadingShip(c.stats, c.attitude);
+                float err = RunHeading(ship, c.target, c.ticks, out var omega, out var maxInput, out bool finite);
+                Check("自动朝向收敛（" + c.name + "）", err <= 1f, "误差=" + err.ToString("0.000") + "°");
+                Check("残余角速度收敛（" + c.name + "）",
+                    Math.Abs(omega.X) <= 0.1f && Math.Abs(omega.Y) <= 0.1f && Math.Abs(omega.Z) <= 0.1f,
+                    "ω=(" + omega.X.ToString("0.0000") + "," + omega.Y.ToString("0.0000") + "," +
+                    omega.Z.ToString("0.0000") + ")");
+                Check("操舵输入不越界（" + c.name + "）", maxInput <= 1f + 1e-6f, "max=" + maxInput.ToString("0.000"));
+                Check("无 NaN（" + c.name + "）", finite);
+            }
+        }
+
+        // 44. 初始角速度：朝向目标、远离目标、带残余滚转
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+
+            // 初始角速度与目标同向：照样要收敛
+            var withRate = HeadingShip(patrol, Quat.Identity, yawRate: 3f);
+            float err1 = RunHeading(withRate, new Vec3(1f, 0f, 0f), 4000, out var om1, out _, out _);
+            Check("带同向初始角速度仍能收敛",
+                err1 <= 1f && Math.Abs(om1.Y) <= 0.1f, "误差=" + err1.ToString("0.000") + "°");
+
+            // 初始角速度背离目标：必须先把它刹住再掉头，不能一直转下去
+            var against = HeadingShip(patrol, Quat.Identity, yawRate: -4f);
+            float err2 = RunHeading(against, new Vec3(1f, 0f, 0f), 12000, out var om2, out _, out _);
+            Check("背离目标的初始角速度被刹住并收敛",
+                err2 <= 1f && Math.Abs(om2.Y) <= 0.1f,
+                "误差=" + err2.ToString("0.000") + "° ωy=" + om2.Y.ToString("0.0000"));
+
+            // 带残余滚转：滚转残速必须被压掉
+            var rolled = HeadingShip(patrol, Quat.Identity, rollRate: 5f);
+            float err3 = RunHeading(rolled, new Vec3(0f, 0f, 1f), 2000, out var om3, out _, out _);
+            Check("残余滚转被压制", Math.Abs(om3.Z) <= 0.1f, "ωz=" + om3.Z.ToString("0.0000"));
+            Check("压制滚转不影响舰首指向", err3 <= 1f, "误差=" + err3.ToString("0.000") + "°");
+        }
+
+        // 45. 滚转姿态保留：辅助不朝世界上方回平
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ship = HeadingShip(patrol, Quat.FromEulerDeg(0f, 0f, 60f));
+            float rollBefore = GeometricRoll(ship);
+            float err = RunHeading(ship, new Vec3(1f, 0f, 0f), 4000, out var omega, out _, out _);
+            float rollAfter = GeometricRoll(ship);
+            Check("已滚转舰体不被强行回平",
+                Math.Abs(rollAfter - rollBefore) <= 2f,
+                "滚转量 " + rollBefore.ToString("0.0") + "° → " + rollAfter.ToString("0.0") + "°");
+            Check("滚转残速被压掉", Math.Abs(omega.Z) <= 0.1f, "ωz=" + omega.Z.ToString("0.0000"));
+            Check("滚转舰体也能对准目标", err <= 1f, "误差=" + err.ToString("0.000") + "°");
+        }
+
+        // 46. 能源记账：飞控回正与自动朝向都必须计费
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            float dt = 1f / 30f;
+
+            // 两艘一样的舰：一艘有残余角速度（回正真的在转），一艘没有。
+            // 同跑 60 tick，两者只差「回正这一段电费」——
+            // 改这一层之前这个差是 0，因为能源系统只看得到零输入。
+            var spinning = HeadingShip(patrol, Quat.Identity, yawRate: 2f);
+            var idle = HeadingShip(patrol, Quat.Identity);
+            var wSpin = HeadingWorld(spinning);
+            var wIdle = HeadingWorld(idle);
+
+            float eff = PowerSystem.PropulsionEfficiency(spinning.Power.Propulsion);
+            float expected = 0f;
+            for (int i = 0; i < 60; i++)
+            {
+                HeadingTick(wSpin);
+                HeadingTick(wIdle);
+                expected += patrol.Power.TurnDrainPerSec * TurnUse(spinning) / eff * dt;
+            }
+
+            float spinDrop = idle.Energy - spinning.Energy;
+            Check("飞控回正现在计电（改之前这一段白用）", spinDrop > 0f, "多耗=" + spinDrop.ToString("0.000"));
+            Check("回正计费与实际执行的操舵意图一致",
+                Math.Abs(spinDrop - expected) < 1e-3f,
+                "实际=" + spinDrop.ToString("0.0000") + " 期望=" + expected.ToString("0.0000"));
+
+            // 自动朝向：辅助真的在转，也必须计电
+            var assistShip = HeadingShip(patrol, Quat.Identity);
+            var idleShip = HeadingShip(patrol, Quat.Identity);
+            var wAssist = HeadingWorld(assistShip);
+            var wIdle2 = HeadingWorld(idleShip);
+            for (int i = 0; i < 60; i++)
+            {
+                AssistSystem.AimHeading(assistShip, new Vec3(1f, 0f, 0f));
+                HeadingTick(wAssist);
+                HeadingTick(wIdle2);
+            }
+            Check("自动朝向的转向要计电",
+                idleShip.Energy - assistShip.Energy > 0f,
+                "多耗=" + (idleShip.Energy - assistShip.Energy).ToString("0.000"));
+
+            // 关掉飞控 = 纯牛顿：角速度保持，回正不计电
+            var noAssist = HeadingShip(patrol, Quat.Identity, yawRate: 2f);
+            noAssist.FlightAssist = false;
+            var idleShip2 = HeadingShip(patrol, Quat.Identity);
+            var wNo = HeadingWorld(noAssist);
+            var wIdle3 = HeadingWorld(idleShip2);
+            for (int i = 0; i < 60; i++)
+            {
+                HeadingTick(wNo);
+                HeadingTick(wIdle3);
+            }
+            Check("关掉飞控后角速度保持（纯牛顿）",
+                Math.Abs(noAssist.AngularVelocity.Y - 2f) < 1e-3f, "ωy=" + noAssist.AngularVelocity.Y.ToString("0.000"));
+            Check("关掉飞控后回正不计电",
+                Math.Abs(idleShip2.Energy - noAssist.Energy) < 1e-3f,
+                "差=" + (idleShip2.Energy - noAssist.Energy).ToString("0.0000"));
+        }
+
+        // 47. 操舵优先级与手动控制：命令输入 > 自动朝向 > 飞控回正（逐轴）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+
+            // 手动操舵原样成为最终意图，并按最大角加速度生效
+            var manual = HeadingShip(patrol, Quat.Identity);
+            manual.AngularInput = new Vec3(1f, 0f, 0f);
+            HeadingTick(HeadingWorld(manual));
+            Check("手动输入原样成为最终意图",
+                Math.Abs(manual.AppliedAngularInput.X - 1f) < 1e-6f,
+                manual.AppliedAngularInput.ToString());
+            Check("手动输入按最大角加速度生效",
+                Math.Abs(manual.AngularVelocity.X - patrol.Maneuver.PitchAccelDps2 / 30f) < 1e-3f,
+                "ωx=" + manual.AngularVelocity.X.ToString("0.000"));
+
+            // 命令输入优先于自动朝向（同一轴上玩家在打，辅助不抢）
+            var prio = HeadingShip(patrol, Quat.Identity, yawRate: 2f);
+            prio.AssistHeadingActive = true;
+            prio.AssistTargetRate = new Vec3(0f, 5f, 0f);
+            prio.AngularInput = new Vec3(0f, 0.5f, 0f);
+            HeadingTick(HeadingWorld(prio));
+            Check("命令输入优先于自动朝向",
+                Math.Abs(prio.AppliedAngularInput.Y - 0.5f) < 1e-6f,
+                prio.AppliedAngularInput.ToString());
+
+            // 自动朝向接管时，回正分量不得参与：只按目标角速度折算。
+            // 两处各自生成反向操舵的话，转向中途速率会被抹平——
+            // 这里 ω=+2、目标角速度 +5：接管应给正输入，回正会给负输入。
+            float owns = MovementSystem.ResolveAxis(2f, 0f, 5f, true, 18f, true, 1f / 30f);
+            float damp = MovementSystem.ResolveAxis(2f, 0f, 0f, false, 18f, true, 1f / 30f);
+            Check("自动朝向接管时不叠回正分量（两处不重复对冲）",
+                owns > 0f && damp < 0f,
+                "接管=" + owns.ToString("0.000") + " 回正=" + damp.ToString("0.000"));
+
+            // 运行时复核：自动朝向接管这一轴，操舵意图走辅助而不是回正。
+            // 舰首朝 +X、当前正以 +2°/s 右转：接管应给正输入（回正会给负输入）。
+            var own = HeadingShip(patrol, Quat.Identity, yawRate: 2f);
+            AssistSystem.AimHeading(own, new Vec3(1f, 0f, 0f));
+            HeadingTick(HeadingWorld(own));
+            Check("自动朝向接管后按目标角速度折算（不是回正）",
+                own.AppliedAngularInput.Y > 0f, own.AppliedAngularInput.ToString());
+        }
+
+        // 48. 确定性：相同初始条件与输入必须给出相同结果
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var target = new Vec3(0.6f, 0.2f, 0.77f);
+
+            var a1 = HeadingShip(patrol, Quat.FromEulerDeg(25f, 10f, 40f), yawRate: 1.5f, rollRate: 0.8f);
+            var a2 = HeadingShip(patrol, Quat.FromEulerDeg(25f, 10f, 40f), yawRate: 1.5f, rollRate: 0.8f);
+            float e1 = RunHeading(a1, target, 2000, out var o1, out _, out _);
+            float e2 = RunHeading(a2, target, 2000, out var o2, out _, out _);
+
+            Check("相同初始条件与输入结果一致",
+                e1 == e2 && o1.X == o2.X && o1.Y == o2.Y && o1.Z == o2.Z &&
+                a1.Attitude.Forward.X == a2.Attitude.Forward.X &&
+                a1.Attitude.Forward.Y == a2.Attitude.Forward.Y &&
+                a1.Attitude.Forward.Z == a2.Attitude.Forward.Z,
+                "误差 " + e1.ToString("0.0000") + " vs " + e2.ToString("0.0000"));
+        }
+
+        // 49. AlignVelocity 端到端：侧滑对齐（真实 CombatRuntime：Submit → Step → ReadSnapshot）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.slip", ally, enemy, patrol));
+
+            // 造侧滑：沿舰首加速 2 s（0.8 km/s），再停推左转 4 s（舰首偏开十几度）
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+            var before = rt.ReadSnapshot().Ships[0];
+            float slip = AngleDeg(VelocityOf(before), ForwardOf(before));
+            Check("侧滑场景成立", slip > 5f, "侧滑=" + slip.ToString("0.0") + "°");
+
+            var run = RunAlign(rt, ally, 600);
+            Check("AlignVelocity 命令提交成功", run.SubmitOk, run.SubmitError);
+            Check("AlignVelocity 跑完并以「已对齐」结束",
+                run.Ended && run.EndEvent == "AssistAligned", "ended=" + run.Ended + " event=" + run.EndEvent);
+            Check("对齐完成后模式为 Off", run.Snap.AssistMode == AssistMode.Off, run.Snap.AssistMode.ToString());
+            Check("对齐完成后阶段为 Idle", run.Snap.AssistStage == AssistStage.Idle, run.Snap.AssistStage.ToString());
+            Check("对齐完成原因是 Completed", run.Snap.AssistEndReason == AssistEndReason.Completed,
+                run.Snap.AssistEndReason.ToString());
+
+            float err = AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+            float omega = (float)Math.Sqrt(run.Snap.PitchRate * run.Snap.PitchRate +
+                                           run.Snap.YawRate * run.Snap.YawRate +
+                                           run.Snap.RollRate * run.Snap.RollRate);
+            Check("对齐结束时方向误差达标", err <= AssistSystem.AlignAngleToleranceDeg, "误差=" + err.ToString("0.000") + "°");
+            Check("对齐结束时残余角速度达标", omega <= AssistSystem.AlignSpinToleranceDps, "ω=" + omega.ToString("0.0000"));
+            Check("对齐期间速度保持不变（推力被压住）", run.MaxSpeedDrift < 1e-4f,
+                "漂移=" + run.MaxSpeedDrift.ToString("0.00000"));
+
+            // 位置仍按速度正常积分：走过的距离 = 速度 × 时间
+            float elapsed = run.Ticks * (1f / 30f);
+            float moved = run.Snap.Z - before.Z;
+            Check("对齐期间位置按速度正常积分",
+                Math.Abs(moved - before.Speed * elapsed) < 0.02f,
+                "实走=" + moved.ToString("0.000") + " km 期望=" + (before.Speed * elapsed).ToString("0.000") + " km");
+        }
+
+        // 50. AlignVelocity：速度方向在舰首正后方（掉头对齐）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.behind", ally, enemy, patrol));
+
+            // 加速 2 s 后把舰首转开约 180°：速度留在原处，于是落到了舰首后方
+            BuildSideSlip(rt, ally, 60, 1200, -1f);
+            var before = rt.ReadSnapshot().Ships[0];
+            float behind = AngleDeg(VelocityOf(before), ForwardOf(before));
+            Check("速度方向落在舰首后方", behind > 150f, "夹角=" + behind.ToString("0.0") + "°");
+
+            var run = RunAlign(rt, ally, 2500);
+            Check("正后方场景也能对齐完成",
+                run.Ended && run.EndEvent == "AssistAligned",
+                "ended=" + run.Ended + " event=" + run.EndEvent + " ticks=" + run.Ticks);
+            float err = AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+            Check("正后方对齐后方向误差达标", err <= AssistSystem.AlignAngleToleranceDeg, "误差=" + err.ToString("0.000") + "°");
+        }
+
+        // 51. AlignVelocity：已滚转姿态
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.roll", ally, enemy, patrol, roll: 60f));
+
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+            float rollBefore = GeometricRollOf(rt.ReadSnapshot().Ships[0]);
+            var run = RunAlign(rt, ally, 600);
+            Check("已滚转舰体也能对齐完成",
+                run.Ended && run.EndEvent == "AssistAligned",
+                "ended=" + run.Ended + " event=" + run.EndEvent);
+            float rollAfter = GeometricRollOf(run.Snap);
+            Check("辅助不把已滚转的舰拉平（滚转姿态保留）",
+                Math.Abs(rollAfter - rollBefore) <= 20f,
+                "滚转量 " + rollBefore.ToString("0.0") + "° → " + rollAfter.ToString("0.0") + "°");
+        }
+
+        // 52. AlignVelocity：接近竖直的速度方向
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.up", ally, enemy, patrol, pitch: -90f));
+
+            // 舰首朝天时加速 → 速度竖直向上；再把舰首压回水平，速度保持竖直
+            BuildSideSlip(rt, ally, 60, 1000, 0f, pitch: 1f);
+            var before = rt.ReadSnapshot().Ships[0];
+            float upErr = AngleDeg(VelocityOf(before), ForwardOf(before));
+            Check("竖直速度与水平舰首构成大夹角", upErr > 60f, "夹角=" + upErr.ToString("0.0") + "°");
+
+            var run = RunAlign(rt, ally, 2500);
+            Check("竖直速度方向也能对齐完成",
+                run.Ended && run.EndEvent == "AssistAligned",
+                "ended=" + run.Ended + " event=" + run.EndEvent + " ticks=" + run.Ticks);
+            float err = AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+            Check("竖直场景对齐后方向误差达标", err <= AssistSystem.AlignAngleToleranceDeg, "误差=" + err.ToString("0.000") + "°");
+        }
+
+        // 53. AlignVelocity：已对齐但仍有残余角速度 → 不能提前结束
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.spin", ally, enemy, patrol));
+
+            // 沿舰首加速 → 速度与舰首同向（方向已经对上），再给一个滚转残速
+            for (int i = 0; i < 60; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+                rt.Step();
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Roll = 1f });
+                rt.Step();
+            }
+            var spin = rt.ReadSnapshot().Ships[0];
+            Check("构造出「方向已对齐但有残余角速度」",
+                AngleDeg(VelocityOf(spin), ForwardOf(spin)) < 1f && Math.Abs(spin.RollRate) > 0.5f,
+                "误差=" + AngleDeg(VelocityOf(spin), ForwardOf(spin)).ToString("0.00") +
+                "° ωz=" + spin.RollRate.ToString("0.00"));
+
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt.Step();
+            var afterFirst = rt.ReadSnapshot().Ships[0];
+            Check("角速度未收敛时不提前结束",
+                afterFirst.AssistMode == AssistMode.AlignVelocity, afterFirst.AssistMode.ToString());
+
+            for (int i = 0; i < 60; i++) rt.Step();
+            var after = rt.ReadSnapshot().Ships[0];
+            Check("角速度收敛后辅助才结束",
+                after.AssistMode == AssistMode.Off && after.AssistEndReason == AssistEndReason.Completed,
+                after.AssistMode + "/" + after.AssistEndReason);
+        }
+
+        // 54. AlignVelocity：零速度与低于阈值 → 以「速度过低」结束
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.zero", ally, enemy, patrol));
+            var zero = RunAlign(rt, ally, 10);
+            Check("零速度时辅助立即以低速结束",
+                zero.Ended && zero.EndEvent == "AssistTooSlow",
+                "ended=" + zero.Ended + " event=" + zero.EndEvent);
+            Check("低速结束后模式为 Off、阶段为 Idle",
+                zero.Snap.AssistMode == AssistMode.Off && zero.Snap.AssistStage == AssistStage.Idle,
+                zero.Snap.AssistMode + "/" + zero.Snap.AssistStage);
+            Check("低速结束原因是 TooSlow（HUD 要据此说「速度太低」）",
+                zero.Snap.AssistEndReason == AssistEndReason.TooSlow,
+                zero.Snap.AssistEndReason.ToString());
+
+            // 低于阈值：推一帧 ≈ 0.013 km/s < 0.02
+            var rt2 = new CombatRuntime();
+            rt2.Initialize(AlignSpec("battle.align.slow", ally, enemy, patrol));
+            rt2.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+            rt2.Step();
+            float slow = rt2.ReadSnapshot().Ships[0].Speed;
+            Check("构造出低于阈值的速度", slow < AssistSystem.AlignMinSpeedKps && slow > 0f,
+                slow.ToString("0.000") + " km/s");
+            var low = RunAlign(rt2, ally, 10);
+            Check("低于阈值的速度同样以低速结束",
+                low.Ended && low.EndEvent == "AssistTooSlow",
+                "ended=" + low.Ended + " event=" + low.EndEvent);
+        }
+
+        // 55. AlignVelocity：不同舰级的机动参数
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);    // 偏航 4.5°/s，加速度 18
+            ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var cruiser);  // 偏航 2°/s，加速度 8
+
+            // 巡洋舰转得慢，tick 预算按它的转速给
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.cruiser", ally, enemy, cruiser));
+            BuildSideSlip(rt, ally, 60, 300, -1f);
+            var run = RunAlign(rt, ally, 1500);
+            Check("巡洋舰（慢转向）也能对齐完成",
+                run.Ended && run.EndEvent == "AssistAligned",
+                "ended=" + run.Ended + " event=" + run.EndEvent + " ticks=" + run.Ticks);
+            float err = AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+            Check("巡洋舰对齐后方向误差达标", err <= AssistSystem.AlignAngleToleranceDeg, "误差=" + err.ToString("0.000") + "°");
+        }
+
+        // 56. AlignVelocity：对齐过程中持续收到非零推力命令
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.thrust", ally, enemy, patrol));
+
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+            // 全程持续提交满推力的 HelmCommand：辅助期间每一步的实际推进都必须是 0
+            var run = RunAlign(rt, ally, 600, 0f, true);
+            Check("持续推力命令下辅助仍能完成",
+                run.Ended && run.EndEvent == "AssistAligned",
+                "ended=" + run.Ended + " event=" + run.EndEvent);
+            Check("持续推力命令被辅助压住：速度不因推进而变",
+                run.MaxSpeedDrift < 1e-4f, "漂移=" + run.MaxSpeedDrift.ToString("0.00000"));
+        }
+
+        // 57. AlignVelocity：取消、切换模式、完成后继续运行
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.cancel", ally, enemy, patrol));
+
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt.Step();
+            Check("辅助已开启", rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.AlignVelocity);
+
+            // 显式取消
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rt.Step();
+            var cancelled = rt.ReadSnapshot().Ships[0];
+            Check("取消后模式为 Off、阶段为 Idle",
+                cancelled.AssistMode == AssistMode.Off && cancelled.AssistStage == AssistStage.Idle,
+                cancelled.AssistMode + "/" + cancelled.AssistStage);
+            Check("取消原因是手动取消", cancelled.AssistEndReason == AssistEndReason.Cancelled,
+                cancelled.AssistEndReason.ToString());
+
+            // 取消之后不再有辅助转向输出：角速度交给飞控回正，逐渐收敛
+            float yawBefore = cancelled.YawRate;
+            for (int i = 0; i < 30; i++) rt.Step();
+            var after = rt.ReadSnapshot().Ships[0];
+            Check("取消后姿态不再被辅助驱动",
+                Math.Abs(after.YawRate) < Math.Abs(yawBefore) + 1e-3f,
+                "取消前 ωy=" + yawBefore.ToString("0.000") + " 之后 ωy=" + after.YawRate.ToString("0.000"));
+
+            // 切换模式：AlignVelocity → Brake
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt.Step();
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var switched = rt.ReadSnapshot().Ships[0];
+            Check("切换到制动模式后阶段正确",
+                switched.AssistMode == AssistMode.Brake && switched.AssistStage == AssistStage.BrakeTurning,
+                switched.AssistMode + "/" + switched.AssistStage);
+            Check("切换模式后没有残留结束原因", switched.AssistEndReason == AssistEndReason.None,
+                switched.AssistEndReason.ToString());
+
+            // 完成后继续运行：模式不重启、推力不恢复、姿态不漂移
+            var ally2 = new EntityId("ally.align2");
+            var enemy2 = new EntityId("enemy.far2");
+            var rt2 = new CombatRuntime();
+            rt2.Initialize(AlignSpec("battle.align.after", ally2, enemy2, patrol));
+            BuildSideSlip(rt2, ally2, 60, 120, -1f);
+            var run = RunAlign(rt2, ally2, 600);
+            Check("对齐完成", run.Ended && run.EndEvent == "AssistAligned", run.EndEvent);
+            float speedDone = run.Snap.Speed;
+            float errDone = AngleDeg(VelocityOf(run.Snap), ForwardOf(run.Snap));
+
+            for (int i = 0; i < 300; i++) rt2.Step();
+            var after2 = rt2.ReadSnapshot().Ships[0];
+            Check("完成后模式不重启",
+                after2.AssistMode == AssistMode.Off && after2.AssistStage == AssistStage.Idle,
+                after2.AssistMode + "/" + after2.AssistStage);
+            Check("完成后结束原因仍是 Completed", after2.AssistEndReason == AssistEndReason.Completed,
+                after2.AssistEndReason.ToString());
+            Check("完成后推力不恢复（速度不再变化）", Math.Abs(after2.Speed - speedDone) < 1e-4f,
+                "Δv=" + (after2.Speed - speedDone).ToString("0.00000"));
+            float errLater = AngleDeg(VelocityOf(after2), ForwardOf(after2));
+            Check("退出自动朝向后没有明显漂移", Math.Abs(errLater - errDone) <= 1.5f,
+                "完成时 " + errDone.ToString("0.000") + "° → 10 s 后 " + errLater.ToString("0.000") + "°");
+        }
+
+        // 58. AlignVelocity：战斗结束时的清理
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.align");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.align.battleend", ally, enemy, patrol, timeLimit: 8f));
+
+            BuildSideSlip(rt, ally, 60, 120, -1f);
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            // 持续给偏航指令，让辅助一直开着直到战斗结束
+            for (int i = 0; i < 400; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Yaw = 0.5f });
+                rt.Step();
+                if (rt.ReadSnapshot().Phase != BattlePhase.Running) break;
+            }
+            var s = rt.ReadSnapshot().Ships[0];
+            Check("战斗结束时辅助被清理", s.AssistMode == AssistMode.Off && s.AssistStage == AssistStage.Idle,
+                s.AssistMode + "/" + s.AssistStage);
+            Check("战斗结束原因与低速退出区分开", s.AssistEndReason == AssistEndReason.BattleEnded,
+                s.AssistEndReason.ToString());
+        }
+
+        // 59. AlignVelocity：相同条件下结果可复现
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var e1 = AlignOutcome("battle.align.det1", patrol);
+            var e2 = AlignOutcome("battle.align.det2", patrol);
+            Check("相同条件下结果可复现", e1 == e2, e1.ToString("0.0000") + " vs " + e2.ToString("0.0000"));
+        }
+
+        // 60. 世界级精确断言：推力归零、能源记账、退出后无残留、精确正后方
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+
+            // 精确正后方：速度正好与舰首相反（真实运行时造不出精确的 180°，这里直接给）
+            var ship = HeadingShip(patrol, Quat.Identity);
+            ship.Velocity = new Vec3(0f, 0f, 1f);
+            ship.AssistMode = AssistMode.AlignVelocity;
+            ship.AssistStage = AssistStage.Aligning;
+            var w = HeadingWorld(ship);
+            float maxOmega = 0f;
+            for (int i = 0; i < 3000; i++)
+            {
+                HeadingTick(w);
+                maxOmega = Math.Max(maxOmega, ship.AngularVelocity.Length);
+            }
+            Check("精确正后方场景也能对齐",
+                AngleDeg(ship.Attitude.Forward, ship.Velocity) <= AssistSystem.AlignAngleToleranceDeg,
+                "误差=" + AngleDeg(ship.Attitude.Forward, ship.Velocity).ToString("0.000") + "°");
+            Check("对齐过程中角速度受舰船参数限制",
+                maxOmega <= patrol.Maneuver.YawRateDps + 1e-3f, "峰值 ω=" + maxOmega.ToString("0.000"));
+            Check("对齐完成后模式与阶段归位",
+                ship.AssistMode == AssistMode.Off && ship.AssistStage == AssistStage.Idle,
+                ship.AssistMode + "/" + ship.AssistStage);
+            Check("对齐完成后自动朝向已交还",
+                !ship.AssistHeadingActive &&
+                ship.AssistTargetRate.X == 0f && ship.AssistTargetRate.Y == 0f && ship.AssistTargetRate.Z == 0f);
+            Check("对齐完成后推力为零", ship.ThrustSetpoint == 0f, ship.ThrustSetpoint.ToString());
+
+            // 推力归零 + 能源记账：玩家一直按着推力键，辅助期间实际推进仍是 0
+            var ship2 = HeadingShip(patrol, Quat.Identity);
+            ship2.Velocity = new Vec3(1f, 0f, 0f);        // 侧滑 90°，辅助会一直开着
+            ship2.AssistMode = AssistMode.AlignVelocity;
+            ship2.AssistStage = AssistStage.Aligning;
+            var w2 = HeadingWorld(ship2);
+            float energy0 = ship2.Energy;
+            float thrustSeen = 0f;
+            float maxTurnUse = 0f;
+            for (int i = 0; i < 60; i++)
+            {
+                ship2.ThrustSetpoint = 1f;                 // 模拟玩家一直按着推力
+                HeadingTick(w2);
+                thrustSeen = Math.Max(thrustSeen, Math.Abs(ship2.ThrustSetpoint));
+                maxTurnUse = Math.Max(maxTurnUse, TurnUse(ship2));
+            }
+            Check("辅助期间主推力被压成零", thrustSeen == 0f, "峰值=" + thrustSeen.ToString("0.000"));
+            Check("辅助期间主推进不扣电（能源只被回充与转向消耗）",
+                ship2.Energy - energy0 > patrol.Power.RegenPerSec * 60 * (1f / 30f) * 0.9f,
+                "增长=" + (ship2.Energy - energy0).ToString("0.000"));
+            Check("辅助期间姿态调整照常扣电（转向负载不为零）",
+                maxTurnUse > 0f, "峰值 turnUse=" + maxTurnUse.ToString("0.000"));
+            Check("辅助期间速度不被直接改写",
+                Math.Abs(ship2.Velocity.Length - 1f) < 1e-6f,
+                "速度=" + ship2.Velocity.Length.ToString("0.000000"));
+        }
+
+        // 61. Brake：静止与低于停止阈值 → 立即完成（不归一化零速度）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.rest");
+            var enemy = new EntityId("enemy.far");
+
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.rest", ally, enemy, patrol));
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var s = rt.ReadSnapshot().Ships[0];
+            Check("静止舰开制动当场完成",
+                s.AssistMode == AssistMode.Off && s.AssistStage == AssistStage.Idle,
+                s.AssistMode + "/" + s.AssistStage);
+            Check("静止舰制动结束原因为完成", s.AssistEndReason == AssistEndReason.Completed,
+                s.AssistEndReason.ToString());
+            Check("静止舰制动后速度仍为零、推力为零",
+                s.Speed == 0f && s.ThrustSetpoint == 0f,
+                "speed=" + s.Speed.ToString("0.0000") + " thrust=" + s.ThrustSetpoint.ToString("0.000"));
+            Check("静止舰制动不产生 NaN（零速度没有除零）",
+                !float.IsNaN(s.Yaw) && !float.IsNaN(s.YawRate) && !float.IsNaN(s.Vx));
+
+            // 低于停止阈值：推一帧只有 0.4/30 ≈ 0.013 km/s
+            var rt2 = new CombatRuntime();
+            rt2.Initialize(AlignSpec("battle.brake.slow", ally, enemy, patrol));
+            rt2.Submit(new HelmCommand { ShipId = ally, Thrust = 1f });
+            rt2.Step();
+            float tiny = rt2.ReadSnapshot().Ships[0].Speed;
+            Check("低速场景成立", tiny > 0f && tiny < AssistSystem.BrakeStopSpeedKps,
+                "speed=" + tiny.ToString("0.0000"));
+
+            var runSlow = RunBrake(rt2, ally, 60);
+            Check("低于停止阈值的舰立即完成", runSlow.Ended && runSlow.Ticks == 1,
+                "ticks=" + runSlow.Ticks);
+            Check("低速完成时保留真实残余速度（不清零）",
+                runSlow.Snap.Speed > 0f && runSlow.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-5f,
+                "末速度=" + runSlow.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 62. Brake：舰首已经指向反速度方向 → 直接减速，速度单调收敛
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.anti");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            // 舰首朝 -Z（yaw 180），用反推把速度建在 +Z：舰首正好指向速度反方向。
+            rt.Initialize(AlignSpec("battle.brake.anti", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt, ally, 60);
+
+            var pre = rt.ReadSnapshot().Ships[0];
+            float err0 = AngleDeg(VelocityOf(pre), ForwardOf(pre));
+            Check("反推场景成立：舰首与速度反向",
+                pre.Speed > 0.3f && err0 > 175f,
+                "speed=" + pre.Speed.ToString("0.00") + " 夹角=" + err0.ToString("0.0") + "°");
+
+            var run = RunBrake(rt, ally, 900);
+            Check("制动命令被接受", run.SubmitOk, run.SubmitError);
+            Check("已对准反速度方向 → 首帧即进入减速", run.TurnTicks <= 1, "转向 tick=" + run.TurnTicks);
+            Check("制动完成", run.Ended, "ticks=" + run.Ticks);
+            Check("减速阶段推力恒为正（正档位才沿反速度方向减速）",
+                run.MinThrustWhileBraking > 0f, "最小推力=" + run.MinThrustWhileBraking.ToString("0.000"));
+            Check("减速阶段舰首始终朝着反速度方向（推力不带明显侧向分量）",
+                run.MaxErrWhileBraking <= AssistSystem.BrakeTurnExitErrDeg + 1e-3f,
+                "最大夹角=" + run.MaxErrWhileBraking.ToString("0.00") + "°");
+            Check("减速阶段速度单调下降（无反向加速）", run.MaxSpeedRise <= 1e-5f,
+                "最大回升=" + run.MaxSpeedRise.ToString("0.000000") + " km/s");
+            Check("停止后速度方向没有翻过来（残余速度仍是原方向）",
+                AngleDeg(VelocityOf(run.Snap), VelocityOf(pre)) < 5f,
+                "末速度与原速度夹角=" + AngleDeg(VelocityOf(run.Snap), VelocityOf(pre)).ToString("0.0") + "°");
+            Check("停止时速度不高于阈值",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+            Check("制动全程没有 NaN", !run.NonFinite);
+            Check("模式与阶段始终合法（不会出现 Off 却停在减速中）", !run.StageIllegal);
+            Check("结束后模式与阶段归位",
+                run.Snap.AssistMode == AssistMode.Off && run.Snap.AssistStage == AssistStage.Idle,
+                run.Snap.AssistMode + "/" + run.Snap.AssistStage);
+            Check("结束原因是完成", run.Snap.AssistEndReason == AssistEndReason.Completed,
+                run.Snap.AssistEndReason.ToString());
+            Check("结束后推力归零", run.Snap.ThrustSetpoint == 0f, run.Snap.ThrustSetpoint.ToString("0.000"));
+        }
+
+        // 63. Brake：舰首沿速度方向 → 约 180° 掉头；转向阶段不许有主推进
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.turn");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.turn", ally, enemy, patrol));
+            BuildSideSlip(rt, ally, 60, 0, 0f);      // 只推不转：舰首 = 速度方向
+
+            var pre = rt.ReadSnapshot().Ships[0];
+            Check("舰首沿速度方向",
+                AngleDeg(VelocityOf(pre), ForwardOf(pre)) < 1f,
+                "夹角=" + AngleDeg(VelocityOf(pre), ForwardOf(pre)).ToString("0.00") + "°");
+
+            var run = RunBrake(rt, ally, 4000);
+            Check("180° 掉头后制动完成", run.Ended, "ticks=" + run.Ticks);
+            Check("掉头持续了足够长的时间（不是瞬间转头）", run.TurnTicks > 600,
+                "转向 tick=" + run.TurnTicks + "（巡逻艇偏航 "
+                + patrol.Maneuver.YawRateDps.ToString("0.0") + "°/s）");
+            Check("转向阶段没有主推进", run.MaxThrustWhileTurning == 0f,
+                "峰值推力=" + run.MaxThrustWhileTurning.ToString("0.000"));
+            Check("转向阶段速度不变（没有推进，也没有别的力）",
+                run.MaxSpeedWhileTurning - run.MinSpeedWhileTurning <= 1e-5f,
+                "速度区间=[" + run.MinSpeedWhileTurning.ToString("0.0000") + ", " +
+                run.MaxSpeedWhileTurning.ToString("0.0000") + "]");
+            Check("掉头后确实进入过减速阶段", run.BrakeTicks > 0, "减速 tick=" + run.BrakeTicks);
+            Check("停止时速度不高于阈值",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+            Check("全程没有 NaN", !run.NonFinite);
+        }
+
+        // 64. Brake：侧滑 → 先转正再减速
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.slip");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.slip", ally, enemy, patrol));
+            BuildSideSlip(rt, ally, 60, 60, -1f);    // 推 60 帧后把舰首转开 → 真实侧滑
+
+            var pre = rt.ReadSnapshot().Ships[0];
+            float slip = AngleDeg(VelocityOf(pre), ForwardOf(pre));
+            Check("侧滑场景成立", pre.Speed > 0.3f && slip > 5f,
+                "speed=" + pre.Speed.ToString("0.00") + " 侧滑=" + slip.ToString("0.0") + "°");
+
+            var run = RunBrake(rt, ally, 4000);
+            Check("侧滑场景制动完成", run.Ended, "ticks=" + run.Ticks);
+            Check("侧滑场景先转正再减速", run.TurnTicks > 0 && run.BrakeTicks > 0,
+                "转向 tick=" + run.TurnTicks + " 减速 tick=" + run.BrakeTicks);
+            Check("侧滑场景减速阶段无反向加速", run.MaxSpeedRise <= 1e-5f,
+                "最大回升=" + run.MaxSpeedRise.ToString("0.000000"));
+            Check("侧滑场景末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 65. Brake：已滚转姿态 → 掉头不强行回平，滚转姿态保留
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.roll");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.roll", ally, enemy, patrol, roll: 60f));
+            BuildSideSlip(rt, ally, 60, 0, 0f);
+
+            var pre = rt.ReadSnapshot().Ships[0];
+            // 用「机体上轴与世界竖直的夹角」而不是欧拉滚转角：掉头 180° 是在**舰体上轴**
+            // 上转的，机体上轴原样保留，但右轴会被镜像——滚转角的正负因此翻转，
+            // 而「舰体有没有被强行翻正」只有上轴能说明。
+            float tiltBefore = UpTiltOf(pre);
+            var run = RunBrake(rt, ally, 4000);
+            float tiltAfter = UpTiltOf(run.Snap);
+            Check("滚转舰制动完成", run.Ended, "ticks=" + run.Ticks);
+            Check("已滚转舰体不被强行回平（机体上轴保持）",
+                Math.Abs(tiltAfter - tiltBefore) <= 2f,
+                "机体上轴与竖直夹角 " + tiltBefore.ToString("0.0") + "° → " + tiltAfter.ToString("0.0") + "°");
+            Check("滚转舰末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 66. Brake：接近竖直的速度方向（目标是正下方）
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.vert");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.vert", ally, enemy, patrol, pitch: -80f));
+            BuildSideSlip(rt, ally, 60, 0, 0f);
+
+            var pre = rt.ReadSnapshot().Ships[0];
+            Check("速度接近竖直向上", VelocityOf(pre).Y > 0.5f * pre.Speed,
+                "v=(" + pre.Vx.ToString("0.00") + ", " + pre.Vy.ToString("0.00") + ", " +
+                pre.Vz.ToString("0.00") + ")");
+
+            var run = RunBrake(rt, ally, 4000);
+            Check("竖直速度方向也能制动到停止", run.Ended, "ticks=" + run.Ticks);
+            Check("竖直场景没有 NaN", !run.NonFinite);
+            Check("竖直场景末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 67. Brake：不同舰级、低速与接近最高速度
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var cruiser);
+            var enemy = new EntityId("enemy.far");
+
+            // (a) 巡洋舰掉头 180°：偏航 2°/s，单掉头就要 90 s，不能给短预算
+            var allyA = new EntityId("ally.brake.cruiser");
+            var rtA = new CombatRuntime();
+            rtA.Initialize(AlignSpec("battle.brake.cruiser", allyA, enemy, cruiser));
+            BuildSideSlip(rtA, allyA, 60, 0, 0f);
+            var runA = RunBrake(rtA, allyA, 6000);
+            Check("巡洋舰掉头后制动完成", runA.Ended, "ticks=" + runA.Ticks);
+            Check("巡洋舰掉头耗时符合 2°/s 的转速", runA.TurnTicks > 2400,
+                "转向 tick=" + runA.TurnTicks + " ≈ " + (runA.TurnTicks / 30f).ToString("0") + " s");
+            Check("巡洋舰末速度达标",
+                runA.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + runA.Snap.Speed.ToString("0.0000"));
+
+            // (b) 低速：反推 10 帧只有约 0.067 km/s
+            var allyB = new EntityId("ally.brake.low");
+            var rtB = new CombatRuntime();
+            rtB.Initialize(AlignSpec("battle.brake.low", allyB, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rtB, allyB, 10);
+            float lowSpeed = rtB.ReadSnapshot().Ships[0].Speed;
+            var runB = RunBrake(rtB, allyB, 600);
+            Check("低速场景成立（高于停止阈值）",
+                lowSpeed > AssistSystem.BrakeStopSpeedKps && lowSpeed < 0.15f,
+                "speed=" + lowSpeed.ToString("0.0000"));
+            Check("低速也能制动到停止", runB.Ended, "ticks=" + runB.Ticks);
+
+            // (c) 接近最高速度：巡逻艇 3.2 km/s
+            var allyC = new EntityId("ally.brake.fast");
+            var rtC = new CombatRuntime();
+            rtC.Initialize(AlignSpec("battle.brake.fast", allyC, enemy, patrol));
+            BuildSideSlip(rtC, allyC, 230, 0, 0f);
+            float fastSpeed = rtC.ReadSnapshot().Ships[0].Speed;
+            var runC = RunBrake(rtC, allyC, 4000);
+            Check("接近最高速的场景成立", fastSpeed > 2.5f, "speed=" + fastSpeed.ToString("0.00"));
+            Check("接近最高速也能制动到停止", runC.Ended, "ticks=" + runC.Ticks);
+            Check("接近最高速时减速单调", runC.MaxSpeedRise <= 1e-5f,
+                "最大回升=" + runC.MaxSpeedRise.ToString("0.000000"));
+            Check("接近最高速末速度达标",
+                runC.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + runC.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 68. Brake：存在初始角速度 → 先收住旋转再减速
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.spin");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.spin", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt, ally, 60);
+            // 转几个 tick 造出残余角速度（舰首因此偏离反速度方向）
+            for (int i = 0; i < 4; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Yaw = 1f });
+                rt.Step();
+            }
+            var pre = rt.ReadSnapshot().Ships[0];
+            Check("初始角速度场景成立", Math.Abs(pre.YawRate) > 1f,
+                "yawRate=" + pre.YawRate.ToString("0.00") + "°/s");
+
+            var run = RunBrake(rt, ally, 2000);
+            Check("带初始角速度时先转向再减速", run.TurnTicks > 0, "转向 tick=" + run.TurnTicks);
+            Check("带初始角速度也能制动到停止", run.Ended, "ticks=" + run.Ticks);
+            Check("带初始角速度全程没有 NaN", !run.NonFinite);
+            Check("带初始角速度末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 69. Brake：推进锁定 → 电源恢复后继续制动
+        {
+            // 小电池 + 大推进耗电：制动几帧就把电打穿，逼出「能源等待」状态。
+            var starved = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                0.30f, new ManeuverProfile(0.4f, 4.5f, 2.7f, 8.1f, 18f, 10.8f, 32.4f), 1f,
+                new PowerProfile(10f, 2.0f, 9.0f, 0.2f, 1f, 0.3f));
+            var ally = new EntityId("ally.brake.power");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.power", ally, enemy, starved, yaw: 180f));
+            // 用反推造速：反推耗电 1.4 倍，60 帧正好把这块小电池放到不足三成，
+            // 于是接下来的制动推几帧就会打穿——这就是要测的「能源等待」。
+            BuildReverseVelocity(rt, ally, 60);
+
+            var run = RunBrake(rt, ally, 4000);
+            Check("制动过程中出现过推进锁定", run.SawLocked);
+            Check("锁定期间实际推力为零、速度不变", !run.LockedSpeedChanged,
+                "锁定期间最大速度变化=" + run.MaxSpeedStepWhileLocked.ToString("0.000000"));
+            Check("锁定期间的推力档位是 0（辅助没为没执行的推进付费）",
+                run.MaxThrustWhileLocked == 0f,
+                "峰值=" + run.MaxThrustWhileLocked.ToString("0.000"));
+            Check("能源耗尽后仍停在减速阶段等待（没有取消辅助）", run.SawLocked && !run.EndPaused);
+            Check("能源恢复后继续制动直到停止", run.Ended, "ticks=" + run.Ticks);
+            Check("能源等待不会把电扣成负数", run.EnergyMin >= 0f,
+                "最低能源=" + (run.EnergyMin * 100f).ToString("0.0") + "%");
+            Check("锁定恢复后末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 70. Brake：持续非零推力 HelmCommand 被辅助正确覆盖
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.hold");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.hold", ally, enemy, patrol));
+            BuildSideSlip(rt, ally, 60, 0, 0f);       // 舰首沿速度方向，要掉头
+
+            // 每 tick 都写 Thrust=1（模拟玩家一直按着推力键）
+            var run = RunBrake(rt, ally, 4000, thrustHold: 1f);
+            Check("持续推力命令下辅助仍然完成制动", run.Ended, "ticks=" + run.Ticks);
+            Check("转向阶段玩家的推力被辅助压成零", run.MaxThrustWhileTurning == 0f,
+                "峰值推力=" + run.MaxThrustWhileTurning.ToString("0.000"));
+            Check("减速阶段推力由辅助决定（按速度收小，不是玩家的满档 1）",
+                run.MinThrustWhileBraking < 0.5f,
+                "最小推力=" + run.MinThrustWhileBraking.ToString("0.000"));
+            Check("持续推力命令下末速度达标",
+                run.Snap.Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + run.Snap.Speed.ToString("0.0000"));
+        }
+
+        // 71. Brake：取消、切换模式、完成后继续运行
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.life");
+            var enemy = new EntityId("enemy.far");
+
+            // (a) 减速途中取消：状态清理、推力归零、自动朝向交还
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.cancel", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt, ally, 60);
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            var braking = rt.ReadSnapshot().Ships[0];
+            Check("取消前确实在减速", braking.AssistStage == AssistStage.Braking &&
+                braking.ThrustSetpoint > 0f,
+                braking.AssistStage + " thrust=" + braking.ThrustSetpoint.ToString("0.000"));
+
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rt.Step();
+            var cancelled = rt.ReadSnapshot().Ships[0];
+            Check("取消后模式与阶段归位",
+                cancelled.AssistMode == AssistMode.Off && cancelled.AssistStage == AssistStage.Idle,
+                cancelled.AssistMode + "/" + cancelled.AssistStage);
+            Check("取消原因是手动取消", cancelled.AssistEndReason == AssistEndReason.Cancelled,
+                cancelled.AssistEndReason.ToString());
+            Check("取消后残留推力被清掉", cancelled.ThrustSetpoint == 0f,
+                cancelled.ThrustSetpoint.ToString("0.000"));
+
+            // 取消后的下一步：没有辅助转向输出，角速度只能被飞控收小
+            float omegaBefore = Math.Abs(cancelled.YawRate) + Math.Abs(cancelled.PitchRate);
+            for (int i = 0; i < 30; i++) rt.Step();
+            var afterCancel = rt.ReadSnapshot().Ships[0];
+            float omegaAfter = Math.Abs(afterCancel.YawRate) + Math.Abs(afterCancel.PitchRate);
+            Check("取消后不再有辅助转向输出（角速度只减不增）",
+                omegaAfter <= omegaBefore + 1e-3f,
+                "ω " + omegaBefore.ToString("0.000") + " → " + omegaAfter.ToString("0.000"));
+            Check("取消后推力不自行恢复", afterCancel.ThrustSetpoint == 0f,
+                afterCancel.ThrustSetpoint.ToString("0.000"));
+
+            // (b) 减速途中切到 AlignVelocity
+            var rt2 = new CombatRuntime();
+            rt2.Initialize(AlignSpec("battle.brake.switch", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt2, ally, 60);
+            rt2.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt2.Step();
+            rt2.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.AlignVelocity });
+            rt2.Step();
+            var switched = rt2.ReadSnapshot().Ships[0];
+            Check("制动中切到对齐模式：阶段变 Aligning",
+                switched.AssistMode == AssistMode.AlignVelocity &&
+                switched.AssistStage == AssistStage.Aligning,
+                switched.AssistMode + "/" + switched.AssistStage);
+            Check("切换模式后制动推力被清掉", switched.ThrustSetpoint == 0f,
+                switched.ThrustSetpoint.ToString("0.000"));
+            Check("切换模式后没有残留结束原因", switched.AssistEndReason == AssistEndReason.None,
+                switched.AssistEndReason.ToString());
+
+            // (c) 完成后继续运行：不重启、推力不恢复、速度不回升
+            var rt3 = new CombatRuntime();
+            rt3.Initialize(AlignSpec("battle.brake.after", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt3, ally, 60);
+            var done = RunBrake(rt3, ally, 900);
+            Check("完成后基准：制动已结束", done.Ended);
+            float speedDone = done.Snap.Speed;
+            for (int i = 0; i < 150; i++) rt3.Step();
+            var idle = rt3.ReadSnapshot().Ships[0];
+            Check("完成后继续运行：辅助不重启",
+                idle.AssistMode == AssistMode.Off && idle.AssistEndReason == AssistEndReason.Completed,
+                idle.AssistMode + "/" + idle.AssistEndReason);
+            Check("完成后继续运行：推力不恢复", idle.ThrustSetpoint == 0f,
+                idle.ThrustSetpoint.ToString("0.000"));
+            Check("完成后继续运行：速度不回升",
+                Math.Abs(idle.Speed - speedDone) <= 1e-5f,
+                speedDone.ToString("0.0000") + " → " + idle.Speed.ToString("0.0000"));
+        }
+
+        // 72. Brake：相同条件下结果可复现
+        {
+            ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var cruiser);
+
+            int TicksOf(string id, out float endSpeed)
+            {
+                var ally = new EntityId("ally.brake.det");
+                var enemy = new EntityId("enemy.far");
+                var rt = new CombatRuntime();
+                rt.Initialize(AlignSpec(id, ally, enemy, cruiser));
+                BuildSideSlip(rt, ally, 60, 15, -1f);
+                var run = RunBrake(rt, ally, 6000);
+                endSpeed = run.Snap.Speed;
+                return run.Ticks;
+            }
+
+            int t1 = TicksOf("battle.brake.det.1", out float v1);
+            int t2 = TicksOf("battle.brake.det.2", out float v2);
+            Check("相同条件制动耗时一致", t1 == t2, t1 + " vs " + t2);
+            Check("相同条件末速度一致", Math.Abs(v1 - v2) < 1e-6f,
+                v1.ToString("0.000000") + " vs " + v2.ToString("0.000000"));
+        }
+
+        // 73. Brake：减速中朝向跑偏 → 暂停推进、退回转向（8° 滞回），松开后继续
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.brake.hold");
+            var enemy = new EntityId("enemy.far");
+            var rt = new CombatRuntime();
+            rt.Initialize(AlignSpec("battle.brake.hold.turn", ally, enemy, patrol, yaw: 180f));
+            BuildReverseVelocity(rt, ally, 120);        // ≈0.8 km/s，舰首已指向反速度方向
+
+            rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+            rt.Step();
+            Check("制动起步即进入减速",
+                rt.ReadSnapshot().Ships[0].AssistStage == AssistStage.Braking,
+                rt.ReadSnapshot().Ships[0].AssistStage.ToString());
+
+            // 硬按住偏航，把舰首从反速度方向上拽开：误差越过 8° 就必须退回转向阶段并停推。
+            bool fellBack = false;
+            bool thrustZeroWhenFellBack = true;
+            for (int i = 0; i < 120; i++)
+            {
+                rt.Submit(new HelmCommand { ShipId = ally, Thrust = 0f, Yaw = 1f });
+                rt.Step();
+                var s = rt.ReadSnapshot().Ships[0];
+                if (s.AssistMode == AssistMode.Brake && s.AssistStage == AssistStage.BrakeTurning)
+                {
+                    fellBack = true;
+                    if (s.ThrustSetpoint != 0f) thrustZeroWhenFellBack = false;
+                }
+            }
+            Check("朝向跑偏后从减速退回转向阶段", fellBack);
+            Check("退回转向阶段时推进暂停", thrustZeroWhenFellBack);
+            Check("退回转向阶段时辅助没有结束（还在等摆正）",
+                rt.ReadSnapshot().Ships[0].AssistMode == AssistMode.Brake,
+                rt.ReadSnapshot().Ships[0].AssistMode.ToString());
+
+            // 松开偏航：辅助重新摆正、重新进入减速并完成
+            bool ended = false;
+            bool everBraking = false;
+            for (int i = 0; i < 5000 && !ended; i++)
+            {
+                rt.Step();
+                var s = rt.ReadSnapshot().Ships[0];
+                if (s.AssistStage == AssistStage.Braking) everBraking = true;
+                if (s.AssistMode == AssistMode.Off) ended = true;
+            }
+            Check("松开偏航后重新进入减速阶段", everBraking);
+            Check("跑偏修正后仍能完成制动", ended);
+            Check("跑偏修正后末速度达标",
+                rt.ReadSnapshot().Ships[0].Speed <= AssistSystem.BrakeStopSpeedKps + 1e-4f,
+                "末速度=" + rt.ReadSnapshot().Ships[0].Speed.ToString("0.0000"));
+        }
+
+        // 74. 输入层契约：接管必须「先 Off 再 Helm」，顺序反了手动推力会被清零
+        {
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var patrol);
+            var ally = new EntityId("ally.wire");
+            var enemy = new EntityId("enemy.far");
+
+            // 造出「辅助正在减速（推力 > 0）」的现场，再模拟一次手动接管。
+            CombatRuntime Braking(string battleId)
+            {
+                var rt = new CombatRuntime();
+                rt.Initialize(AlignSpec(battleId, ally, enemy, patrol, yaw: 180f));
+                BuildReverseVelocity(rt, ally, 60);
+                rt.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Brake });
+                rt.Step();
+                return rt;
+            }
+
+            // (a) 输入层实际采用的顺序：Off 在前，手动输入在后 → 本步即生效
+            var rtA = Braking("battle.wire.a");
+            var preA = rtA.ReadSnapshot().Ships[0];
+            Check("接管前辅助正在减速",
+                preA.AssistMode == AssistMode.Brake && preA.AssistStage == AssistStage.Braking &&
+                preA.ThrustSetpoint > 0f,
+                preA.AssistStage + " thrust=" + preA.ThrustSetpoint.ToString("0.000"));
+
+            rtA.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rtA.Submit(new HelmCommand { ShipId = ally, Thrust = 0.5f, Yaw = 1f });
+            rtA.Step();
+            var a = rtA.ReadSnapshot().Ships[0];
+            Check("先 Off 再 Helm：辅助当步取消",
+                a.AssistMode == AssistMode.Off && a.AssistStage == AssistStage.Idle,
+                a.AssistMode + "/" + a.AssistStage);
+            Check("先 Off 再 Helm：手动推力在**同一步**生效",
+                Math.Abs(a.ThrustSetpoint - 0.5f) < 1e-6f, a.ThrustSetpoint.ToString("0.000"));
+            Check("先 Off 再 Helm：手动操舵在**同一步**生效",
+                Math.Abs(a.YawRate) > 0.1f, "ωy=" + a.YawRate.ToString("0.000"));
+
+            // (b) 反过来：Helm 先落地，随后那条 Off 会把刚写进去的手动推力清零。
+            //     这条不是「应该这么写」，而是把接线顺序的代价钉在测试里，
+            //     免得以后有人把两条命令的顺序调换后只看「辅助确实取消了」就放过。
+            var rtB = Braking("battle.wire.b");
+            rtB.Submit(new HelmCommand { ShipId = ally, Thrust = 0.5f, Yaw = 1f });
+            rtB.Submit(new AssistCommand { ShipId = ally, Mode = AssistMode.Off });
+            rtB.Step();
+            var b = rtB.ReadSnapshot().Ships[0];
+            Check("先 Helm 再 Off：手动推力被取消命令清零（所以顺序不能反）",
+                b.AssistMode == AssistMode.Off && b.ThrustSetpoint == 0f,
+                b.AssistMode + " thrust=" + b.ThrustSetpoint.ToString("0.000"));
+        }
+
+        // 实际输入控制器的待执行请求与 HUD 重复结果回归（离线 Unity 桩）。
+        {
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            object Call(object target, string method, params object[] args)
+                => target.GetType().GetMethod(method, hidden).Invoke(target, args);
+            T Field<T>(object target, string name)
+                => (T)target.GetType().GetField(name, hidden).GetValue(target);
+
+            var facade = GameBootstrap.Create();
+            facade.LaunchBattle(new[] { new EntityId("enemy.input.regression") });
+            ShipSnapshot Player()
+            {
+                foreach (var ship in facade.ReadBattleSnapshot().Ships)
+                    if (ship.IsAlly && ship.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) return ship;
+                throw new InvalidOperationException("missing flagship");
+            }
+            var input = new StarPawn.Presentation.BattleInputController();
+            typeof(StarPawn.Presentation.BattleInputController).GetField("_facade", hidden).SetValue(input, facade);
+            typeof(StarPawn.Presentation.BattleInputController).GetField("_player", hidden).SetValue(input, Player());
+            typeof(StarPawn.Presentation.BattleInputController).GetProperty("HasPlayer").SetValue(input, true);
+            typeof(StarPawn.Presentation.BattleInputController).GetProperty("PlayerShipId").SetValue(input, Player().ShipId);
+
+            Call(input, "ToggleAssist", AssistMode.AlignVelocity);
+            Call(input, "CancelAssistForManualInput");
+            facade.SubmitCombatCommand(new HelmCommand { ShipId = Player().ShipId, Thrust = 1f / 3f });
+            facade.StepBattle();
+            Check("输入层待执行开启也能手动取消", Player().AssistEndReason == AssistEndReason.Cancelled);
+            Check("输入层同一步取消保留手动推力", Math.Abs(Player().ThrustSetpoint - 1f / 3f) < 1e-6f);
+
+            Call(input, "ToggleAssist", AssistMode.Brake);
+            Call(input, "ToggleAssist", AssistMode.Brake);
+            facade.StepBattle();
+            Check("物理步前重复按辅助键取消", Player().AssistEndReason == AssistEndReason.Cancelled &&
+                Player().AssistMode == AssistMode.Off);
+            Call(input, "ToggleAssist", AssistMode.AlignVelocity);
+            Call(input, "ToggleAssist", AssistMode.Brake);
+            Call(input, "CancelAssistForManualInput");
+            facade.StepBattle();
+            Check("物理步前切换模式后仍能接管", Player().AssistEndReason == AssistEndReason.Cancelled);
+
+            // 创建新战斗，连续静止对齐均同一步结束，结果原因完全相同。
+            facade.LaunchBattle(new[] { new EntityId("enemy.input.repeat") });
+            input.ResetFor(null);
+            typeof(StarPawn.Presentation.BattleInputController).GetProperty("HasPlayer").SetValue(input, true);
+            typeof(StarPawn.Presentation.BattleInputController).GetProperty("PlayerShipId").SetValue(input, Player().ShipId);
+            var hud = new StarPawn.Presentation.BattleHud { Input = input };
+            float savedTime = UnityEngine.Time.time;
+            Call(input, "ToggleAssist", AssistMode.AlignVelocity);
+            facade.StepBattle();
+            UnityEngine.Time.time = 0f;
+            Call(hud, "TrackAssist", Player());
+            long firstResult = Player().AssistResultVersion;
+            Call(input, "ToggleAssist", AssistMode.AlignVelocity);
+            facade.StepBattle();
+            UnityEngine.Time.time = 2f;
+            Call(hud, "TrackAssist", Player());
+            Check("连续低速退出产生新的结果序号", Player().AssistResultVersion > firstResult &&
+                Player().AssistEndReason == AssistEndReason.TooSlow);
+            Check("HUD 相同原因重复结束会重新提示", Field<float>(hud, "_bannerUntil") > 2f &&
+                !string.IsNullOrEmpty(Field<string>(hud, "_banner")));
+            float bannerUntil = Field<float>(hud, "_bannerUntil");
+            UnityEngine.Time.time = 2.5f;
+            Call(hud, "TrackAssist", Player());
+            Check("同一辅助结果不会每帧刷新提示", Field<float>(hud, "_bannerUntil") == bannerUntil);
+            Call(input, "ToggleAssist", AssistMode.Brake);
+            facade.StepBattle();
+            UnityEngine.Time.time = 4f;
+            Call(hud, "TrackAssist", Player());
+            Call(input, "ToggleAssist", AssistMode.Brake);
+            facade.StepBattle();
+            UnityEngine.Time.time = 6f;
+            Call(hud, "TrackAssist", Player());
+            Check("静止制动重复完成也重新提示", Player().AssistEndReason == AssistEndReason.Completed &&
+                Field<float>(hud, "_bannerUntil") > 6f);
+            AssistMode acceptedRequest = input.AssistRequested;
+            Call(input, "RequestAssist", (AssistMode)999);
+            Check("拒绝请求不覆盖已接受的客户端模式", input.AssistRequested == acceptedRequest &&
+                !string.IsNullOrEmpty(input.LastCommandError));
+            hud.ResetAssistFeedback();
+            Check("重开清理 HUD 辅助反馈", Field<string>(hud, "_banner") == null &&
+                Field<long>(hud, "_lastResultVersion") == 0);
+            UnityEngine.Time.time = savedTime;
+        }
+
+        // 球坐标地图投影：三维往返、极点、固定原点和实时实体生命周期。
+        {
+            bool roundTrip = true;
+            foreach (var offset in new[] { Vec3.Zero, new Vec3(0f, 0f, 2000f),
+                new Vec3(100f, 0f, 0f), new Vec3(0f, -100f, 0f),
+                new Vec3(-500f, 200f, -300f), new Vec3(0f, 900f, 0f) })
+            {
+                var spherical = StarPawn.Presentation.MapSphericalPosition.FromOffset(offset);
+                roundTrip &= Vec3.Distance(spherical.ToOffset(), offset) < 1e-3f;
+            }
+            Check("球坐标三维往返含极点与零点", roundTrip);
+            var east = StarPawn.Presentation.MapSphericalPosition.FromOffset(new Vec3(10f, 0f, 0f));
+            Check("地图方位角从正 Z 朝正 X", Math.Abs(east.AzimuthDeg - 90f) < 1e-4f);
+            var data = new StarPawn.Presentation.TacticalMapData();
+            var ally = new ShipSnapshot { ShipId = new EntityId("map.ally"), IsAlly = true,
+                IsAlive = true, X = 100f };
+            var enemy = new ShipSnapshot { ShipId = new EntityId("map.enemy"), IsAlive = true,
+                Z = 2600f };
+            var rock = new ObstacleSnapshot { ObstacleId = new EntityId("map.rock"),
+                IsAlive = true, X = 100f, Y = 200f, RadiusKm = 5f };
+            var snapshot = new BattleSnapshot { BattlefieldCenterKm = new Vec3(100f, 0f, 0f),
+                BattlefieldRadiusKm = 4000f, Ships = new[] { ally, enemy }, Obstacles = new[] { rock } };
+            data.Reset(snapshot);
+            Check("地图初始化纳入舰船与陨石", data.Entries.Count == 3 && data.OriginKm.X == 100f);
+            Check("地图位置相对固定原点", Math.Abs(data.Entries[2].Position.RadiusKm - 200f) < 1e-4f);
+            float radius = data.DisplayRadiusKm;
+            ally.X = 300f;
+            enemy.IsAlive = false;
+            rock.IsAlive = false;
+            data.Refresh(snapshot);
+            Check("地图更新移除死亡实体且原点不跟舰移动", data.Entries.Count == 1 &&
+                data.OriginKm.X == 100f && Math.Abs(data.Entries[0].Position.RadiusKm - 200f) < 1e-4f);
+            Check("实体消失后地图比例尺保持稳定", data.DisplayRadiusKm == radius);
+            ally.X = 10000f;
+            data.Refresh(snapshot);
+            Check("实体出界后战场中心与范围保持固定", data.DisplayRadiusKm == radius && data.OriginKm.X == 100f);
+            data.Reset(snapshot);
+            Check("地图重开读取战场定义", data.OriginKm.X == 100f && data.DisplayRadiusKm == 4000f);
+            data.Reset(null);
+            Check("空地图安全初始化", data.Entries.Count == 0 && data.OriginKm.Length == 0f);
+        }
+
+        // —— 分队导航：命令校验、主舰到达链、副舰编队保持、取消 ——
+        {
+            var spec = new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.nav"),
+                MissionId = "mission.smoke",
+                OriginSystemId = new EntityId("sys.kaila"),
+                TargetSystemId = new EntityId("sys.kaila"),
+                Allies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("nav.flag"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                        Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    },
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("nav.esc"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 0,
+                        // 副舰在主舰右侧 30 km：编队偏移 = (30, 0, 0)
+                        Spawn = new SpawnPoint(30f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Enemies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("nav.enemy"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                        Spawn = new SpawnPoint(0f, 0f, 5000f, 180f, 0f, 0f),
+                        Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = 600f },
+                RandomSeed = 20261130, FixedStep = 1f / 30f
+            };
+
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+
+            ShipSnapshot Flag()
+            {
+                var s = rt.ReadSnapshot();
+                foreach (var sh in s.Ships)
+                    if (sh.IsAlly && sh.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) return sh;
+                return null;
+            }
+            ShipSnapshot Esc()
+            {
+                var s = rt.ReadSnapshot();
+                foreach (var sh in s.Ships)
+                    if (sh.IsAlly && sh.Role == StarPawn.Combat.Contracts.SquadRole.Escort) return sh;
+                return null;
+            }
+
+            Check("快照带分队序号", Flag().SquadIndex == 0 && Esc().SquadIndex == 0);
+            Check("副舰编队保持开局即启用", Esc().HasNavTarget);
+            Check("主舰开局无导航任务", !Flag().HasNavTarget && Flag().NavStage == NavStage.None);
+
+            // 校验：坐标、区域、分队存在性。
+            var bad1 = rt.Submit(new SquadNavigationCommand { SquadIndex = 0, TargetX = float.NaN });
+            Check("导航拒绝 NaN 目标", !bad1.Success && bad1.Error.Code == "NAV_INVALID_TARGET",
+                bad1.Error.Code);
+            var bad2 = rt.Submit(new SquadNavigationCommand { SquadIndex = 0, TargetX = 600f });
+            Check("导航拒绝出任务区域的目标", !bad2.Success && bad2.Error.Code == "NAV_OUT_OF_REGION",
+                bad2.Error.Code);
+            var bad3 = rt.Submit(new SquadNavigationCommand { SquadIndex = 3, TargetX = 100f });
+            Check("导航拒绝无主舰的分队", !bad3.Success && bad3.Error.Code == "NAV_NO_SUCH_SQUAD",
+                bad3.Error.Code);
+
+            var ok = rt.Submit(new SquadNavigationCommand
+            { SquadIndex = 0, TargetX = 0f, TargetY = 0f, TargetZ = 200f });
+            Check("合法导航命令接受", ok.Success, ok.Error.Code);
+            rt.Step();
+            Check("导航落地后主舰进入任务", Flag().HasNavTarget && Flag().NavStage != NavStage.None);
+
+            // 手动接管取消（带原因），随后重新下达做收敛测试。
+            rt.Submit(new SquadCancelNavigationCommand { SquadIndex = 0, ManualOverride = true });
+            rt.Step();
+            Check("手动接管取消导航并记录原因",
+                !Flag().HasNavTarget && Flag().NavEndReason == NavEndReason.ManualOverride,
+                Flag().NavEndReason.ToString());
+            rt.Submit(new SquadNavigationCommand
+            { SquadIndex = 0, TargetX = 0f, TargetY = 0f, TargetZ = 200f });
+
+            // 收敛：主舰 200 km 直线导航 + 副舰跟随。预算 2000 tick（约 66 s）。
+            float dt = spec.FixedStep;
+            bool arrived = false;
+            for (int tick = 0; tick < 6000 && !arrived; tick++)
+            {
+                rt.Step();
+                arrived = Flag().NavEndReason == NavEndReason.Arrived;
+            }
+            var flagFinal = Flag();
+            Check("主舰在预算内到达目标点", arrived &&
+                flagFinal.NavStage == NavStage.Arrived && !flagFinal.HasNavTarget,
+                "endReason=" + flagFinal.NavEndReason + " stage=" + flagFinal.NavStage);
+            float finalOffset = (float)Math.Sqrt(
+                Math.Pow(flagFinal.X - 0f, 2) + Math.Pow(flagFinal.Z - 200f, 2));
+            Check("主舰停在目标点容差内", finalOffset <= 1.5f, "offset=" + finalOffset.ToString("0.0") + " km");
+
+            // 副舰继续收敛到编队点：主舰到达时副舰还在可行减速曲线上往回走，
+            // 给它独立的预算（3000 tick = 100 s）走到「保持中」。
+            bool escHeld = false;
+            for (int tick = 0; tick < 3000 && !escHeld; tick++)
+            {
+                rt.Step();
+                escHeld = Esc().NavStage == NavStage.Arrived;
+            }
+            var flagHeld = Flag();
+            var escFinal = Esc();
+            float escErr = (float)Math.Sqrt(
+                Math.Pow(escFinal.X - (flagHeld.X + 30f), 2) +
+                Math.Pow(escFinal.Z - flagHeld.Z, 2));
+            Check("副舰收敛到编队保持点", escHeld && escErr <= 3f,
+                "held=" + escHeld + " err=" + escErr.ToString("0.0") + " km stage=" + escFinal.NavStage);
+            Check("编队保持的跟随速度与主舰一致",
+                Math.Abs(escFinal.Speed - flagHeld.Speed) <= 0.3f,
+                "esc=" + escFinal.Speed.ToString("0.00") + " flag=" + flagHeld.Speed.ToString("0.00"));
+        }
+
+        // —— 舰-陨石碰撞：扫掠命中、去穿透、法向速度移除、贴面不重复扣血 ——
+        {
+            // 单舰正对一块石头全速冲撞。测试舰：推力 2.5 km/s²、舰体半径 0.30 km。
+            Func<float, float, float, BattleStartSpec> colSpec = (rockX, rockZ, timeLimit) => new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.col"),
+                MissionId = "mission.smoke",
+                OriginSystemId = new EntityId("sys.kaila"),
+                TargetSystemId = new EntityId("sys.kaila"),
+                Allies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("col.flag"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                        Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Enemies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("col.enemy"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                        Spawn = new SpawnPoint(0f, 0f, 5000f, 180f, 0f, 0f),
+                        Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = timeLimit },
+                RandomSeed = 20261130, FixedStep = 1f / 30f
+            };
+
+            ShipSnapshot ColShip(CombatRuntime rt)
+            {
+                var s = rt.ReadSnapshot();
+                return s.Ships[0];
+            }
+            ObstacleSnapshot ColRock(CombatRuntime rt)
+            {
+                var s = rt.ReadSnapshot();
+                return s.Obstacles[0];
+            }
+            float SurfaceDist(ShipSnapshot ship, ObstacleSnapshot rock)
+            {
+                float dx = ship.X - rock.X, dy = ship.Y - rock.Y, dz = ship.Z - rock.Z;
+                return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz) - rock.RadiusKm - 0.30f;
+            }
+
+            // 场景 A：正碰。全速冲向 40 km 外的 R=8 陨石中心。
+            {
+                var spec = colSpec(0f, 40f, 3600f);
+                var rt = new CombatRuntime();
+                rt.Initialize(spec);
+                rt.PlaceObstacle(0f, 0f, 40f, 8f);
+                rt.Submit(new HelmCommand { ShipId = new EntityId("col.flag"), Thrust = 1f });
+
+                bool hit = false;
+                float minSurface = float.MaxValue;
+                float hullAtImpact = 1f;
+                for (int tick = 0; tick < 1200 && !(hit && tick > 3); tick++)
+                {
+                    rt.Step();
+                    var ship = ColShip(rt);
+                    var rock = ColRock(rt);
+                    float d = SurfaceDist(ship, rock);
+                    if (d < minSurface) minSurface = d;
+                    if (!hit && ship.Health01 < 1f)
+                    {
+                        hit = true;
+                        hullAtImpact = ship.Health01;
+                        // 立刻收油：否则每 tick 重新加速撞面，重复扣血是预期行为。
+                        rt.Submit(new HelmCommand { ShipId = new EntityId("col.flag"), Thrust = 0f });
+                    }
+                }
+
+                Check("扫掠命中陨石并造成结构伤害", hit && hullAtImpact < 1f,
+                    "hit=" + hit + " hull=" + hullAtImpact.ToString("0.000"));
+                Check("去穿透：舰从未陷入膨胀面以下", minSurface >= -0.05f,
+                    "minSurface=" + minSurface.ToString("0.000") + " km");
+
+                // 停在表面、法向速度被移除：关油滑行 10 s，血量不再下降。
+                float hullBefore = ColShip(rt).Health01;
+                for (int tick = 0; tick < 300; tick++) rt.Step();
+                Check("贴面滑行不重复扣血", ColShip(rt).Health01 >= hullBefore - 1e-4f,
+                    "before=" + hullBefore.ToString("0.000") + " after=" + ColShip(rt).Health01.ToString("0.000"));
+
+                // 法向速度非负（不陷入）。
+                var shipEnd = ColShip(rt);
+                var rockEnd = ColRock(rt);
+                float nx = shipEnd.X - rockEnd.X, ny = shipEnd.Y - rockEnd.Y, nz = shipEnd.Z - rockEnd.Z;
+                float nl = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                if (nl > 1e-6f) { nx /= nl; ny /= nl; nz /= nl; }
+                float vn = shipEnd.Vx * nx + shipEnd.Vy * ny + shipEnd.Vz * nz;
+                Check("命中后法向速度被移除", vn >= -0.01f, "vn=" + vn.ToString("0.000") + " km/s");
+            }
+
+            // 场景 B：擦撞。石头横向偏 3 km，舰掠过表面——切向速度必须保留（滑过去而非拦停）。
+            {
+                var spec = colSpec(3f, 40f, 3600f);
+                var rt = new CombatRuntime();
+                rt.Initialize(spec);
+                rt.PlaceObstacle(3f, 0f, 40f, 8f);
+                rt.Submit(new HelmCommand { ShipId = new EntityId("col.flag"), Thrust = 1f });
+
+                bool hit = false;
+                for (int tick = 0; tick < 600 && !hit; tick++)
+                {
+                    rt.Step();
+                    hit = ColShip(rt).Health01 < 1f;
+                    if (hit) rt.Submit(new HelmCommand { ShipId = new EntityId("col.flag"), Thrust = 0f });
+                }
+                Check("擦撞命中（偏置路径仍判定碰撞）", hit);
+
+                // 命中后再飞 8 s：舰应继续沿 +Z 前进并脱离石面（切向滑动保留）。
+                float zAtHit = ColShip(rt).Z;
+                float distAtHit = SurfaceDist(ColShip(rt), ColRock(rt));
+                for (int tick = 0; tick < 240; tick++) rt.Step();
+                var ship = ColShip(rt);
+                float distAfter = SurfaceDist(ship, ColRock(rt));
+                Check("切向速度保留：擦撞后继续前飞", ship.Z > zAtHit + 10f,
+                    "z " + zAtHit.ToString("0.0") + " → " + ship.Z.ToString("0.0"));
+                Check("擦撞后脱离石面", distAfter > distAtHit + 5f,
+                    "dist " + distAtHit.ToString("0.0") + " → " + distAfter.ToString("0.0"));
+            }
+        }
+
+        // —— 导航避让：主舰/副舰绕开挡路陨石，目标贴石时报告 Blocked ——
+        {
+            const float AvoidMargin = 2f; // 与 NavigationSystem.AvoidMarginKm 同值
+            var spec = new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.navavoid"),
+                MissionId = "mission.smoke",
+                OriginSystemId = new EntityId("sys.kaila"),
+                TargetSystemId = new EntityId("sys.kaila"),
+                Allies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("navav.flag"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                        Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    },
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("navav.esc"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 0,
+                        Spawn = new SpawnPoint(30f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Enemies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("navav.enemy"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                        // 敌舰放到 50000 km 外：敌舰 AI 会全速扑向我方（测试舰限速 20 km/s），
+                        // 放近了会在验收窗口内抵达战场开火，污染「全程无撞击」的断言。
+                        Spawn = new SpawnPoint(0f, 0f, 50000f, 180f, 0f, 0f),
+                        Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = 3600f },
+                RandomSeed = 20261130, FixedStep = 1f / 30f
+            };
+
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+            // 石头一挡主舰航线（0,0,0 → 0,0,200），一挡副舰编队偏置路径（x=30 那条）。
+            rt.PlaceObstacle(0f, 0f, 100f, 8f);
+            rt.PlaceObstacle(30f, 0f, 140f, 6f);
+
+            ShipSnapshot AvoidFlag()
+            {
+                var s = rt.ReadSnapshot();
+                foreach (var sh in s.Ships)
+                    if (sh.IsAlly && sh.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) return sh;
+                return null;
+            }
+            ShipSnapshot AvoidEsc()
+            {
+                var s = rt.ReadSnapshot();
+                foreach (var sh in s.Ships)
+                    if (sh.IsAlly && sh.Role == StarPawn.Combat.Contracts.SquadRole.Escort) return sh;
+                return null;
+            }
+
+            var navOk = rt.Submit(new SquadNavigationCommand
+            { SquadIndex = 0, TargetX = 0f, TargetY = 0f, TargetZ = 200f });
+            Check("带陨石场景导航命令接受", navOk.Success, navOk.Error.Code);
+
+            float minFlagRock = float.MaxValue;   // 主舰到石 1 表面（含舰半径）的最小距离
+            float minEscRock = float.MaxValue;    // 副舰到石 2 表面的最小距离
+            bool anyoneHit = false;
+            bool arrived = false;
+            bool escSettled = false;
+            bool flagHitSeen = false, escHitSeen = false;
+            // 一条循环跑到底：副舰的绕行往往发生在主舰到达之后，
+            // 距离与血量追踪必须覆盖到副舰真正回到编队保持点为止。
+            // 注意收敛判据必须在主舰到达**之后**核对——副舰出生点就是初始编队点，
+            // 开局即满足「保持中」，不能拿来当收敛证据。
+            for (int tick = 0; tick < 24000 && !escSettled; tick++)
+            {
+                rt.Step();
+                var snap = rt.ReadSnapshot();
+                var flag = AvoidFlag();
+                var esc = AvoidEsc();
+                if (snap.Obstacles != null && snap.Obstacles.Length >= 2)
+                {
+                    float d1 = Dist(flag, snap.Obstacles[0]) - snap.Obstacles[0].RadiusKm - 0.30f;
+                    float d2 = Dist(esc, snap.Obstacles[1]) - snap.Obstacles[1].RadiusKm - 0.30f;
+                    if (d1 < minFlagRock) minFlagRock = d1;
+                    if (d2 < minEscRock) minEscRock = d2;
+                }
+                float flagHp = flag.Health01, escHp = esc.Health01;
+                if (flagHp < 1f || escHp < 1f) anyoneHit = true;
+                if (flag.NavEndReason == NavEndReason.Arrived) arrived = true;
+                // 主舰已到 (0,0,200) → 编队点固定为 (30,0,200)；副舰须真正回到那里并进入保持。
+                float escErrFinal = (float)Math.Sqrt(
+                    Math.Pow(esc.X - 30f, 2) + Math.Pow(esc.Z - 200f, 2));
+                if (arrived && escErrFinal <= 3f && esc.NavStage == NavStage.Arrived)
+                    escSettled = true;
+            }
+            float Dist(ShipSnapshot s, ObstacleSnapshot o)
+            {
+                float dx = s.X - o.X, dy = s.Y - o.Y, dz = s.Z - o.Z;
+                return (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            }
+
+            Check("主舰绕过挡路陨石到达目标", arrived,
+                "endReason=" + AvoidFlag().NavEndReason);
+            Check("避让全程无撞击", !anyoneHit);
+            Check("主舰最小离石距离达到安全余量", minFlagRock >= 1.0f,
+                "min=" + minFlagRock.ToString("0.0") + " km");
+            Check("副舰最小离石距离达到安全余量", minEscRock >= 1.0f,
+                "min=" + minEscRock.ToString("0.0") + " km");
+
+            // 副舰绕行结束后恢复编队保持。主舰已停在 (0,0,200)，hold 点 = (30,0,200)。
+            var flagEnd = AvoidFlag();
+            var escEnd = AvoidEsc();
+            float escHoldErr = (float)Math.Sqrt(
+                Math.Pow(escEnd.X - (flagEnd.X + 30f), 2) + Math.Pow(escEnd.Z - flagEnd.Z, 2));
+            Check("副舰绕行后恢复编队保持", escSettled && escHoldErr <= 3f,
+                "settled=" + escSettled + " err=" + escHoldErr.ToString("0.0") + " km");
+        }
+
+        // —— 导航受阻反馈：目标贴石/在石内时，减速等待并置 Blocked，全程不穿入 ——
+        {
+            var spec = new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.navblock"),
+                MissionId = "mission.smoke",
+                OriginSystemId = new EntityId("sys.kaila"),
+                TargetSystemId = new EntityId("sys.kaila"),
+                Allies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("navblk.flag"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 0,
+                        Spawn = new SpawnPoint(0f, 0f, 0f, 0f, 0f, 0f),
+                        Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Enemies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("navblk.enemy"), DefinitionId = new ContentId("ship.test"),
+                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 1,
+                        Spawn = new SpawnPoint(0f, 0f, 5000f, 180f, 0f, 0f),
+                        Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
+                            0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
+                        InheritedHull01 = 1f
+                    }
+                },
+                Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = 3600f },
+                RandomSeed = 20261130, FixedStep = 1f / 30f
+            };
+
+            var rt = new CombatRuntime();
+            rt.Initialize(spec);
+            rt.PlaceObstacle(0f, 0f, 100f, 8f);
+            rt.Submit(new SquadNavigationCommand
+            { SquadIndex = 0, TargetX = 0f, TargetY = 0f, TargetZ = 100f }); // 目标 = 石心
+
+            bool sawBlocked = false;
+            float minSurface = float.MaxValue;
+            for (int tick = 0; tick < 6000; tick++)
+            {
+                rt.Step();
+                var snap = rt.ReadSnapshot();
+                var flag = snap.Ships[0];
+                if (flag.NavBlocked && flag.NavStage == NavStage.Blocked) sawBlocked = true;
+                var rock = snap.Obstacles[0];
+                float dx = flag.X - rock.X, dy = flag.Y - rock.Y, dz = flag.Z - rock.Z;
+                float d = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz) - rock.RadiusKm - 0.30f;
+                if (d < minSurface) minSurface = d;
+            }
+            Check("目标贴石时报告受阻（Blocked）", sawBlocked);
+            Check("受阻等待全程不穿入陨石", minSurface >= -0.05f,
+                "minSurface=" + minSurface.ToString("0.000") + " km");
+        }
+
+        // 默认应用入口与地图交互基础，覆盖角色/编队解耦和固定任务区域。
+        {
+            var facade = GameBootstrap.Create(demoSquads: true);
+            var spec = facade.LaunchBattle(new[] { new EntityId("enemy.map.integration") });
+            var snapshot = facade.ReadBattleSnapshot();
+            bool complete = true;
+            for (int squad = 0; squad < 4; squad++)
+            {
+                int flagships = 0, escorts = 0;
+                foreach (var ship in snapshot.Ships)
+                    if (ship.IsAlly && ship.SquadIndex == squad)
+                    {
+                        if (ship.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) flagships++;
+                        else escorts++;
+                    }
+                complete &= flagships == 1 && escorts == 1;
+            }
+            Check("Unity 演示四队均有主舰和副舰", complete);
+            var fleet = new StarPawn.Fleet.Domain.FakeFleetService(true);
+            fleet.RestoreState(fleet.CaptureState());
+            Check("持久舰队快照保留分队归属", fleet.Read().Ships[6].SquadIndex == 3);
+            var data = new StarPawn.Presentation.TacticalMapData();
+            data.Reset(snapshot);
+            Check("地图使用固定战场中心与半径", data.OriginKm.Z == 1300f && data.DisplayRadiusKm == 3500f);
+            var nav = facade.SubmitCombatCommand(new SquadNavigationCommand
+                { SquadIndex = 3, TargetX = 0f, TargetY = 0f, TargetZ = 2000f });
+            Check("导航使用地图同一任务区域而非旧 400km", nav.Success);
+            var outside = facade.SubmitCombatCommand(new SquadNavigationCommand
+                { SquadIndex = 3, TargetZ = 10000f });
+            Check("导航拒绝战场范围外目标", !outside.Success);
+
+            var input = new StarPawn.Presentation.BattleInputController();
+            var hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(StarPawn.Presentation.BattleInputController).GetField("_facade", hidden).SetValue(input, facade);
+            input.SelectSquad(3);
+            Check("选择分队立即绑定新主舰", input.CurrentSquadIndex == 3 && input.HasPlayer &&
+                input.PlayerShipId == new EntityId("ship.flag.demo.3"));
+            input.SelectSquad(8);
+            Check("无效分队保留当前视角目标", input.CurrentSquadIndex == 3);
+
+            var selection = new StarPawn.Presentation.TacticalMapSelection();
+            bool began = selection.Begin(new Vec3(0f, 0f, -30f), Vec3.Forward, Vec3.Zero, 10f);
+            bool picked = selection.ClosestPoint(new Vec3(-30f, 0f, 3f), new Vec3(1f, 0f, 0f), out var point);
+            Check("两视角红线定位目标", began && picked && Vec3.Distance(point, new Vec3(0f, 0f, 3f)) < 1e-4f);
+            Check("平行第二射线拒绝不稳定定位", !selection.ClosestPoint(new Vec3(1f, 0f, -30f), Vec3.Forward, out point));
+            Check("第一射线不穿过战场时拒绝选点", !selection.Begin(new Vec3(20f, 0f, -30f), Vec3.Forward, Vec3.Zero, 10f));
+        }
+
+        // 避让回归：接近限速、多障碍候选路径、惯性威胁优先及执行中重检。
+        {
+            var hidden = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var safe = typeof(NavigationSystem).GetMethod("SafeSpeed", hidden);
+            var plan = typeof(NavigationSystem).GetMethod("TryPlanWaypoint", hidden);
+            var resolve = typeof(NavigationSystem).GetMethod("ResolveAvoidance", hidden);
+            ShipCatalog.Builtin.TryGet("ship.a_patrol", out var stats);
+            var ship = new CombatShip { Id = new EntityId("avoid.regression"), Stats = stats,
+                Hull = stats.MaxHull, Pos = Vec3.Zero, Attitude = Quat.Identity,
+                Velocity = new Vec3(0f, 0f, 2f) };
+            float Cap() => (float)safe.Invoke(null, new object[] { ship, new Vec3(0f, 0f, 100f), 10f, 0.25f });
+            Check("逼近陨石时产生有限安全航速", Math.Abs(Cap() - (float)Math.Sqrt(45f)) < 1e-4f);
+            ship.Velocity = new Vec3(0f, 0f, -2f);
+            Check("远离陨石不施加接近限速", Cap() == float.MaxValue);
+            ship.Velocity = new Vec3(2f, 0f, 0f);
+            Check("切向运动不施加接近限速", Cap() == float.MaxValue);
+
+            var world = new CombatWorld();
+            var rock = new Obstacle { Id = new EntityId("avoid.primary"), Pos = new Vec3(0f, 0f, 100f),
+                RadiusKm = 8f, Hull = 100f, InitialHull = 100f };
+            world.Rocks.Add(rock);
+            Vec3 goal = new Vec3(0f, 0f, 200f);
+            object[] candidate = { world, ship.Pos, rock, goal, 1, ship.RadiusKm, Vec3.Zero };
+            bool firstPlan = (bool)plan.Invoke(null, candidate);
+            Vec3 oldWaypoint = (Vec3)candidate[6];
+            var second = new Obstacle { Id = new EntityId("avoid.secondary"), Pos = oldWaypoint * 0.5f,
+                RadiusKm = 3f, Hull = 100f, InitialHull = 100f };
+            world.Rocks.Add(second);
+            bool blockedPlan = (bool)plan.Invoke(null, candidate);
+            candidate[4] = -1;
+            bool otherPlan = (bool)plan.Invoke(null, candidate);
+            Check("候选航点拒绝穿越另一陨石的路径", firstPlan && !blockedPlan);
+            Check("另一绕行侧安全时仍可规划", otherPlan);
+
+            ship.Velocity = Vec3.Zero;
+            ship.NavAvoidActive = true;
+            ship.NavAvoidWaypointKm = oldWaypoint;
+            ship.NavAvoidObstacleId = rock.Id;
+            object[] activeArgs = { world, ship, goal, 0.4f, 0f, false };
+            Vec3 activeGoal = (Vec3)resolve.Invoke(null, activeArgs);
+            bool blocked = (bool)activeArgs[5];
+            bool safePath = true;
+            foreach (var obstacle in world.Rocks)
+                safePath &= !SimGeometry.SegmentSphere(ship.Pos - obstacle.Pos, activeGoal - obstacle.Pos,
+                    obstacle.RadiusKm + ship.RadiusKm + NavigationSystem.WaypointPathMarginKm, out _);
+            Check("执行中航点被新障碍阻断时重规划或等待", blocked || safePath);
+            Check("执行中不继续盲追已失效航点", blocked || Vec3.Distance(activeGoal, oldWaypoint) > 1f);
+
+            var priorities = new CombatWorld();
+            var imminent = new Obstacle { Id = new EntityId("avoid.imminent"), Pos = new Vec3(0f, 0f, 20f),
+                RadiusKm = 2f, Hull = 100f, InitialHull = 100f };
+            var distant = new Obstacle { Id = new EntityId("avoid.distant"), Pos = new Vec3(100f, 0f, 0f),
+                RadiusKm = 2f, Hull = 100f, InitialHull = 100f };
+            priorities.Rocks.Add(imminent);
+            priorities.Rocks.Add(distant);
+            ship.Velocity = new Vec3(0f, 0f, 2f);
+            ship.NavAvoidActive = false;
+            object[] priorityArgs = { priorities, ship, new Vec3(1000f, 0f, 0f), 0.4f, 0f, false };
+            resolve.Invoke(null, priorityArgs);
+            Check("较远路线威胁不会覆盖惯性轨迹的临近威胁", ship.NavAvoidActive &&
+                ship.NavAvoidObstacleId == imminent.Id);
+            ship.NavAvoidObstacleId = distant.Id;
+            ship.NavAvoidWaypointKm = new Vec3(120f, 0f, 15f);
+            resolve.Invoke(null, priorityArgs);
+            Check("已有绕行任务也优先处理新增惯性威胁", ship.NavAvoidObstacleId == imminent.Id ||
+                (bool)priorityArgs[5]);
+        }
 
         Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
         Environment.Exit(_failed == 0 ? 0 : 1);

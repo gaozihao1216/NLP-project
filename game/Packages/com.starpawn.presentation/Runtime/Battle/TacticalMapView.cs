@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using StarPawn.Combat.Contracts;
+using StarPawn.Foundation;
+
+namespace StarPawn.Presentation
+{
+    /// <summary>独立相机与图层上的战术地图。10 显示单位对应当前球面半径。</summary>
+    public sealed class TacticalMapView : MonoBehaviour
+    {
+        public const int MapLayer = 30;
+        // 初始构图聚焦战场中央区域，滚轮仍可拉远查看完整战区。
+        private const float DefaultCameraDistance = 14f;
+        private const float MinCameraDistance = 3f;
+        private const float MaxCameraDistance = 140f;
+        private const float ZoomExponentPerStep = 0.18f;
+        public BattleSceneController Controller;
+        private BattleSnapshot _snapshot;
+        private readonly TacticalMapSelection _selection = new TacticalMapSelection();
+        private int _selectionStage;
+        private int _selectionSquad;
+        private Vec3 _target;
+        private float _savedYaw, _savedPitch, _savedDistance;
+        private LineRenderer _selectionLine;
+        private Material _selectionMaterial;
+        private string _feedback;
+        private float PanelWidth => Math.Min(280f, Screen.width * 0.34f);
+        private int SelectedSquad => Controller != null ? Controller.InputState.CurrentSquadIndex : 0;
+        public TacticalMapData Data { get; } = new TacticalMapData();
+        private readonly Dictionary<string, GameObject> _markers = new Dictionary<string, GameObject>();
+        private Camera _camera;
+        private Material _allyMaterial, _enemyMaterial, _rockMaterial, _gridMaterial;
+        private float _yaw, _pitch = 25f, _distance = DefaultCameraDistance;
+
+        public void Initialize()
+        {
+            _allyMaterial = MakeMaterial(new Color(0.25f, 0.65f, 1f));
+            _enemyMaterial = MakeMaterial(new Color(1f, 0.3f, 0.25f));
+            _rockMaterial = MakeMaterial(new Color(0.6f, 0.55f, 0.45f));
+            _gridMaterial = MakeMaterial(new Color(0.12f, 0.25f, 0.32f));
+            var background = new GameObject("MapBackgroundCamera");
+            background.transform.SetParent(transform, false);
+            var backgroundCamera = background.AddComponent<Camera>();
+            backgroundCamera.cullingMask = 0;
+            backgroundCamera.depth = -10f;
+            backgroundCamera.clearFlags = CameraClearFlags.SolidColor;
+            backgroundCamera.backgroundColor = new Color(0.015f, 0.025f, 0.04f);
+            var cameraObject = new GameObject("TacticalMapCamera");
+            cameraObject.transform.SetParent(transform, false);
+            _camera = cameraObject.AddComponent<Camera>();
+            _camera.cullingMask = 1 << MapLayer;
+            _camera.clearFlags = CameraClearFlags.SolidColor;
+            _camera.backgroundColor = new Color(0.015f, 0.025f, 0.04f);
+            _camera.nearClipPlane = 0.05f;
+            _camera.farClipPlane = 400f;
+            _camera.fieldOfView = 60f;
+            for (int elevation = -60; elevation <= 60; elevation += 30)
+                BuildCircle(elevation, 0f, false, 10f);
+            for (int azimuth = 0; azimuth < 180; azimuth += 30)
+                BuildCircle(0f, azimuth, true, 10f);
+            BuildCircle(0f, 0f, false, 5f);
+            _selectionMaterial = MakeMaterial(new Color(1f, 0.2f, 0.15f));
+            var selectionObject = new GameObject("MapSelectionLine");
+            selectionObject.layer = MapLayer;
+            selectionObject.transform.SetParent(transform, false);
+            _selectionLine = selectionObject.AddComponent<LineRenderer>();
+            _selectionLine.sharedMaterial = _selectionMaterial;
+            _selectionLine.useWorldSpace = true;
+            _selectionLine.widthMultiplier = 0.04f;
+            _selectionLine.positionCount = 2;
+            _selectionLine.enabled = false;
+            UpdateCamera();
+            gameObject.SetActive(false);
+        }
+
+        private static Material MakeMaterial(Color color)
+        {
+            var material = new Material(Shader.Find("Unlit/Color"));
+            material.color = color;
+            return material;
+        }
+
+        private void BuildCircle(float elevation, float azimuth, bool meridian, float radius)
+        {
+            var go = new GameObject("MapGrid");
+            go.layer = MapLayer;
+            go.transform.SetParent(transform, false);
+            var line = go.AddComponent<LineRenderer>();
+            line.sharedMaterial = _gridMaterial;
+            line.useWorldSpace = false;
+            line.loop = true;
+            line.widthMultiplier = 0.015f;
+            line.positionCount = 96;
+            for (int i = 0; i < 96; i++)
+            {
+                float angle = i * 360f / 96f;
+                var point = meridian
+                    ? new MapSphericalPosition(radius, azimuth, angle)
+                    : new MapSphericalPosition(radius * (float)Math.Cos(elevation * Math.PI / 180), angle, 0f);
+                Vector3 position = SimMath.ToWorld(point.ToOffset());
+                if (!meridian) position.y = radius * (float)Math.Sin(elevation * Math.PI / 180);
+                line.SetPosition(i, position);
+            }
+        }
+
+        public void ResetFor(BattleSnapshot snapshot)
+        {
+            foreach (var marker in _markers.Values) Destroy(marker);
+            _markers.Clear();
+            CancelSelection();
+            Data.Reset(snapshot);
+            _yaw = 0f;
+            _pitch = 25f;
+            _distance = DefaultCameraDistance;
+            UpdateCamera();
+        }
+
+        public void Refresh(BattleSnapshot snapshot)
+        {
+            _snapshot = snapshot;
+            Data.Refresh(snapshot);
+            var present = new HashSet<string>();
+            foreach (var entry in Data.Entries)
+            {
+                string key = (entry.IsObstacle ? "rock." : "ship.") + entry.Id;
+                present.Add(key);
+                if (!_markers.TryGetValue(key, out var marker))
+                {
+                    marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    marker.name = key;
+                    marker.layer = MapLayer;
+                    marker.transform.SetParent(transform, false);
+                    marker.GetComponent<Collider>().enabled = false;
+                    marker.GetComponent<MeshRenderer>().sharedMaterial = entry.IsObstacle
+                        ? _rockMaterial : entry.IsAlly ? _allyMaterial : _enemyMaterial;
+                    _markers.Add(key, marker);
+                }
+                marker.transform.position = SimMath.ToWorld(entry.WorldPositionKm - Data.OriginKm) *
+                    (10f / Data.DisplayRadiusKm);
+                float size = entry.IsObstacle ? Math.Max(0.055f, entry.RadiusKm * 20f / Data.DisplayRadiusKm) : 0.18f;
+                if (!entry.IsObstacle && IsSelected(entry.Id)) size *= 1.6f;
+                marker.transform.localScale = Vector3.one * size;
+            }
+            var removed = new List<string>();
+            foreach (var key in _markers.Keys) if (!present.Contains(key)) removed.Add(key);
+            foreach (var key in removed)
+            {
+                Destroy(_markers[key]);
+                _markers.Remove(key);
+            }
+        }
+
+        public void CancelSelection()
+        {
+            if (_selectionStage != 0)
+            {
+                _yaw = _savedYaw; _pitch = _savedPitch; _distance = _savedDistance;
+                UpdateCamera();
+            }
+            _selectionStage = 0;
+            if (_selectionLine != null) _selectionLine.enabled = false;
+        }
+
+        public void HandleInput()
+        {
+            if (_selectionStage != 0 && (_selectionSquad != SelectedSquad || Flagship() == null))
+                CancelSelection();
+            if (Input.GetMouseButton(1) && _selectionStage != 1)
+            {
+                _yaw = (_yaw + Input.GetAxis("Mouse X") * 3f) % 360f;
+                _pitch = Mathf.Clamp(_pitch - Input.GetAxis("Mouse Y") * 3f, -85f, 85f);
+            }
+            // 比例缩放让近景和全局观察都能按相近的相对幅度调整。
+            _distance = Mathf.Clamp(_distance * (float)Math.Exp(-Input.mouseScrollDelta.y * ZoomExponentPerStep),
+                MinCameraDistance, MaxCameraDistance);
+            UpdateCamera();
+            if (!Input.GetMouseButtonDown(0) || Input.mousePosition.x < PanelWidth + 24f ||
+                Input.mousePosition.y < 52f || Input.mousePosition.y > Screen.height - 64f) return;
+            if (Flagship() == null) { _feedback = "所选分队没有存活主舰"; return; }
+            Ray ray = _camera.ScreenPointToRay(Input.mousePosition);
+            Vec3 origin = Data.OriginKm + new Vec3(ray.origin.x, ray.origin.y, ray.origin.z) * (Data.DisplayRadiusKm / 10f);
+            Vec3 direction = new Vec3(ray.direction.x, ray.direction.y, ray.direction.z);
+            if (_selectionStage == 0)
+            {
+                if (!_selection.Begin(origin, direction, Data.OriginKm, Data.DisplayRadiusKm))
+                { _feedback = "选点超出战场范围"; return; }
+                _savedYaw = _yaw; _savedPitch = _pitch; _savedDistance = _distance;
+                // 第二视角需要容纳整条球内红线，确认或取消后恢复先前观察距离。
+                _distance = Math.Max(_distance, 24f);
+                _selectionSquad = SelectedSquad;
+                _selectionStage = 1;
+                _selectionLine.enabled = true;
+                _selectionLine.SetPosition(0, MapPoint(_selection.Start));
+                _selectionLine.SetPosition(1, MapPoint(_selection.Start + _selection.Direction * _selection.Length));
+                Vec3 side = Vec3.Cross(direction, Vec3.Up);
+                if (side.Length < 1e-4f) side = Vec3.Cross(direction, new Vec3(1f, 0f, 0f));
+                side = side.Normalized;
+                _yaw = (float)(Math.Atan2(side.X, side.Z) * 180.0 / Math.PI);
+                _pitch = -(float)(Math.Asin(side.Y) * 180.0 / Math.PI);
+                UpdateCamera();
+                _feedback = null;
+            }
+            else if (_selectionStage == 1)
+            {
+                if (!_selection.ClosestPoint(origin, direction, out Vec3 target)) return;
+                Vector3 screen = _camera.WorldToScreenPoint(MapPoint(target));
+                float dx = screen.x - Input.mousePosition.x, dy = screen.y - Input.mousePosition.y;
+                if (screen.z <= 0f || dx * dx + dy * dy > 225f)
+                { _feedback = "目标偏离定位线"; return; }
+                _target = target;
+                _selectionStage = 2;
+                _feedback = null;
+            }
+        }
+
+        private Vector3 MapPoint(Vec3 world) => SimMath.ToWorld(world - Data.OriginKm) * (10f / Data.DisplayRadiusKm);
+
+        private ShipSnapshot Flagship()
+        {
+            if (_snapshot == null || _snapshot.Ships == null) return null;
+            foreach (var ship in _snapshot.Ships)
+                if (ship.IsAlly && ship.IsAlive && ship.SquadIndex == SelectedSquad && ship.Role == SquadRole.Flagship)
+                    return ship;
+            return null;
+        }
+
+        private bool IsSelected(EntityId id)
+        {
+            ShipSnapshot ship = Flagship();
+            return ship != null && ship.ShipId == id;
+        }
+
+        private void UpdateCamera()
+        {
+            float left = (PanelWidth + 24f) / Math.Max(1, Screen.width);
+            _camera.rect = new Rect(left, 0.08f, 1f - left, 0.82f);
+            Quaternion rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+            _camera.transform.position = -(rotation * Vector3.forward) * _distance;
+            _camera.transform.rotation = rotation;
+        }
+
+        private void OnGUI()
+        {
+            float width = PanelWidth;
+            GUI.Box(new Rect(12f, 12f, width, Screen.height - 24f), "战术地图");
+            bool compact = Screen.height < 620;
+            float y = 42f;
+            for (int squad = 0; squad < 4; squad++)
+            {
+                if (GUI.Button(new Rect(24f, y, width - 24f, 28f),
+                    (squad == SelectedSquad ? "● " : "") + "分队 " + (squad + 1)))
+                    Controller.InputState.SelectSquad(squad);
+                y += compact ? 28f : 34f;
+            }
+            var ship = Flagship();
+            if (_selectionStage == 2)
+            {
+                if (GUI.Button(new Rect(24f, Screen.height - 82f, width - 24f, 28f), "确认导航"))
+                {
+                    CommandResult result = Controller.NavigateSelectedSquad(_target);
+                    _feedback = result.Success ? "导航指令已提交" : result.Error.ToString();
+                    if (result.Success) CancelSelection();
+                }
+            }
+            if (_selectionStage != 0 && GUI.Button(new Rect(24f, Screen.height - 48f, width - 24f, 28f), "取消选点")) CancelSelection();
+            if (!string.IsNullOrEmpty(_feedback))
+                GUI.Label(new Rect(width + 30f, Screen.height - 36f, Screen.width - width - 42f, 24f), _feedback);
+            if (ship != null)
+            {
+                if (ship.HasNavTarget)
+                    LabelPoint(MapPoint(new Vec3(ship.NavTargetX, ship.NavTargetY, ship.NavTargetZ)), "◇", Color.white);
+            }
+            if (_selectionStage == 2) LabelPoint(MapPoint(_target), "＋", Color.white);
+            LabelPoint(Vector3.zero, "战场中心", new Color(0.5f, 0.6f, 0.7f));
+            LabelPoint(new Vector3(0f, 0f, 10f), "+Z", Color.white);
+            LabelPoint(new Vector3(10f, 0f, 0f), "+X", Color.white);
+            LabelPoint(new Vector3(0f, 10f, 0f), "+Y", Color.white);
+        }
+
+        private void LabelPoint(Vector3 point, string label, Color color)
+        {
+            Vector3 screen = _camera.WorldToScreenPoint(point);
+            if (screen.z <= 0f || screen.x < PanelWidth + 24f || screen.x > Screen.width ||
+                screen.y < 48f || screen.y > Screen.height - 72f) return;
+            GUI.color = color;
+            float x = Mathf.Clamp(screen.x + 8f, PanelWidth + 24f, Screen.width - 130f);
+            float y = Mathf.Clamp(Screen.height - screen.y - 10f, 76f, Screen.height - 60f);
+            GUI.Label(new Rect(x, y, 125f, 24f), label);
+            GUI.color = Color.white;
+        }
+
+        private void OnDestroy()
+        {
+            Destroy(_allyMaterial);
+            Destroy(_enemyMaterial);
+            Destroy(_rockMaterial);
+            Destroy(_gridMaterial);
+            Destroy(_selectionMaterial);
+        }
+    }
+}

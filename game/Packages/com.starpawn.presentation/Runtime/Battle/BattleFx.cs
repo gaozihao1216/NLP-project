@@ -51,6 +51,7 @@ namespace StarPawn.Presentation
                     _items.RemoveAt(i);
                     continue;
                 }
+                _items[i] = it;
                 float k = 1f - it.Age / it.Life;
                 it.Go.localScale = Vector3.one * it.Size * (0.4f + 0.6f * k);
             }

@@ -1,11 +1,12 @@
 // 灰盒 HUD：OnGUI 直接画，不依赖 UI 资产（uGUI Canvas 以后再换）。
 //
-// 内容分五块：
-//   左下  玩家舰状态（血量 / 护盾缓冲 / 能源 / 装填 / 炮塔 / 能量档 / 推力档 / 转速锁警告）
-//   右上  键位说明
-//   右下  敌我统计 + 最近被拒命令
+// 内容包含战况统计、瞄准标记、辅助状态与结算信息。
+//   右下  敌我统计 + 最近被拒命令；其上一行是飞行辅助状态（只在辅助运行时出现）
 //   世界标  提前量准星与锁定目标框（世界坐标投影到屏幕）
-//   中上  胜负与结算信息
+//   中上  辅助提示（开启 / 切换 / 取消 / 完成，1 s 后消失）与胜负结算
+//
+// 辅助相关的两处都**只读快照**：状态行读 AssistMode / AssistStage / PropulsionLocked，
+// 提示靠辅助状态及结果序号变化判断——不解析事件文案，也不自己记一份状态。
 
 using UnityEngine;
 using StarPawn.Combat.Contracts;
@@ -14,24 +15,49 @@ namespace StarPawn.Presentation
 {
     public class BattleHud : MonoBehaviour
     {
+        /// <summary>辅助提示停留时长（秒）。</summary>
+        private const float BannerSeconds = 1f;
+
         public BattleSceneController Controller;
         public BattleViewRegistry Registry;
         public BattleInputController Input;
 
         private BattleSnapshot _snap;
 
+        private GUIStyle _bannerStyle;
+        private string _banner;
+        private float _bannerUntil;
+        private AssistMode _lastAssistMode;
+        private long _lastResultVersion;
+        /// <summary>HUD 是否见过这一轮辅助处于运行态（用于区分「真在跑」与「开完即结束」）。</summary>
+        private bool _assistRunning;
+
+        public void ResetAssistFeedback()
+        {
+            _lastResultVersion = 0;
+            _lastAssistMode = AssistMode.Off;
+            _assistRunning = false;
+            _banner = null;
+        }
+
         private void Update()
         {
             _snap = Controller != null ? Controller.Snapshot : null;
+            TrackAssist(FindFlagship(_snap, Input != null ? Input.CurrentSquadIndex : 0, includeDead: true));
         }
 
         private void OnGUI()
         {
+            if (Controller != null && Controller.MapOpen) return;
             ShipSnapshot player = FindPlayer(_snap);
-            DrawStatusPanel(player);
-            DrawHelp();
-            DrawSummary();
+            if (Controller != null && Controller.ControlsActive)
+                DrawCross(Screen.width * 0.5f, Screen.height * 0.5f, 6f, Color.white, null);
+            else if (Controller != null && !Controller.ResultShown)
+                GUI.Label(new Rect(Screen.width * 0.5f - 100f, Screen.height * 0.5f + 25f, 220f, 24f),
+                    "点击继续操控");
+            DrawSummary(player);
             DrawWorldMarkers(player);
+            DrawAssistBanner();
 
             if (Controller != null && Controller.ResultShown)
             {
@@ -39,88 +65,101 @@ namespace StarPawn.Presentation
             }
         }
 
-        // ---- 左下：玩家舰状态 ----
+        // ---- 飞行辅助：状态行与提示 ----
 
-        private void DrawStatusPanel(ShipSnapshot player)
+        /// <summary>
+        /// 辅助提示：读取快照状态和结束序号，识别开启、切换及每次结束。
+        /// 唯一的盲区是「同一 tick 内开完即结束」（静止时开辅助）：那种情况下快照里从头到尾
+        /// 都是 Off，通过结束序号变化补一条，而「刚点的是哪一种」只有发起方知道。
+        /// </summary>
+        private void TrackAssist(ShipSnapshot player)
         {
-            if (player == null)
+            AssistMode mode = player != null ? player.AssistMode : AssistMode.Off;
+            AssistEndReason reason = player != null ? player.AssistEndReason : AssistEndReason.None;
+
+            if (mode != AssistMode.Off)
             {
-                GUI.Box(new Rect(10, Screen.height - 130, 360, 120), "旗舰阵亡 / 无玩家舰");
-                return;
+                if (!_assistRunning) ShowBanner(AssistName(mode));
+                else if (mode != _lastAssistMode) ShowBanner("切换：" + AssistName(mode));
+                _assistRunning = true;
+            }
+            else if (_assistRunning)
+            {
+                ShowBanner(EndText(_lastAssistMode, reason));
+                _assistRunning = false;
+            }
+            else if (reason != AssistEndReason.None && player != null &&
+                     player.AssistResultVersion != _lastResultVersion)
+            {
+                AssistMode requested = Input != null ? Input.AssistRequested : AssistMode.Off;
+                ShowBanner(EndText(requested, reason));
             }
 
-            float x = 10f;
-            float y = Screen.height - 240f;
-            float w = 380f;
-            GUI.Box(new Rect(x - 4f, y - 8f, w + 8f, 236f), "旗舰 " + player.ShipId);
+            _lastAssistMode = mode;
+            _lastResultVersion = player != null ? player.AssistResultVersion : 0;
+        }
 
-            Bar(x, y, w, "舰体", player.Health01, new Color(0.25f, 0.85f, 0.35f));
-            y += 26f;
-            Bar(x, y, w, player.ShieldBroken ? "护盾(破!)" : "护盾缓冲", player.Buffer01,
-                player.ShieldBroken ? new Color(0.9f, 0.2f, 0.15f) : new Color(0.3f, 0.65f, 1f));
-            y += 26f;
-            Bar(x, y, w, "能源" + (player.PropulsionLocked ? "(推进锁!)" : ""), player.Energy01,
-                player.PropulsionLocked ? new Color(1f, 0.5f, 0.1f) : new Color(0.95f, 0.85f, 0.25f));
-            y += 26f;
-            Bar(x, y, w, "装填", player.Reload01, new Color(0.7f, 0.7f, 0.75f));
-            y += 28f;
+        private void ShowBanner(string text)
+        {
+            _banner = text;
+            _bannerUntil = Time.time + BannerSeconds;
+        }
 
-            GUI.Label(new Rect(x, y, w, 22f),
-                "炮塔 " + player.TurretsLoaded + "/" + player.TurretCount + " 在界 " + player.TurretsInArc +
-                "   能量档 " + player.PowerMode + (Input != null ? "  (1/2/3 切换)" : ""));
-            y += 22f;
-            GUI.Label(new Rect(x, y, w, 22f),
-                "推力档 " + (Input != null ? Input.ThrustSetpoint.ToString("0.00") : "-") +
-                "   速度 " + player.Speed.ToString("0.0") + " km/s" +
-                "   飞控 " + (Input != null && Input.FlightAssist ? "开(F)" : "关(F)"));
-            y += 22f;
-            string aimMode = player.HasAim
-                ? (!player.LockedTargetId.IsEmpty
-                    ? "锁定 " + player.LockedTargetId + "（提前量已解算）"
-                    : (Input != null && Input.ManualAimActive ? "手动瞄准（鼠标）" : "无瞄准点"))
-                : "无瞄准点（移动准星或 Tab 锁定）";
-            GUI.Label(new Rect(x, y, w, 22f), "瞄准 " + aimMode);
-            y += 22f;
-
-            // 三面 DR：亮度随数值变化，"右舷是软的"一眼能读出来。
-            GUI.color = new Color(1f, 1f, 1f, 0.3f + 0.7f * player.FaceDrFront);
-            GUI.Label(new Rect(x, y, 120f, 22f), "正面DR " + player.FaceDrFront.ToString("0.00"));
-            GUI.color = new Color(1f, 1f, 1f, 0.3f + 0.7f * player.FaceDrSide);
-            GUI.Label(new Rect(x + 125f, y, 120f, 22f), "侧舷DR " + player.FaceDrSide.ToString("0.00"));
-            GUI.color = new Color(1f, 1f, 1f, 0.3f + 0.7f * player.FaceDrRear);
-            GUI.Label(new Rect(x + 250f, y, 120f, 22f), "背面DR " + player.FaceDrRear.ToString("0.00"));
+        private void DrawAssistBanner()
+        {
+            if (string.IsNullOrEmpty(_banner) || Time.time >= _bannerUntil) return;
+            if (_bannerStyle == null)
+            {
+                _bannerStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    fontSize = 14
+                };
+            }
+            GUI.color = new Color(0.72f, 0.9f, 1f);
+            GUI.Label(new Rect(Screen.width * 0.5f - 160f, Screen.height * 0.19f, 320f, 24f),
+                _banner, _bannerStyle);
             GUI.color = Color.white;
         }
 
-        private static void Bar(float x, float y, float w, string label, float v, Color c)
+        private static string AssistName(AssistMode mode)
+            => mode == AssistMode.AlignVelocity ? "速度对齐" : "自动制动";
+
+        private static string EndText(AssistMode mode, AssistEndReason reason)
         {
-            v = Mathf.Clamp01(v);
-            GUI.Label(new Rect(x, y, 90f, 20f), label);
-            GUI.color = new Color(0.15f, 0.15f, 0.18f);
-            GUI.Box(new Rect(x + 92f, y + 3f, w - 92f, 14f), "");
-            GUI.color = c;
-            GUI.Box(new Rect(x + 92f, y + 3f, (w - 92f) * v, 14f), "");
-            GUI.color = Color.white;
+            switch (reason)
+            {
+                case AssistEndReason.Completed:
+                    return mode == AssistMode.AlignVelocity ? "速度对齐完成" : "自动制动完成";
+                case AssistEndReason.TooSlow:
+                    return "速度过低，未对齐";
+                case AssistEndReason.Cancelled:
+                    return "已取消辅助";
+                case AssistEndReason.ShipLost:
+                    return "辅助随舰结束";
+                case AssistEndReason.BattleEnded:
+                    return "战斗结束";
+                default:
+                    return "辅助结束";
+            }
         }
 
-        // ---- 右上：键位说明 ----
-
-        private static void DrawHelp()
+        /// <summary>
+        /// 一行辅助状态。空表示没有辅助在跑。
+        /// 「等待能源恢复」用 PropulsionLocked 判——减速阶段推进被锁，就是它想推但没电。
+        /// </summary>
+        private static string AssistStatus(ShipSnapshot p)
         {
-            // 键位以 docs/combat-controls.md §0/§2 为准（2026-11-27 对齐文档版）。
-            string help =
-                "核心  W/S 俯仰  A/D 偏航  空格 推力档\n" +
-                "常用  左键 开火(按住)  Tab 锁定/解除\n" +
-                "辅助  Q/E 滚转  F 飞控  1/2/3 能源档\n" +
-                "高级  Shift 反推(按住)\n" +
-                "鼠标 瞄准  滚轮 变焦  右键拖 视角\n" +
-                "Enter(结束后) 重新开局";
-            GUI.Box(new Rect(Screen.width - 280f, 10f, 270f, 116f), help);
+            if (p == null || p.AssistMode == AssistMode.Off) return null;
+            if (p.AssistMode == AssistMode.AlignVelocity) return "速度对齐中";
+            if (p.AssistStage == AssistStage.Braking)
+                return p.PropulsionLocked ? "等待能源恢复" : "制动·减速中";
+            return "制动·转向中";
         }
 
         // ---- 右下：战况统计 ----
 
-        private void DrawSummary()
+        private void DrawSummary(ShipSnapshot player)
         {
             if (_snap == null || _snap.Ships == null) return;
 
@@ -131,6 +170,14 @@ namespace StarPawn.Presentation
                 if (!s.IsAlive) continue;
                 if (s.IsAlly) alliesAlive++;
                 else enemiesAlive++;
+            }
+
+            // 辅助状态单独一行，压在统计框上方；没有辅助时不占位置。
+            string assist = AssistStatus(player);
+            if (assist != null)
+            {
+                GUI.Box(new Rect(Screen.width - 280f, Screen.height - 118f, 270f, 22f),
+                    "辅助  " + assist);
             }
 
             string text = "我方存活 " + alliesAlive + "   敌舰存活 " + enemiesAlive +
@@ -206,13 +253,21 @@ namespace StarPawn.Presentation
                 msg + "   按 Enter 重新开局");
         }
 
-        private static ShipSnapshot FindPlayer(BattleSnapshot snap)
+        private ShipSnapshot FindPlayer(BattleSnapshot snap)
+            => FindFlagship(snap, Input != null ? Input.CurrentSquadIndex : 0, includeDead: false);
+
+        /// <summary>
+        /// 当前操作分队的旗舰快照。includeDead=true 时连已阵亡的也算——辅助/导航提示要在
+        /// 「随舰结束」那一刻还能读到结束原因，而阵亡的舰不会出现在 HUD 的存活统计里。
+        /// </summary>
+        private ShipSnapshot FindFlagship(BattleSnapshot snap, int squadIndex, bool includeDead)
         {
             if (snap == null || snap.Ships == null) return null;
             for (int i = 0; i < snap.Ships.Length; i++)
             {
                 ShipSnapshot s = snap.Ships[i];
-                if (s.IsAlly && s.Role == SquadRole.Flagship && s.IsAlive) return s;
+                if (s.IsAlly && s.SquadIndex == squadIndex &&
+                    s.Role == SquadRole.Flagship && (includeDead || s.IsAlive)) return s;
             }
             return null;
         }

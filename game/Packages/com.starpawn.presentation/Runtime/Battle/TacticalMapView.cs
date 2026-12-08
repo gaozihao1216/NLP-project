@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using StarPawn.Combat.Contracts;
 using StarPawn.Foundation;
+using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
 {
@@ -32,6 +33,9 @@ namespace StarPawn.Presentation
         private Camera _camera;
         private Material _allyMaterial, _enemyMaterial, _rockMaterial, _gridMaterial;
         private float _yaw, _pitch = 25f, _distance = DefaultCameraDistance;
+        /// <summary>地图相机焦点（显示单位）。滚轮缩放围绕光标下的地图点平移它。</summary>
+        private Vector3 _focus = Vector3.zero;
+        private const float MaxFocusOffset = 8f;
 
         public void Initialize()
         {
@@ -113,6 +117,7 @@ namespace StarPawn.Presentation
             _yaw = 0f;
             _pitch = 25f;
             _distance = DefaultCameraDistance;
+            _focus = Vector3.zero;
             UpdateCamera();
         }
 
@@ -171,9 +176,25 @@ namespace StarPawn.Presentation
                 _yaw = (_yaw + Input.GetAxis("Mouse X") * 3f) % 360f;
                 _pitch = Mathf.Clamp(_pitch - Input.GetAxis("Mouse Y") * 3f, -85f, 85f);
             }
-            // 比例缩放让近景和全局观察都能按相近的相对幅度调整。
-            _distance = Mathf.Clamp(_distance * (float)Math.Exp(-Input.mouseScrollDelta.y * ZoomExponentPerStep),
-                MinCameraDistance, MaxCameraDistance);
+            // 比例缩放让近景和全局观察都能按相近的相对幅度调整；
+            // 缩放前后各取一次光标下的地图平面点，把差值补到焦点上，锚点就不会跑。
+            float scroll = Input.mouseScrollDelta.y;
+            if (Mathf.Abs(scroll) > 1e-5f)
+            {
+                bool hadAnchor = TryMapPlanePoint(Input.mousePosition, out Vector3 before);
+                float scaled = Mathf.Clamp(_distance * (float)Math.Exp(-scroll * ZoomExponentPerStep),
+                    MinCameraDistance, MaxCameraDistance);
+                if (Mathf.Abs(scaled - _distance) > 1e-6f)
+                {
+                    _distance = scaled;
+                    UpdateCamera();
+                    if (hadAnchor && TryMapPlanePoint(Input.mousePosition, out Vector3 after))
+                    {
+                        _focus = FocusForAnchor(_focus, before, after);
+                        UpdateCamera();
+                    }
+                }
+            }
             UpdateCamera();
             if (!Input.GetMouseButtonDown(0) || Input.mousePosition.x < PanelWidth + 24f ||
                 Input.mousePosition.y < 52f || Input.mousePosition.y > Screen.height - 64f) return;
@@ -231,12 +252,40 @@ namespace StarPawn.Presentation
             return ship != null && ship.ShipId == id;
         }
 
+        /// <summary>焦点补偿：把缩放后跑掉的锚点差补回去，并限制在地图显示球内。</summary>
+        public static Vector3 FocusForAnchor(Vector3 focus, Vector3 before, Vector3 after)
+        {
+            Vector3 moved = focus + (before - after);
+            if (moved.sqrMagnitude > MaxFocusOffset * MaxFocusOffset)
+                moved = moved.normalized * MaxFocusOffset;
+            return moved;
+        }
+
+        /// <summary>屏幕点映射到地图平面 y=0；俯视时射线可能与平面平行，返回 false。</summary>
+        private bool TryMapPlanePoint(Vector3 screen, out Vector3 point)
+        {
+            Ray ray = _camera.ScreenPointToRay(screen);
+            if (Mathf.Abs(ray.direction.y) < 1e-5f)
+            {
+                point = Vector3.zero;
+                return false;
+            }
+            float t = -ray.origin.y / ray.direction.y;
+            if (t <= 0f)
+            {
+                point = Vector3.zero;
+                return false;
+            }
+            point = ray.origin + ray.direction * t;
+            return true;
+        }
+
         private void UpdateCamera()
         {
             float left = (PanelWidth + 24f) / Math.Max(1, Screen.width);
             _camera.rect = new Rect(left, 0.08f, 1f - left, 0.82f);
             Quaternion rotation = Quaternion.Euler(_pitch, _yaw, 0f);
-            _camera.transform.position = -(rotation * Vector3.forward) * _distance;
+            _camera.transform.position = _focus - (rotation * Vector3.forward) * _distance;
             _camera.transform.rotation = rotation;
         }
 

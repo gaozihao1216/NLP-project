@@ -2,7 +2,7 @@
 // 两者共用一层**陨石避让**（预测检测 → 提前减速 → 持久化绕行航点 → 受阻反馈）。
 //
 // 寻址单位是分队，执行者是主舰（2026-11-30 用户确认的设计：分队机动性由主舰决定，
-// 副舰在主舰周围保持相对位置不变）。编队保持是副舰的**常态行为**——主舰被操舵或
+// 副舰围绕主舰保持局部坐标槽位）。编队保持是副舰的**常态行为**——主舰被操舵或
 // 执行导航时副舰自动跟随，不需要额外的命令。
 //
 // 执行槽位：紧跟 AssistSystem.Step 之后、MovementSystem.ResolveAppliedInput 之前。
@@ -261,76 +261,37 @@ namespace StarPawn.Combat.Domain.Systems
                 return;
             }
 
-            Vec3 holdPoint = flagship.Pos + s.NavFormationOffsetKm;
+            // 运动学跟随：槽位由主舰姿态决定，护航舰不再用自己的推力/转速/限速去追。
+            // 这样主舰的机动性就是编队的机动性，切档与转向都不会把护航舰甩成环绕轨道。
+            Vec3 worldOffset = flagship.Attitude.Rotate(s.NavFormationOffsetKm);
+            Vec3 holdPoint = flagship.Pos + worldOffset;
+            Vec3 angularWorld = flagship.Attitude.Rotate(flagship.AngularVelocity) * (1f / Rad2Deg);
+            Vec3 slotVelocity = flagship.Velocity + Vec3.Cross(angularWorld, worldOffset);
+
+            s.PrevPos = s.Pos;
+            // 直接落位 + 取槽位速度：速度与主舰严格同步，不做「用位置误差换速度」的追逐，
+            // 否则误差会转成额外速度，表现为护航舰绕着槽位画圈、朝向跟着乱转。
+            s.Pos = holdPoint;
+            s.Velocity = slotVelocity;
+            s.Attitude = flagship.Attitude;
+            s.AngularVelocity = flagship.AngularVelocity;
+
+            // 编队保持不产生推进意图，因此不计推进电；护盾/武器仍按自己的账本走。
+            s.ThrustSetpoint = 0f;
+            s.AngularInput = Vec3.Zero;
+            s.AppliedAngularInput = Vec3.Zero;
+            s.FlightAssist = true;
+            s.AssistHeadingActive = false;
+            s.AssistTargetRate = Vec3.Zero;
+
             s.NavTargetKm = holdPoint;
-            if (!s.NavActive)
-            {
-                // 兜底：Initialize 没跑到的编队成员（例如测试手工构造的世界）。
-                s.NavActive = true;
-            }
-
-            if (s.AssistMode != AssistMode.Off)
-                AssistSystem.ApplyMode(s, AssistMode.Off);
-
-            // 与主舰同一套「位置可行速度」控制律：把编队保持点当目标（它在动，但期望
-            // 速度按当前距离重算，刹车曲线保证永远刹得住）。不要镜像主舰速度——
-            // 主舰自身机动时镜像会把误差放大成几百 km 的摆动（实测 758 km 的根因）。
-            Vec3 relHold = holdPoint - s.Pos;
-            float distHold = relHold.Length;
-            float speed = s.Velocity.Length;
-
-            if (distHold <= HoldPosTolKm && speed <= HoldVelCheckKps)
-            {
-                s.NavStage = NavStage.Arrived;
-                s.NavBlocked = false;
-                s.ThrustSetpoint = 0f;
-                ClearHeading(s);
-                return;
-            }
-
-            float accel = Math.Max(s.Stats.Maneuver.MaxThrustKmS2, 1e-6f);
-
-            // 避让层与主舰完全同款：副舰追踪编队点，必要时临时偏离绕行，安全后恢复。
-            Vec3 goal = ResolveAvoidance(w, s, holdPoint, accel, out float speedCap, out bool blocked);
-            s.NavBlocked = blocked;
-
-            Vec3 rel = goal - s.Pos;
-            float dist = rel.Length;
-
-            // 期望速度与主舰同款：二次可行速度曲线（含响应滞后），近场指数收敛。
-            float vCurve = -ThrustResponseSec * accel +
-                (float)Math.Sqrt(ThrustResponseSec * ThrustResponseSec * accel * accel +
-                                 2f * accel * dist);
-            if (vCurve < 0f) vCurve = 0f;
-            float desiredSpeed = Math.Min(Math.Min(s.Stats.MaxSpeedKps, vCurve),
-                dist / HoldTauSec);
-            if (desiredSpeed > speedCap) desiredSpeed = speedCap;
-            // 避让期间的最低过境速度：与主舰同款，保住横向机动能力。
-            if (s.NavAvoidActive && dist > WaypointReachKm &&
-                desiredSpeed < AvoidMinTransitKps && speedCap > AvoidMinTransitKps)
-                desiredSpeed = AvoidMinTransitKps;
-            if (desiredSpeed < 0f) desiredSpeed = 0f;
-
-            Vec3 relDir = dist > 1e-6f ? rel / dist : s.Attitude.Forward;
-
-            void SetStage(NavStage stage) => s.NavStage = blocked ? NavStage.Blocked : stage;
-
-            // 向量控制律与主舰同款（理由见 StepFlagship 注释）。
-            ComputeThrustIntent(s, relDir, desiredSpeed, accel, out Vec3 aimDir, out float thrust);
-            bool braking = speed > desiredSpeed + HoldVelCheckKps;
-
-            float headingErr = HeadingErrDeg(s, aimDir);
-            if (headingErr > TurnEnterErrDeg)
-            {
-                SetStage(NavStage.Turning);
-                AimHeading(s, aimDir);
-                s.ThrustSetpoint = 0f;
-                return;
-            }
-
-            SetStage(braking ? NavStage.Braking : NavStage.Cruising);
-            AimHeading(s, aimDir);
-            s.ThrustSetpoint = thrust;
+            s.NavStage = NavStage.Arrived;
+            s.NavEndReason = NavEndReason.None;
+            s.NavBlocked = false;
+            s.NavAvoidActive = false;
+            s.NavAvoidObstacleId = default(EntityId);
+            s.NavIsEscort = true;
+            if (!s.NavActive) s.NavActive = true;
         }
 
         // ---- 陨石避让（主舰与副舰共用） ----
@@ -339,21 +300,41 @@ namespace StarPawn.Combat.Domain.Systems
         /// 避让解析：返回本 tick 实际应追踪的目标（原目标或绕行航点），
         /// 并通过 out 参数给出安全航速上限与受阻标志。**每 tick 调一次**，无副作用污染。
         /// </summary>
+        /// <summary>
+        /// 避障使用的半径：主舰要把本分队护航舰槽位包进来（Q7），
+        /// 这样陨石威胁任一成员时主舰提前绕行，运动学跟随的护航舰不需要独立避障。
+        /// </summary>
+        private static float AvoidanceRadius(CombatWorld w, CombatShip s)
+        {
+            float radius = s.RadiusKm;
+            if (s.Role != SquadRole.Flagship) return radius;
+            for (int i = 0; i < w.Ships.Count; i++)
+            {
+                var other = w.Ships[i];
+                if (!other.IsAlive || !other.IsAlly || other.Role != SquadRole.Escort ||
+                    other.SquadIndex != s.SquadIndex) continue;
+                float covered = other.NavFormationOffsetKm.Length + other.RadiusKm;
+                if (covered > radius) radius = covered;
+            }
+            return radius;
+        }
+
         private static Vec3 ResolveAvoidance(CombatWorld w, CombatShip s, Vec3 goal, float accel,
             out float speedCap, out bool blocked)
         {
             speedCap = float.MaxValue;
             blocked = false;
+            float avoidRadius = AvoidanceRadius(w, s);
 
             // 当前惯性轨迹上的威胁优先于目标路线，不比较不同线段的归一化 t。
-            Obstacle velocityThreat = PredictedThreat(w, s, accel);
+            Obstacle velocityThreat = PredictedThreat(w, s, accel, avoidRadius);
 
             if (s.NavAvoidActive)
             {
                 Obstacle rock = FindRock(w, s.NavAvoidObstacleId);
                 bool newThreat = velocityThreat != null && velocityThreat.Id != s.NavAvoidObstacleId;
                 bool waypointClear = RouteClear(w, s.Pos, s.NavAvoidWaypointKm,
-                    s.RadiusKm, WaypointPathMarginKm);
+                    avoidRadius, WaypointPathMarginKm);
                 if (rock == null || !rock.IsAlive || newThreat || !waypointClear)
                 {
                     // 障碍变化、另一块陨石威胁实际轨迹、或旧航点路线失效时重新选路。
@@ -361,8 +342,8 @@ namespace StarPawn.Combat.Domain.Systems
                 }
                 else
                 {
-                    float inflated = rock.RadiusKm + s.RadiusKm + AvoidMarginKm;
-                    bool routeClear = RouteClear(w, s.Pos, goal, s.RadiusKm);
+                    float inflated = rock.RadiusKm + avoidRadius + AvoidMarginKm;
+                    bool routeClear = RouteClear(w, s.Pos, goal, avoidRadius);
                     bool farEnough = Vec3.Distance(s.Pos, rock.Pos) > inflated * AvoidClearFactor;
                     bool atWaypoint = Vec3.Distance(s.Pos, s.NavAvoidWaypointKm) <= WaypointReachKm;
                     if ((farEnough || atWaypoint) && routeClear && velocityThreat == null)
@@ -380,7 +361,7 @@ namespace StarPawn.Combat.Domain.Systems
                 }
             }
 
-            Obstacle threat = velocityThreat ?? NearestRockOnSegment(w, s.Pos, goal, s.RadiusKm, out _);
+            Obstacle threat = velocityThreat ?? NearestRockOnSegment(w, s.Pos, goal, avoidRadius, out _);
 
             if (threat == null) return goal;
 
@@ -389,9 +370,9 @@ namespace StarPawn.Combat.Domain.Systems
             int side = s.NavAvoidSide != 0 ? s.NavAvoidSide : ChooseSide(s.Pos, threat.Pos, goal);
             Vec3 waypoint;
             int usedSide;
-            if (TryPlanWaypoint(w, s.Pos, threat, goal, side, s.RadiusKm, out waypoint))
+            if (TryPlanWaypoint(w, s.Pos, threat, goal, side, avoidRadius, out waypoint))
                 usedSide = side;
-            else if (TryPlanWaypoint(w, s.Pos, threat, goal, -side, s.RadiusKm, out waypoint))
+            else if (TryPlanWaypoint(w, s.Pos, threat, goal, -side, avoidRadius, out waypoint))
                 usedSide = -side;
             else
             {
@@ -406,17 +387,17 @@ namespace StarPawn.Combat.Domain.Systems
             s.NavAvoidWaypointKm = waypoint;
             s.NavAvoidObstacleId = threat.Id;
             speedCap = SafeSpeed(s, threat.Pos,
-                threat.RadiusKm + s.RadiusKm + AvoidMarginKm, accel);
+                threat.RadiusKm + avoidRadius + AvoidMarginKm, accel);
             return waypoint;
         }
 
-        private static Obstacle PredictedThreat(CombatWorld w, CombatShip s, float accel)
+        private static Obstacle PredictedThreat(CombatWorld w, CombatShip s, float accel, float avoidRadius)
         {
             float speed = s.Velocity.Length;
             if (speed <= MinNavSpeedKps) return null;
             float stopDist = speed * speed / (2f * Math.Max(accel, 1e-6f)) + speed * ThreatReactionSec;
             Vec3 end = s.Pos + s.Velocity * (Math.Max(MinSweepKm, stopDist) / speed);
-            return NearestRockOnSegment(w, s.Pos, end, s.RadiusKm, out _);
+            return NearestRockOnSegment(w, s.Pos, end, avoidRadius, out _);
         }
 
         /// <summary>线段 a→b 上最近的膨胀陨石球（命中最早的）。无命中返回 null。</summary>
@@ -598,7 +579,7 @@ namespace StarPawn.Combat.Domain.Systems
         // ---- 生命周期 ----
 
         /// <summary>
-        /// 出场布阵时快照编队偏移：每个我方副舰记录相对本分队主舰的位置，整场冻结。
+        /// 出场布阵时快照编队偏移：每个我方副舰记录主舰局部坐标中的槽位，目标随主舰姿态旋转。
         /// 没有主舰的分队，副舰不启用编队保持（惯性滑行）。
         /// </summary>
         public static void CaptureFormation(CombatWorld w)
@@ -612,7 +593,7 @@ namespace StarPawn.Combat.Domain.Systems
                 var flagship = FindSquadFlagship(w, s.SquadIndex);
                 if (flagship == null) continue;
 
-                s.NavFormationOffsetKm = s.Pos - flagship.Pos;
+                s.NavFormationOffsetKm = flagship.Attitude.Conjugate.Rotate(s.Pos - flagship.Pos);
                 s.NavIsEscort = true;
                 s.NavActive = true;
                 s.NavStage = NavStage.Cruising;

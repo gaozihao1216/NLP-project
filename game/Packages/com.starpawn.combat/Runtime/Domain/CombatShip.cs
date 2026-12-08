@@ -70,6 +70,8 @@ namespace StarPawn.Combat.Domain
         public bool IsAlly;
         public SquadRole Role;
         public int SquadIndex;
+        /// <summary>副炮式自动开火标记。只有护航舰会置位，主舰仍由玩家手动开火。</summary>
+        public bool AutoFire;
 
         /// <summary>只读属性引用，来自配置解析，不在这里改。</summary>
         public ResolvedShipStats Stats;
@@ -129,12 +131,19 @@ namespace StarPawn.Combat.Domain
         public NavEndReason NavEndReason = NavEndReason.None;
         public long NavResultVersion;
         /// <summary>
-        /// 副舰相对主舰的编队偏移（世界坐标 km），**出场布阵时快照、整场冻结**。
+        /// 副舰相对主舰的编队偏移（主舰局部坐标 km），**出场布阵时快照、整场冻结**。
         /// 将来战略层的分队准备落地后，编队偏移由那边下发，战斗侧只读这里。
         /// </summary>
         public Vec3 NavFormationOffsetKm;
         /// <summary>本舰在分队里的角色：false=主舰（执行到达链），true=副舰（编队保持）。</summary>
         public bool NavIsEscort;
+        /// <summary>
+        /// 编队运动学跟随：护航舰不走推进/转向控制律，位置与姿态直接由主舰槽位驱动。
+        /// 手动操舵不作用于这种舰；推力恒为 0，因此编队保持不耗推进电。
+        /// </summary>
+        public bool FormationKinematic;
+        /// <summary>是否有护盾层。我方护航舰为 false，伤害直接走装甲与结构。</summary>
+        public bool HasShield = true;
 
         // —— 陨石避让（导航层的一部分，主舰与副舰共用同一套逻辑）——
         /// <summary>

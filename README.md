@@ -20,6 +20,15 @@ NLP 课程 project，方向是 AI + gaming。做一个基于玄雨《小兵传�
 │       ├── 小兵传奇_故事线.md        按主要矛盾转化划分的四阶段
 │       ├── 小兵传奇_作战体系.md      阵营、舰船、军衔、指挥体系
 │       └── 小兵传奇_民用经济与训练科技.md
+├── docs/                           设计文档（三个专题文件夹 + 归档）
+│   ├── README.md                   索引与维护约定
+│   ├── 战斗层/                      规则、操控、契约、未决项、补全规划、参数平衡、视野设计
+│   ├── 战略层/                      叙事结构、阵营与成长、任务日志、舰队编成
+│   ├── 工程与架构/                  分层与 asmdef、接口、Phase 1 任务、构建与验证
+│   └── archive/                    2026-12-05 合并前的 15 份旧文档（只读）
+├── content/                        游戏配置：factions / missions / quests / ships / star-maps / stories
+├── game/                           Unity 工程（Assets、Packages 内 12 个 UPM 包、ProjectSettings）
+└── tools/                          SmokeTests、CombatSimCli、BuildCheck
 ```
 
 ## 打开原型
@@ -86,10 +95,10 @@ xelatex -interaction=nonstopmode proposal.tex    # 第二遍稳定交叉引用
 跑通的第一件事是把一个旧结论推翻了：等效二维模型说"2v3 六个种子 69–129 s 全胜"，
 真实引擎跑出来是三个种子各 300 s **零击沉**——双方以 20–32 km/s 交汇，一次开窗只有 3–4 s，
 装填却要 3.2–6 s，打完就飞过去。所以下一步的瓶颈是运动与火控（T10 炮塔化、T12 AI 绕后），
-而不是护盾或伤害。细节见 `docs/phase1-tasks.md` 第 6 节。
+而不是护盾或伤害。细节见 `docs/工程与架构/09-构建测试与CI.md`。
 
-下一步：按 `docs/vertical-slice-plan.md` 做最小闭环——Unity 侧场景与输入层、任务日志运行时、星图两节点 UI。
-接 HUD 前先读 `docs/combat-open-items.md`：`CanFire` 不含能源、装填时长要在开火时定死、
+下一步：按 `docs/工程与架构/08-纵向切片与后续路线.md` 做最小闭环——Unity 侧场景与输入层、任务日志运行时、星图两节点 UI。
+接 HUD 前先读 `docs/战斗层/12-快照与事件契约.md` 与 `docs/战斗层/13-未决项.md`：`CanFire` 不含能源、装填时长要在开火时定死、
 瞄准方向与弹丸世界运动方向的关系待选，这三条都会影响表现层怎么写。
 战斗数值验证：`dotnet run --project tools/CombatSimCli -- --seed N`。
 

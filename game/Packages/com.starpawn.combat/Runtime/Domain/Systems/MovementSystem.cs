@@ -39,6 +39,14 @@ namespace StarPawn.Combat.Domain.Systems
                 var s = w.Ships[i];
                 if (!s.IsAlive) continue;
 
+                // 运动学跟随的护航舰由 NavigationSystem 直接写 Pos/Velocity/Attitude，
+                // 这里只保留扫掠用的 PrevPos，不再做第二次积分。
+                if (s.FormationKinematic)
+                {
+                    s.PrevPos = s.Pos;
+                    continue;
+                }
+
                 s.PrevPos = s.Pos;
                 var m = s.Stats.Maneuver;
 
@@ -96,7 +104,7 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
-                if (!s.IsAlive || s.Stats == null)
+                if (!s.IsAlive || s.Stats == null || s.FormationKinematic)
                 {
                     s.AppliedAngularInput = Vec3.Zero;
                     continue;

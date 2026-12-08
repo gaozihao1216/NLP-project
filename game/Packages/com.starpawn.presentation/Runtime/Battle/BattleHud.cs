@@ -58,6 +58,9 @@ namespace StarPawn.Presentation
             DrawSummary(player);
             DrawWorldMarkers(player);
             DrawAssistBanner();
+            if (Controller != null && Controller.IsScoped && Controller.ControlsActive)
+                GUI.Label(new Rect(Screen.width * 0.5f + 18f, Screen.height * 0.5f + 18f, 80f, 22f),
+                    Controller.ScopeMagnification.ToString("0.0") + "×");
 
             if (Controller != null && Controller.ResultShown)
             {

@@ -483,6 +483,22 @@ namespace StarPawn.Combat.Contracts
                 };
         }
 
+        /// <summary>我方护航舰相对原舰型血量的倍率：副炮定位需要更厚的结构。</summary>
+        public const float EscortHullMultiplier = 2.5f;
+
+        /// <summary>
+        /// 生成护航舰专用属性：只加厚结构，机动、武器、能源、装甲与炮座保持原舰型配置。
+        /// 护盾有无由 CombatShip.HasShield 控制，不在属性里做第二份口径。
+        /// </summary>
+        public ResolvedShipStats ForEscortHull(float multiplier = EscortHullMultiplier)
+        {
+            float hull = MaxHull * multiplier;
+            return new ResolvedShipStats(hull, MaxSpeedKps, TurnRateDps,
+                GunDamage, GunRangeKm, ShellVelocityKps, ReloadSeconds,
+                0f, 0f, Accuracy01, HullRadiusKm, Maneuver, MaxSpreadDeg,
+                Power, Armor, Shield, Overload, Turrets, ShieldRadiusKm);
+        }
+
         /// <summary>缺省半径：0.04 × cbrt(MaxHull) → 120/300/800 血对应 0.20/0.27/0.37 km。</summary>
         public static float HullRadiusKmFromHull(float maxHull)
             => 0.04f * (float)Math.Pow(Math.Max(1f, maxHull), 1.0 / 3.0);
@@ -509,6 +525,8 @@ namespace StarPawn.Combat.Contracts
         /// <summary>玩家分队槽位 0..3；敌舰也填，用于统一的编成校验。</summary>
         public int SquadIndex;
         public SpawnPoint Spawn;
+        /// <summary>护航舰是否像副炮一样自动开火；主舰恒为 false，由玩家手动开火。</summary>
+        public bool AutoFire;
         public ResolvedShipStats Stats;
         /// <summary>继承的战损：0=上一场被摧毁，1=完好。Combat 不得无条件重置为满。</summary>
         public float InheritedHull01;
@@ -751,6 +769,18 @@ namespace StarPawn.Combat.Contracts
         public bool ManualOverride;
     }
 
+    /// <summary>
+    /// 护航舰换位：把编队保持的槽位（主舰局部坐标）改到新位置。
+    /// 由应用层在护航舰击沉后按 Fleet 的换位计划提交，表现层用同样的 To 值做过渡动画。
+    /// </summary>
+    public sealed class EscortSlotCommand : CombatCommand
+    {
+        public float OffsetX;
+        public float OffsetY;
+        public float OffsetZ;
+        public float TransitionSeconds;
+    }
+
     /// <summary>只读战场快照。表现层消费它，不能把插值结果写回仿真。</summary>
     public sealed class BattleSnapshot
     {
@@ -894,7 +924,7 @@ namespace StarPawn.Combat.Contracts
         /// <summary>
         /// 具备射击条件：装填完 + 有射击解 + 在界内。**不含能源**——多门炮共享一套储能，
         /// 轮到这一门时可能已经扣不出电了。所以 CanFire 只说明"现在按开火这一门**有资格**出弹"，
-        /// 不说明它出了弹；是否真开火一律看 Fire 事件。详见 docs/combat-open-items.md 第 1 节。
+        /// 不说明它出了弹；是否真开火一律看 Fire 事件。详见 docs/战斗层.md 第 12 节。
         /// </summary>
         public bool CanFire;
     }
@@ -1218,7 +1248,7 @@ namespace StarPawn.Combat.Contracts
     /// 注意 Direction 是**炮口朝向**，不是弹丸的世界运动方向：当前弹丸初速 = 舰速 + Direction × 弹速，
     /// 所以舰体横移时两者会差出几度到十几度。要画长曳光或推弹道，请跟快照里弹丸的实际位置，
     /// 不要拿 Direction × 弹速 × t 外推。这条口径是否改成"世界初速方向"待决，
-    /// 见 docs/combat-open-items.md 第 3 节。
+    /// 见 docs/战斗层.md 未决项一节。
     /// </summary>
     public sealed class TurretShot
     {

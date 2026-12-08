@@ -2,14 +2,23 @@ using System;
 using System.Collections.Generic;
 using StarPawn.Fleet.Contracts;
 using StarPawn.Foundation;
+using FleetModel = StarPawn.Fleet.Contracts.Fleet;
 
 namespace StarPawn.Fleet.Domain
 {
     public sealed class FakeFleetService : IFleetService, IStateCheckpoint
     {
         private readonly List<OwnedShipState> _ships = new List<OwnedShipState>();
+        private FleetModel _fleet;
 
-        public FakeFleetService(bool demoSquads = false)
+        /// <summary>事务检查点：舰船列表与舰队整体状态一起回滚。</summary>
+        private sealed class FleetCheckpoint
+        {
+            public List<OwnedShipState> Ships;
+            public FleetModel Fleet;
+        }
+
+        public FakeFleetService(bool demoSquads = false, int escortCount = 5)
         {
             _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.flag.001"),
                 DefinitionId = new ContentId("ship.g_cruiser"), Name = "唐龙座舰",
@@ -19,7 +28,11 @@ namespace StarPawn.Fleet.Domain
                 DefinitionId = new ContentId("ship.d_destroyer"), Name = "护航舰",
                 HullIntegrity01 = 1f, IsInFleet = true,
                 AssignedRole = SquadRole.Escort, Readiness = ShipReadiness.Ready });
+            if (demoSquads && (escortCount < 3 || escortCount > FleetModel.MaxEscortCount))
+                throw new ArgumentOutOfRangeException(nameof(escortCount),
+                    "护航舰数量须为 3–" + FleetModel.MaxEscortCount + " 艘");
             if (demoSquads)
+            {
                 for (int squad = 1; squad < 4; squad++)
                 {
                     _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.flag.demo." + squad),
@@ -31,6 +44,35 @@ namespace StarPawn.Fleet.Domain
                         HullIntegrity01 = 1f, IsInFleet = true, SquadIndex = squad,
                         AssignedRole = SquadRole.Escort, Readiness = ShipReadiness.Ready });
                 }
+                for (int squad = 0; squad < 4; squad++)
+                    for (int escort = 1; escort < escortCount; escort++)
+                        _ships.Add(new OwnedShipState
+                        {
+                            ShipId = new EntityId("ship.esc.ring." + squad + "." + escort),
+                            DefinitionId = new ContentId("ship.d_destroyer"),
+                            Name = "护航舰 " + (squad + 1) + "-" + (escort + 1),
+                            HullIntegrity01 = 1f, IsInFleet = true, SquadIndex = squad,
+                            AssignedRole = SquadRole.Escort, Readiness = ShipReadiness.Ready
+                        });
+            }
+            RebuildFleet();
+        }
+
+        /// <summary>从当前在队舰船重建舰队：主舰 + 全部护航舰，位置排布交给 Fleet 自己算。</summary>
+        private void RebuildFleet()
+        {
+            EntityId flagship = default(EntityId);
+            var escorts = new List<EntityId>();
+            foreach (var s in _ships)
+            {
+                if (!s.IsInFleet || s.Readiness == ShipReadiness.Destroyed || s.SquadIndex != 0) continue;
+                if (s.AssignedRole == SquadRole.Flagship)
+                {
+                    if (flagship.IsEmpty) flagship = s.ShipId;
+                }
+                else escorts.Add(s.ShipId);
+            }
+            _fleet = new FleetModel(new EntityId("fleet.player.001"), flagship, escorts, 5f, true);
         }
 
         public FleetSnapshot Read()
@@ -49,7 +91,7 @@ namespace StarPawn.Fleet.Domain
             }
             var formation = new List<EntityId>();
             foreach (var s in _ships) if (s.IsInFleet && s.Readiness != ShipReadiness.Destroyed) formation.Add(s.ShipId);
-            return new FleetSnapshot { Ships = ships, Formation = formation.ToArray() };
+            return new FleetSnapshot { Ships = ships, Formation = formation.ToArray(), Fleet = _fleet.Clone() };
         }
 
         public CommandResult SetRole(EntityId shipId, SquadRole role)
@@ -78,6 +120,9 @@ namespace StarPawn.Fleet.Domain
                         s.HullIntegrity01 = 0f;
                         s.IsInFleet = false;
                         s.Readiness = ShipReadiness.Destroyed;
+                        // 击沉传播：护航舰减少数量，主舰终结整支舰队。
+                        if (s.ShipId == _fleet.FlagshipId) _fleet.DestroyFlagship();
+                        else if (s.AssignedRole != SquadRole.Flagship) _fleet.RemoveEscort(s.ShipId);
                     }
                     else
                     {
@@ -112,12 +157,15 @@ namespace StarPawn.Fleet.Domain
             return false;
         }
 
-        // 检查点：深拷贝，供应用层事务回滚。
+        public CommandResult SetEscortAutoFire(bool enabled) => _fleet.SetEscortAutoFire(enabled);
+
+        // 检查点：深拷贝，供应用层事务回滚。舰队整体状态与舰船列表一起保存。
         public object CaptureState()
         {
-            var snap = new List<OwnedShipState>();
+            var snap = new FleetCheckpoint { Fleet = _fleet.Clone() };
+            snap.Ships = new List<OwnedShipState>();
             foreach (var s in _ships)
-                snap.Add(new OwnedShipState
+                snap.Ships.Add(new OwnedShipState
                 {
                     ShipId = s.ShipId, DefinitionId = s.DefinitionId, Name = s.Name,
                     HullIntegrity01 = s.HullIntegrity01, IsInFleet = s.IsInFleet,
@@ -128,10 +176,11 @@ namespace StarPawn.Fleet.Domain
 
         public void RestoreState(object state)
         {
-            var snap = state as List<OwnedShipState>;
+            var snap = state as FleetCheckpoint;
             if (snap == null) return;
             _ships.Clear();
-            foreach (var s in snap) _ships.Add(s);
+            foreach (var s in snap.Ships) _ships.Add(s);
+            _fleet = snap.Fleet.Clone();
         }
     }
 }

@@ -61,7 +61,7 @@ namespace StarPawn.Combat.Domain.Systems
         /// <summary>某面的有效 DR：破盾时为 0，否则按转向负荷打折（可被 TurnLossEnabled 整体关掉）。</summary>
         public static float EffectiveDr(CombatWorld w, CombatShip ship, ShieldFace face)
         {
-            if (ship == null || ship.Stats == null) return 0f;
+            if (ship == null || ship.Stats == null || !ship.HasShield) return 0f;
             if (ship.ShieldBroken) return 0f;
 
             float dr = ship.Stats.Shield.FaceDr(face);
@@ -76,7 +76,7 @@ namespace StarPawn.Combat.Domain.Systems
         /// <summary>本 tick 的回充速率：按护盾能量份额与供电状态折算，没电就别想回盾。</summary>
         public static float RegenRate(CombatShip ship)
         {
-            if (ship == null || ship.Stats == null) return 0f;
+            if (ship == null || ship.Stats == null || !ship.HasShield) return 0f;
             float share = Clamp01(ship.Power.Shield) * 3f;
             // 全舰记账后储能恒为真值，不再有「该舰不参与模拟」的分支。
             float supply = Clamp01(ship.Energy / (ship.EnergyMax * BrownoutFraction));
@@ -94,7 +94,7 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
-                if (!s.IsAlive || s.Stats == null) continue;
+                if (!s.IsAlive || s.Stats == null || !s.HasShield) continue;
 
                 if (s.ShieldBroken)
                 {

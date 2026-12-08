@@ -4,6 +4,7 @@
 using UnityEngine;
 using StarPawn.Combat.Contracts;
 using StarPawn.Foundation;
+using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
 {

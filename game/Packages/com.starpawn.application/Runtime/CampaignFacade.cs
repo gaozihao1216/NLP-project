@@ -14,6 +14,7 @@ using StarPawn.Progression.Contracts;
 using StarPawn.Relations.Contracts;
 using CombatSquadRole = StarPawn.Combat.Contracts.SquadRole;
 using FleetSquadRole = StarPawn.Fleet.Contracts.SquadRole;
+using FleetModel = StarPawn.Fleet.Contracts.Fleet;
 
 namespace StarPawn.Application
 {
@@ -47,6 +48,9 @@ namespace StarPawn.Application
         private EntityId _activeBattleId;
         private string _activeMissionId = "mission.first_contact";
         private readonly EntityId _playerFlagshipId = new EntityId("ship.flag.001");
+        /// <summary>战斗期舰队副本：击沉事件在这里产生换位计划，不污染持久舰队状态。</summary>
+        private FleetModel _battleFleet;
+        private readonly List<EscortReassignment> _pendingReassignments = new List<EscortReassignment>();
 
         public CampaignFacade(GameServices services) { _s = services; }
 
@@ -151,21 +155,54 @@ namespace StarPawn.Application
         public BattleStartSpec LaunchBattle(EntityId[] enemyShipIds, EntityId? targetSystemId = null)
         {
             var fleet = _s.Fleet.Read();
+            var fleetModel = fleet.Fleet;
+            _battleFleet = fleetModel == null ? null : fleetModel.Clone();
+            _pendingReassignments.Clear();
             var currentSystem = _s.Navigation.Read().CurrentSystemId;
             var allies = new List<FleetEntry>();
+            var escortCounts = new int[BattleRules.MaxSquads];
+            var escortIndices = new int[BattleRules.MaxSquads];
+            foreach (var member in fleet.Ships)
+                if (member.IsInFleet && _s.Fleet.IsLaunchable(member.ShipId))
+                {
+                    if (member.SquadIndex < 0 || member.SquadIndex >= BattleRules.MaxSquads)
+                        throw new InvalidOperationException("舰船分队编号越界：" + member.ShipId);
+                    if (member.AssignedRole != FleetSquadRole.Flagship)
+                        escortCounts[member.SquadIndex]++;
+                }
             foreach (var ship in fleet.Ships)
             {
                 if (!ship.IsInFleet || !_s.Fleet.IsLaunchable(ship.ShipId)) continue;
-                // 三维出场：全队朝 +Z 列阵，横向按序错开。二维时代的「各自偏转 heading」在 3D 里
-                // 会让舰首指向上级方向，已改为统一朝敌。
-                float lateral = (ship.SquadIndex % 2) * 1200f - 600f +
-                    (ship.AssignedRole == FleetSquadRole.Flagship ? 0f : 60f);
+                float lateral = (ship.SquadIndex % 2) * 1200f - 600f;
+                float forward = (ship.SquadIndex / 2) * 600f - 300f;
+                float vertical = 0f;
+                bool isEscort = ship.AssignedRole != FleetSquadRole.Flagship;
+                if (isEscort)
+                {
+                    FleetSlotOffset offset;
+                    if (fleetModel != null && fleetModel.TryGetEscortOffset(ship.ShipId, out offset))
+                    {
+                        // 位置排布由 Fleet 的内置函数决定，应用层不再自己算等角环。
+                        lateral += offset.X;
+                        vertical += offset.Y;
+                        forward += offset.Z;
+                    }
+                    else
+                    {
+                        // 其它 IFleetService 实现没有提供 Fleet 时的兜底，口径与原来一致。
+                        double angle = 2.0 * Math.PI * escortIndices[ship.SquadIndex]++ /
+                            escortCounts[ship.SquadIndex];
+                        lateral += (float)Math.Cos(angle) * 5f;
+                        vertical = (float)Math.Sin(angle) * 5f;
+                    }
+                }
                 allies.Add(new FleetEntry
                 {
                     ShipId = ship.ShipId, DefinitionId = ship.DefinitionId,
                     Role = ToCombatRole(ship.AssignedRole),
                     SquadIndex = ship.SquadIndex,
-                    Spawn = new SpawnPoint(lateral, 0f, (ship.SquadIndex / 2) * 600f - 300f, 0f, 0f, 0f),
+                    Spawn = new SpawnPoint(lateral, vertical, forward, 0f, 0f, 0f),
+                    AutoFire = isEscort && (fleetModel == null || fleetModel.ShouldEscortAutoFire(ship.ShipId)),
                     Stats = ResolveStats(ship),
                     InheritedHull01 = ship.HullIntegrity01
                 });
@@ -238,7 +275,83 @@ namespace StarPawn.Application
         public CommandResult SubmitCombatCommand(CombatCommand command) => _s.Combat.Submit(command);
         public void StepBattle() => _s.Combat.Step();
         public BattleSnapshot ReadBattleSnapshot() => _s.Combat.ReadSnapshot();
-        public BattleEvent[] DrainBattleEvents() => _s.Combat.DrainEvents();
+        public BattleEvent[] DrainBattleEvents()
+        {
+            var events = _s.Combat.DrainEvents();
+            CollectEscortReassignments(events);
+            return events;
+        }
+
+        /// <summary>表现层取走战斗期产生的护航舰换位计划；取走后清空。</summary>
+        public EscortReassignment[] DrainEscortReassignments()
+        {
+            var result = _pendingReassignments.ToArray();
+            _pendingReassignments.Clear();
+            return result;
+        }
+
+        private void CollectEscortReassignments(BattleEvent[] events)
+        {
+            if (_battleFleet == null || events == null) return;
+            var spec = _s.Combat.Spec;
+            if (spec == null || spec.Allies == null) return;
+            for (int i = 0; i < events.Length; i++)
+            {
+                if (events[i].Kind != "Destroyed") continue;
+                EntityId lost = events[i].TargetId;
+                bool isAllyEscort = false;
+                for (int j = 0; j < spec.Allies.Length; j++)
+                    if (spec.Allies[j].ShipId == lost && spec.Allies[j].Role == CombatSquadRole.Escort)
+                    { isAllyEscort = true; break; }
+                if (!isAllyEscort) continue;
+                var plan = _battleFleet.RemoveEscort(lost);
+                PublishReassignment(plan);
+            }
+        }
+
+        /// <summary>把换位计划同时交给仿真命令队列与表现层动画队列。</summary>
+        private void PublishReassignment(EscortReassignment plan)
+        {
+            if (plan == null || !plan.Success || plan.Moves.Length == 0) return;
+            _pendingReassignments.Add(plan);
+            for (int k = 0; k < plan.Moves.Length; k++)
+            {
+                var move = plan.Moves[k];
+                _s.Combat.Submit(new EscortSlotCommand
+                {
+                    ShipId = move.EscortId,
+                    OffsetX = move.To.X,
+                    OffsetY = move.To.Y,
+                    OffsetZ = move.To.Z,
+                    TransitionSeconds = 2.5f
+                });
+            }
+        }
+
+        /// <summary>战斗中切换护航距离档位：紧凑 2.5 / 正常 5 / 远离 12 km，循环。</summary>
+        public EscortReassignment CycleEscortDistance()
+        {
+            if (_battleFleet == null)
+                return EscortReassignment.Failed("NO_BATTLE", "当前没有战斗期舰队");
+            float current = _battleFleet.EscortOrbitRadiusKm;
+            float next = FleetModel.EscortDistancePresets[0];
+            for (int i = 0; i < FleetModel.EscortDistancePresets.Length; i++)
+            {
+                float candidate = FleetModel.EscortDistancePresets[i];
+                if (candidate > current + 0.05f) { next = candidate; break; }
+            }
+            return SetEscortDistance(next);
+        }
+
+        public EscortReassignment SetEscortDistance(float radiusKm)
+        {
+            if (_battleFleet == null)
+                return EscortReassignment.Failed("NO_BATTLE", "当前没有战斗期舰队");
+            var plan = _battleFleet.SetEscortDistance(radiusKm);
+            PublishReassignment(plan);
+            return plan;
+        }
+
         public bool TryGetBattleResult(out BattleResult result) => _s.Combat.TryGetResult(out result);
 
         /// <summary>

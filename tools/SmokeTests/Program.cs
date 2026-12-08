@@ -1,5 +1,8 @@
 // 关键契约测试：不依赖 Unity，dotnet run 即可。
 // 覆盖 GPT 审查点名的场景：重复结算、中途失败回滚、重复剧情选择、战损继承、随机源上界、内容校验。
+//
+// 测试按功能域归类：战略/应用层事务、战斗数学与锁定、护盾伤害、能源武器、飞行辅助、
+// 表现层与地图投影、导航避障、舰队与护航。Main 只保留执行顺序，具体断言在各 Test* 方法中。
 
 using System;
 using System.Collections.Generic;
@@ -17,6 +20,8 @@ using StarPawn.Relations.Domain;
 using StarPawn.Relations.Contracts;
 using StarPawn.Infrastructure;
 using StarPawn.Narrative.Contracts;
+using FleetModel = StarPawn.Fleet.Contracts.Fleet;
+using CombatSquadRole = StarPawn.Combat.Contracts.SquadRole;
 
 internal static class Program
 {
@@ -646,6 +651,22 @@ internal static class Program
     {
         Console.WriteLine("=== StarPawn 关键契约测试 ===\n");
 
+        TestCampaignAndContent();
+        TestCombatMathAndTargeting();
+        TestShieldArmorAndDamage();
+        TestEnergyWeaponsAndTurrets();
+        TestFlightAssist();
+        TestPresentationAndMapProjection();
+        TestNavigationAndObstacles();
+        TestFleetAndEscort();
+
+        Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
+        Environment.Exit(_failed == 0 ? 0 : 1);
+    }
+
+    // === 1. 战略层 / 应用层事务、结算、剧情、随机源与内容校验 ===
+    private static void TestCampaignAndContent()
+    {
         // 1. 重复结算不重复发奖
         {
             GameServices s; CampaignFacade f; s = Build(out f);
@@ -849,6 +870,11 @@ internal static class Program
             Check("战斗结果数组深拷贝", second.DestroyedEnemyIds[0] != new EntityId("tampered"));
         }
 
+    }
+
+    // === 2. 战斗数学、扫掠碰撞、飞控回正、提前量与锁定 ===
+    private static void TestCombatMathAndTargeting()
+    {
         // 15. 三维姿态与扫掠碰撞的数学基元
         {
             var q = StarPawn.Combat.Domain.Quat.FromEulerDeg(37f, -21f, 64f);
@@ -1220,6 +1246,11 @@ internal static class Program
                 clear.Success && rt.ReadSnapshot().Ships[0].LockedTargetId.IsEmpty);
         }
 
+    }
+
+    // === 3. 判面、护盾 DR、装甲、过载窗口与延迟回充 ===
+    private static void TestShieldArmorAndDamage()
+    {
         // 22. 判面：三档 DR 必须真的改变穿透量（这是「打哪一面」有意义的全部前提）
         {
             var w = ShieldWorld();
@@ -1510,6 +1541,11 @@ internal static class Program
             }
         }
 
+    }
+
+    // === 4. 能源、开火、配置加载、炮塔化与逐炮座事件 ===
+    private static void TestEnergyWeaponsAndTurrets()
+    {
         // 30. 熄火后持续请求满推：能源必须还能回升并重新点火
         {
             // 极端剖面：40 容量 / 1.0 再生 / 5.0 满推耗电 → 约 10 s 见底；
@@ -2104,6 +2140,11 @@ internal static class Program
             Check("地形生成不消耗战斗随机序列", isolated);
         }
 
+    }
+
+    // === 5. 飞行辅助状态机、AlignVelocity、Brake 与输入优先级 ===
+    private static void TestFlightAssist()
+    {
         // 35. 飞行辅助：模式、阶段、结束原因的状态切换（走真实 CombatRuntime 的命令入口）
         {
             var ally = new EntityId("ally.assist");
@@ -3603,6 +3644,11 @@ internal static class Program
                 b.AssistMode + " thrust=" + b.ThrustSetpoint.ToString("0.000"));
         }
 
+    }
+
+    // === 6. 输入控制器待执行请求、HUD 去重与球坐标地图投影 ===
+    private static void TestPresentationAndMapProjection()
+    {
         // 实际输入控制器的待执行请求与 HUD 重复结果回归（离线 Unity 桩）。
         {
             const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance |
@@ -3730,6 +3776,11 @@ internal static class Program
             Check("空地图安全初始化", data.Entries.Count == 0 && data.OriginKm.Length == 0f);
         }
 
+    }
+
+    // === 7. 分队导航、陨石碰撞、避让、Blocked 与避让回归 ===
+    private static void TestNavigationAndObstacles()
+    {
         // —— 分队导航：命令校验、主舰到达链、副舰编队保持、取消 ——
         {
             var spec = new BattleStartSpec
@@ -3993,7 +4044,6 @@ internal static class Program
 
         // —— 导航避让：主舰/副舰绕开挡路陨石，目标贴石时报告 Blocked ——
         {
-            const float AvoidMargin = 2f; // 与 NavigationSystem.AvoidMarginKm 同值
             var spec = new BattleStartSpec
             {
                 BattleId = new EntityId("battle.navavoid"),
@@ -4015,7 +4065,7 @@ internal static class Program
                     {
                         ShipId = new EntityId("navav.esc"), DefinitionId = new ContentId("ship.test"),
                         Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 0,
-                        Spawn = new SpawnPoint(30f, 0f, 0f, 0f, 0f, 0f),
+                        Spawn = new SpawnPoint(5f, 0f, 0f, 0f, 0f, 0f),
                         Stats = new ResolvedShipStats(200f, 200f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
                             0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
                         InheritedHull01 = 1f
@@ -4041,9 +4091,9 @@ internal static class Program
 
             var rt = new CombatRuntime();
             rt.Initialize(spec);
-            // 石头一挡主舰航线（0,0,0 → 0,0,200），一挡副舰编队偏置路径（x=30 那条）。
+            // Q7：护航舰不再独立避障，主舰避障时把编队包络算进去。
+            // 这里只放一块挡主舰航线的石头，验证主舰绕行后护航舰随槽位安全通过。
             rt.PlaceObstacle(0f, 0f, 100f, 8f);
-            rt.PlaceObstacle(30f, 0f, 140f, 6f);
 
             ShipSnapshot AvoidFlag()
             {
@@ -4069,7 +4119,6 @@ internal static class Program
             bool anyoneHit = false;
             bool arrived = false;
             bool escSettled = false;
-            bool flagHitSeen = false, escHitSeen = false;
             // 一条循环跑到底：副舰的绕行往往发生在主舰到达之后，
             // 距离与血量追踪必须覆盖到副舰真正回到编队保持点为止。
             // 注意收敛判据必须在主舰到达**之后**核对——副舰出生点就是初始编队点，
@@ -4080,19 +4129,19 @@ internal static class Program
                 var snap = rt.ReadSnapshot();
                 var flag = AvoidFlag();
                 var esc = AvoidEsc();
-                if (snap.Obstacles != null && snap.Obstacles.Length >= 2)
+                if (snap.Obstacles != null && snap.Obstacles.Length >= 1)
                 {
                     float d1 = Dist(flag, snap.Obstacles[0]) - snap.Obstacles[0].RadiusKm - 0.30f;
-                    float d2 = Dist(esc, snap.Obstacles[1]) - snap.Obstacles[1].RadiusKm - 0.30f;
+                    float d2 = Dist(esc, snap.Obstacles[0]) - snap.Obstacles[0].RadiusKm - 0.30f;
                     if (d1 < minFlagRock) minFlagRock = d1;
                     if (d2 < minEscRock) minEscRock = d2;
                 }
                 float flagHp = flag.Health01, escHp = esc.Health01;
                 if (flagHp < 1f || escHp < 1f) anyoneHit = true;
                 if (flag.NavEndReason == NavEndReason.Arrived) arrived = true;
-                // 主舰已到 (0,0,200) → 编队点固定为 (30,0,200)；副舰须真正回到那里并进入保持。
-                float escErrFinal = (float)Math.Sqrt(
-                    Math.Pow(esc.X - 30f, 2) + Math.Pow(esc.Z - 200f, 2));
+                Vec3 expectedHold = new Vec3(flag.X, flag.Y, flag.Z) +
+                    Quat.FromEulerDeg(flag.Yaw, flag.Pitch, flag.Roll).Rotate(new Vec3(5f, 0f, 0f));
+                float escErrFinal = Vec3.Distance(new Vec3(esc.X, esc.Y, esc.Z), expectedHold);
                 if (arrived && escErrFinal <= 3f && esc.NavStage == NavStage.Arrived)
                     escSettled = true;
             }
@@ -4113,10 +4162,12 @@ internal static class Program
             // 副舰绕行结束后恢复编队保持。主舰已停在 (0,0,200)，hold 点 = (30,0,200)。
             var flagEnd = AvoidFlag();
             var escEnd = AvoidEsc();
-            float escHoldErr = (float)Math.Sqrt(
-                Math.Pow(escEnd.X - (flagEnd.X + 30f), 2) + Math.Pow(escEnd.Z - flagEnd.Z, 2));
+            Vec3 finalHold = new Vec3(flagEnd.X, flagEnd.Y, flagEnd.Z) +
+                Quat.FromEulerDeg(flagEnd.Yaw, flagEnd.Pitch, flagEnd.Roll).Rotate(new Vec3(5f, 0f, 0f));
+            float escHoldErr = Vec3.Distance(new Vec3(escEnd.X, escEnd.Y, escEnd.Z), finalHold);
             Check("副舰绕行后恢复编队保持", escSettled && escHoldErr <= 3f,
-                "settled=" + escSettled + " err=" + escHoldErr.ToString("0.0") + " km");
+                "settled=" + escSettled + " err=" + escHoldErr.ToString("0.0") + " km stage=" + escEnd.NavStage +
+                " blocked=" + escEnd.NavBlocked + " flagV=" + flagEnd.Speed + " escV=" + escEnd.Speed);
         }
 
         // —— 导航受阻反馈：目标贴石/在石内时，减速等待并置 Blocked，全程不穿入 ——
@@ -4194,7 +4245,7 @@ internal static class Program
                         if (ship.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) flagships++;
                         else escorts++;
                     }
-                complete &= flagships == 1 && escorts == 1;
+                complete &= flagships == 1 && escorts == 5;
             }
             Check("Unity 演示四队均有主舰和副舰", complete);
             var fleet = new StarPawn.Fleet.Domain.FakeFleetService(true);
@@ -4295,7 +4346,481 @@ internal static class Program
                 (bool)priorityArgs[5]);
         }
 
-        Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
-        Environment.Exit(_failed == 0 ? 0 : 1);
+    }
+
+    // === 8. 舰队排布、表现层尺寸/动画、护航距离与运动学护航舰 ===
+    private static void TestFleetAndEscort()
+    {
+        // 护航数量与紧凑环形部署，以及瞄准镜的真实投影倍率。
+        {
+            // 0 号分队走 Fleet 分组排布（主舰共动坐标系）；其余分队仍按原等角环兜底。
+            foreach (int count in new[] { 3, 5, 8 })
+            {
+                var facade = GameBootstrap.Create(demoSquads: true, escortCount: count);
+                facade.LaunchBattle(new[] { new EntityId("enemy.ring") });
+                var ships = facade.ReadBattleSnapshot().Ships;
+                var expected = new StarPawn.Fleet.Domain.FakeFleetService(true, count).Read().Fleet;
+                var expectedOffsets = expected.ComputeEscortOffsets();
+                bool formation = true;
+                for (int squad = 0; squad < 4; squad++)
+                {
+                    ShipSnapshot flag = null;
+                    var offsets = new List<Vec3>();
+                    foreach (var ship in ships)
+                        if (ship.IsAlly && ship.SquadIndex == squad &&
+                            ship.Role == StarPawn.Combat.Contracts.SquadRole.Flagship) flag = ship;
+                    foreach (var ship in ships)
+                        if (ship.IsAlly && ship.SquadIndex == squad &&
+                            ship.Role == StarPawn.Combat.Contracts.SquadRole.Escort)
+                            offsets.Add(new Vec3(ship.X - flag.X, ship.Y - flag.Y, ship.Z - flag.Z));
+                    formation &= offsets.Count == count;
+                    Vec3 centerXY = Vec3.Zero;
+                    foreach (var offset in offsets)
+                    {
+                        formation &= Math.Abs((float)Math.Sqrt(offset.X * offset.X + offset.Y * offset.Y) - 5f) < 1e-3f;
+                        centerXY += offset;
+                    }
+                    formation &= Math.Abs(centerXY.X) < 1e-3f && Math.Abs(centerXY.Y) < 1e-3f;
+                    if (squad == 0)
+                    {
+                        for (int i = 0; i < offsets.Count; i++)
+                            formation &= Vec3.Distance(offsets[i],
+                                new Vec3(expectedOffsets[i].X, expectedOffsets[i].Y, expectedOffsets[i].Z)) < 1e-3f;
+                    }
+                    else
+                    {
+                        foreach (var offset in offsets) formation &= Math.Abs(offset.Z) < 1e-3f;
+                    }
+                }
+                Check("护航数量和分组站位 " + count, formation);
+            }
+            bool invalidCount = false;
+            try { new StarPawn.Fleet.Domain.FakeFleetService(true, 16); }
+            catch (ArgumentOutOfRangeException) { invalidCount = true; }
+            Check("护航数量配置拒绝超过 15 艘", invalidCount);
+            bool opticalZoom = true;
+            foreach (float zoom in new[] { 5f, 10f, 20f })
+            {
+                float fov = StarPawn.Presentation.BattleSceneController.ScopeFieldOfView(zoom);
+                double actual = Math.Tan(Math.PI / 6.0) / Math.Tan(fov * Math.PI / 360.0);
+                opticalZoom &= Math.Abs(actual - zoom) < 1e-4;
+            }
+            Check("瞄准镜投影倍率为真实 5 至 20 倍", opticalZoom);
+        }
+
+        {
+            ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var stats);
+            var world = new CombatWorld { Spec = new BattleStartSpec { FixedStep = 1f / 30f } };
+            var flag = new CombatShip { Id = new EntityId("ring.axis.flag"), IsAlly = true,
+                Role = StarPawn.Combat.Contracts.SquadRole.Flagship, Stats = stats, Hull = stats.MaxHull,
+                Attitude = Quat.FromEulerDeg(45f, 0f, 0f) };
+            var escort = new CombatShip { Id = new EntityId("ring.axis.escort"), IsAlly = true,
+                Role = StarPawn.Combat.Contracts.SquadRole.Escort, Stats = stats, Hull = stats.MaxHull,
+                Pos = flag.Attitude.Rotate(new Vec3(4.5f, 0f, 0f)), Attitude = Quat.Identity };
+            world.Ships.Add(flag); world.Ships.Add(escort);
+            NavigationSystem.CaptureFormation(world);
+            Check("编队槽位按主舰局部坐标捕获", Vec3.Distance(escort.NavFormationOffsetKm,
+                new Vec3(4.5f, 0f, 0f)) < 1e-4f);
+            flag.Attitude = Quat.FromEulerDeg(90f, 20f, 30f);
+            NavigationSystem.Step(world, world.Dt);
+            Vec3 desired = escort.NavTargetKm - flag.Pos;
+            Check("主舰转向滚转后护航目标仍垂直推力轴", Math.Abs(Vec3.Dot(desired, flag.Forward)) < 1e-4f &&
+                Vec3.Distance(desired, flag.Attitude.Rotate(new Vec3(4.5f, 0f, 0f))) < 1e-4f);
+
+            var pick = typeof(StarPawn.Presentation.BattleInputController).GetMethod("PickShipAtReticle",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var friendly = new ShipSnapshot { ShipId = new EntityId("reticle.escort"), IsAlive = true,
+                IsAlly = true, Z = 10f };
+            var enemy = new ShipSnapshot { ShipId = new EntityId("reticle.enemy"), IsAlive = true, Z = 100f };
+            var snap = new BattleSnapshot { Ships = new[] { friendly, enemy } };
+            var chosen = (ShipSnapshot)pick.Invoke(null, new object[] { new UnityEngine.Camera(), snap });
+            Check("准星越过近处护航舰选择敌舰", chosen == enemy);
+            snap.Ships = new[] { friendly };
+            Check("仅有友军时准星不吸附舰体", pick.Invoke(null, new object[] { new UnityEngine.Camera(), snap }) == null);
+            var controller = new StarPawn.Presentation.BattleSceneController();
+            var fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var hiddenShips = (List<StarPawn.Presentation.ShipView>)typeof(StarPawn.Presentation.BattleSceneController)
+                .GetField("_hiddenShips", fields).GetValue(controller);
+            var ownView = new StarPawn.Presentation.ShipView();
+            var escortView = new StarPawn.Presentation.ShipView();
+            ownView.SetScopeHidden(true); escortView.SetScopeHidden(true);
+            hiddenShips.Add(ownView); hiddenShips.Add(escortView);
+            typeof(StarPawn.Presentation.BattleSceneController).GetMethod("RestoreScopeShip", fields).Invoke(controller, null);
+            var hiddenFlag = typeof(StarPawn.Presentation.ShipView).GetField("_scopeHidden", fields);
+            Check("退出瞄准镜恢复主舰和护航模型的隐藏状态", hiddenShips.Count == 0 &&
+                !(bool)hiddenFlag.GetValue(ownView) && !(bool)hiddenFlag.GetValue(escortView));
+        }
+
+        // 真实舰船参数、紧凑编队和手动操舵入口：无需导航命令也必须持续跟随。
+        {
+            var facade = GameBootstrap.Create(demoSquads: true, escortCount: 5);
+            var spec = facade.LaunchBattle(new[] { new EntityId("enemy.manual.follow") });
+            spec.BattlefieldLayout = "empty_space";
+            spec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 50000f, 180f, 0f, 0f);
+            spec.Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = 1000f };
+            var runtime = new CombatRuntime();
+            runtime.Initialize(spec);
+            var initial = runtime.ReadSnapshot();
+            var slots = new Dictionary<EntityId, Vec3>();
+            var initialFlag = initial.Ships[0];
+            foreach (var ship in initial.Ships)
+                if (ship.IsAlly && ship.SquadIndex == 0 && ship.Role == StarPawn.Combat.Contracts.SquadRole.Escort)
+                    slots[ship.ShipId] = new Vec3(ship.X - initialFlag.X, ship.Y - initialFlag.Y, ship.Z - initialFlag.Z);
+            bool earlyFollowing = true;
+            for (int tick = 0; tick < 2400; tick++)
+            {
+                runtime.Submit(new HelmCommand { ShipId = initialFlag.ShipId,
+                    Thrust = tick < 600 ? 1f : 0f, Yaw = tick >= 600 && tick < 900 ? 0.2f : 0f });
+                runtime.Step();
+                if (tick == 29)
+                    foreach (var ship in runtime.ReadSnapshot().Ships)
+                        if (slots.ContainsKey(ship.ShipId)) earlyFollowing &= ship.Vz > 0.05f;
+            }
+            var final = runtime.ReadSnapshot();
+            ShipSnapshot flag = null;
+            foreach (var ship in final.Ships) if (ship.ShipId == initialFlag.ShipId) flag = ship;
+            float maxError = 0f, maxRelativeSpeed = 0f;
+            foreach (var ship in final.Ships)
+            {
+                if (!slots.TryGetValue(ship.ShipId, out Vec3 localSlot)) continue;
+                Vec3 expected = new Vec3(flag.X, flag.Y, flag.Z) +
+                    Quat.FromEulerDeg(flag.Yaw, flag.Pitch, flag.Roll).Rotate(localSlot);
+                maxError = Math.Max(maxError, Vec3.Distance(new Vec3(ship.X, ship.Y, ship.Z), expected));
+                maxRelativeSpeed = Math.Max(maxRelativeSpeed, Vec3.Distance(new Vec3(ship.Vx, ship.Vy, ship.Vz),
+                    new Vec3(flag.Vx, flag.Vy, flag.Vz)));
+            }
+            Check("手动起步一秒内护航舰开始跟随", earlyFollowing);
+            Check("手动加速转向后五艘护航舰持续跟随", maxError < 3f && maxRelativeSpeed < 0.4f,
+                "最大槽位误差=" + maxError + " 相对速度=" + maxRelativeSpeed);
+            Check("手动跟随不需要开启主舰导航", !flag.HasNavTarget);
+        }
+
+        // Fleet 数据类型：主舰 + 护航舰的整体，位置排布、击沉传播、副炮自动开火。
+        {
+            var e1 = new EntityId("fleet.test.esc.1");
+            var e2 = new EntityId("fleet.test.esc.2");
+            var e3 = new EntityId("fleet.test.esc.3");
+            var fleet = new FleetModel(new EntityId("fleet.test"), new EntityId("fleet.test.flag"),
+                new[] { e1, e2, e3 }, 4.5f, true);
+            Check("Fleet 记录主舰与护航舰数量", fleet.FlagshipId == new EntityId("fleet.test.flag") &&
+                fleet.EscortCount == 3 && fleet.IsActive && fleet.IsLaunchable);
+            var offsets = fleet.ComputeEscortOffsets();
+            bool evenlySpaced = offsets.Length == 3;
+            float sx = 0f, sy = 0f;
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                evenlySpaced &= Math.Abs((float)Math.Sqrt(offsets[i].X * offsets[i].X + offsets[i].Y * offsets[i].Y) - 4.5f) < 1e-4f;
+                evenlySpaced &= Math.Abs(offsets[i].Z) < 1e-6f;
+                sx += offsets[i].X; sy += offsets[i].Y;
+            }
+            Check("Fleet 按数量等角排布护航舰且都在推力轴横截面", evenlySpaced &&
+                Math.Abs(sx) < 1e-4f && Math.Abs(sy) < 1e-4f);
+            FleetSlotOffset single;
+            Check("Fleet 可按护航舰 ID 取槽位并识别非护航舰",
+                fleet.TryGetEscortOffset(e2, out single) && !fleet.TryGetEscortOffset(new EntityId("fleet.test.other"), out _));
+
+            var ids15 = new List<EntityId>();
+            for (int i = 0; i < 15; i++) ids15.Add(new EntityId("fleet.group." + i));
+            var big = new FleetModel(new EntityId("fleet.groups"), new EntityId("fleet.groups.flag"), ids15);
+            var sizes15 = big.ComputeEscortGroupSizes();
+            Check("15 艘分成 5+5+5 三组", sizes15.Length == 3 &&
+                sizes15[0] == 5 && sizes15[1] == 5 && sizes15[2] == 5);
+            var offs15 = big.ComputeEscortOffsets();
+            bool stations15 = true;
+            for (int i = 0; i < 15; i++)
+            {
+                float expectedZ = -2.025f + (i / 5) * 2.025f;
+                stations15 &= Math.Abs(offs15[i].Z - expectedZ) < 1e-4f;
+                stations15 &= Math.Abs((float)Math.Sqrt(offs15[i].X * offs15[i].X + offs15[i].Y * offs15[i].Y) - 5f) < 1e-4f;
+            }
+            Check("三组落在主舰主轴 1/4、1/2、3/4 处且组内成环", stations15);
+            var six = new FleetModel(new EntityId("fleet.six"), new EntityId("fleet.six.flag"), ids15.GetRange(0, 6));
+            var sizes6 = six.ComputeEscortGroupSizes();
+            var offs6 = six.ComputeEscortOffsets();
+            Check("6 艘分成 3+3 两组", sizes6.Length == 2 && sizes6[0] == 3 && sizes6[1] == 3 &&
+                Math.Abs(offs6[0].Z + 1.35f) < 1e-4f && Math.Abs(offs6[3].Z - 1.35f) < 1e-4f);
+            var seven = new FleetModel(new EntityId("fleet.seven"), new EntityId("fleet.seven.flag"), ids15.GetRange(0, 7));
+            var sizes7 = seven.ComputeEscortGroupSizes();
+            Check("7 艘分成 4+3 两组（规模降序）", sizes7.Length == 2 && sizes7[0] == 4 && sizes7[1] == 3);
+            var one = new FleetModel(new EntityId("fleet.one"), new EntityId("fleet.one.flag"), ids15.GetRange(0, 1));
+            var two = new FleetModel(new EntityId("fleet.two"), new EntityId("fleet.two.flag"), ids15.GetRange(0, 2));
+            var off1 = one.ComputeEscortOffsets();
+            var off2 = two.ComputeEscortOffsets();
+            Check("1 艘在正后方、2 艘在左右两侧",
+                Math.Abs(off1[0].X) < 1e-6f && Math.Abs(off1[0].Y) < 1e-6f && Math.Abs(off1[0].Z + 5f) < 1e-6f &&
+                Math.Abs(off2[0].X + 5f) < 1e-6f && Math.Abs(off2[1].X - 5f) < 1e-6f &&
+                Math.Abs(off2[0].Z) < 1e-6f && Math.Abs(off2[1].Z) < 1e-6f);
+            var tooMany = new List<EntityId>(ids15) { new EntityId("fleet.extra") };
+            bool maxRejected = false;
+            try { new FleetModel(new EntityId("fleet.too-many"), new EntityId("fleet.too-many.flag"), tooMany); }
+            catch (ArgumentOutOfRangeException) { maxRejected = true; }
+            Check("护航舰数量超过 15 被拒绝", maxRejected);
+
+            // 局部优先调度：不空组只动组内；空组才整组搬家。
+            var planFleet = new FleetModel(new EntityId("fleet.plan"), new EntityId("fleet.plan.flag"), ids15);
+            var group1Ids = planFleet.Groups[0].MemberIds();
+            var group2Ids = planFleet.Groups[1].MemberIds();
+            var group3Ids = planFleet.Groups[2].MemberIds();
+            var removedPlan = planFleet.RemoveEscort(group2Ids[0]);
+            bool intraOnly = removedPlan.Success &&
+                Array.TrueForAll(removedPlan.Moves, m => m.Kind == EscortMoveKind.IntraGroup && m.GroupIndex == 2);
+            foreach (var id in group1Ids)
+            {
+                FleetSlotOffset now;
+                FleetSlotOffset was;
+                planFleet.TryGetEscortOffset(id, out now);
+                big.TryGetEscortOffset(id, out was);
+                intraOnly &= Math.Abs(now.X - was.X) < 1e-5f && Math.Abs(now.Y - was.Y) < 1e-5f &&
+                    Math.Abs(now.Z - was.Z) < 1e-5f;
+            }
+            foreach (var id in group3Ids)
+            {
+                FleetSlotOffset now;
+                FleetSlotOffset was;
+                planFleet.TryGetEscortOffset(id, out now);
+                big.TryGetEscortOffset(id, out was);
+                intraOnly &= Math.Abs(now.X - was.X) < 1e-5f && Math.Abs(now.Y - was.Y) < 1e-5f &&
+                    Math.Abs(now.Z - was.Z) < 1e-5f;
+            }
+            Check("未空组只触发组内调度、其它组不动", intraOnly && removedPlan.Moves.Length <= 4);
+            Check("组内重新均分保留至少一艘原角度", removedPlan.Moves.Length <= 3);
+            Check("组内减员后组身份与纵向站位不变", planFleet.Groups.Count == 3 &&
+                planFleet.Groups[1].Index == 2 && Math.Abs(planFleet.Groups[1].StationZ) < 1e-5f &&
+                planFleet.Groups[0].Count == 5 && planFleet.Groups[1].Count == 4 && planFleet.Groups[2].Count == 5);
+
+            EscortReassignment relocation = null;
+            foreach (var id in group1Ids) relocation = planFleet.RemoveEscort(id);
+            bool wholeGroupMove = relocation.Success && relocation.Moves.Length == 9 &&
+                Array.TrueForAll(relocation.Moves, m => m.Kind == EscortMoveKind.GroupRelocation);
+            foreach (var move in relocation.Moves)
+                wholeGroupMove &= Math.Abs(move.To.Z) < 1.36f && Math.Abs(move.To.Z) > 1.34f;
+            Check("组被打空后剩余组整体搬到新站位", wholeGroupMove);
+            Check("空组移除后组身份保持且只剩两组", planFleet.Groups.Count == 2 &&
+                planFleet.Groups[0].Index == 2 && planFleet.Groups[1].Index == 3);
+            Check("护航舰自动开火默认开启且只认在册护航舰", fleet.ShouldEscortAutoFire(e1) &&
+                !fleet.ShouldEscortAutoFire(new EntityId("fleet.test.other")));
+
+            var removed = fleet.RemoveEscort(e1);
+            Check("护航舰被摧毁后舰队数量减少且槽位重排", removed.Success && fleet.EscortCount == 2 &&
+                !fleet.ShouldEscortAutoFire(e1) && fleet.ComputeEscortOffsets().Length == 2);
+            Check("移除不存在的护航舰返回错误码", !fleet.RemoveEscort(e1).Success &&
+                fleet.RemoveEscort(e1).Error.Code == "ESCORT_NOT_FOUND");
+            fleet.DestroyFlagship();
+            Check("主舰被摧毁终结整支舰队", !fleet.IsActive && !fleet.IsLaunchable &&
+                !fleet.ShouldEscortAutoFire(e2) && !fleet.ShouldEscortAutoFire(e3));
+
+            var service = new StarPawn.Fleet.Domain.FakeFleetService(demoSquads: true, escortCount: 5);
+            var read = service.Read();
+            Check("舰队服务向快照暴露 Fleet", read.Fleet != null &&
+                read.Fleet.FlagshipId == new EntityId("ship.flag.001") && read.Fleet.EscortCount == 5);
+            service.ApplyBattleDamage(new[]
+            {
+                new ShipDamageReport { ShipId = new EntityId("ship.esc.ring.0.1"), IsLost = true, HullAfter01 = 0f }
+            });
+            Check("战后回写护航舰损失会更新舰队数量", service.Read().Fleet.EscortCount == 4);
+            service.SetEscortAutoFire(false);
+            Check("舰队服务可关闭护航舰自动开火", !service.Read().Fleet.EscortAutoFireEnabled);
+            var checkpoint = service.CaptureState();
+            service.ApplyBattleDamage(new[]
+            {
+                new ShipDamageReport { ShipId = new EntityId("ship.flag.001"), IsLost = true, HullAfter01 = 0f }
+            });
+            Check("主舰损失使舰队失效", !service.Read().Fleet.IsActive);
+            service.RestoreState(checkpoint);
+            Check("检查点回滚恢复舰队有效状态", service.Read().Fleet.IsActive);
+
+            StarPawn.Combat.Content.ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var fleetStats);
+            var autoWorld = new CombatWorld { Spec = new BattleStartSpec { FixedStep = 1f / 30f } };
+            var autoEscort = new CombatShip { Id = new EntityId("fleet.auto.escort"), IsAlly = true,
+                Role = CombatSquadRole.Escort, AutoFire = true, Stats = fleetStats,
+                Hull = fleetStats.MaxHull, Pos = Vec3.Zero };
+            var autoEnemy = new CombatShip { Id = new EntityId("fleet.auto.enemy"), IsAlly = false,
+                Stats = fleetStats, Hull = fleetStats.MaxHull, Pos = new Vec3(100f, 0f, 0f) };
+            autoWorld.Ships.Add(autoEscort); autoWorld.Ships.Add(autoEnemy);
+            EscortAutoFireSystem.Step(autoWorld);
+            Check("护航舰自动开火产出瞄准与开火请求", autoEscort.HasAim && autoEscort.FireRequested);
+            autoEscort.FireRequested = false;
+            autoEscort.Hull = 0f;
+            EscortAutoFireSystem.Step(autoWorld);
+            Check("护航舰被击沉后不再自动开火", !autoEscort.FireRequested);
+            var flagWorld = new CombatWorld { Spec = new BattleStartSpec { FixedStep = 1f / 30f } };
+            var flagAuto = new CombatShip { Id = new EntityId("fleet.auto.flag"), IsAlly = true,
+                Role = CombatSquadRole.Flagship, AutoFire = true, Stats = fleetStats,
+                Hull = fleetStats.MaxHull, Pos = Vec3.Zero };
+            flagWorld.Ships.Add(flagAuto); flagWorld.Ships.Add(autoEnemy);
+            EscortAutoFireSystem.Step(flagWorld);
+            Check("主舰永远不自动开火", !flagAuto.FireRequested);
+        }
+
+        // 主舰细长长方体 + 护航舰换位过渡动画 + 战斗侧槽位命令。
+        {
+            Check("主舰灰盒是 1.8×1.6×8.1 细长长方体，护航舰为 1/5",
+                Math.Abs(StarPawn.Presentation.ShipView.FlagshipBodyScale.x - 1.8f) < 1e-5f &&
+                Math.Abs(StarPawn.Presentation.ShipView.FlagshipBodyScale.y - 1.6f) < 1e-5f &&
+                Math.Abs(StarPawn.Presentation.ShipView.FlagshipBodyScale.z - 8.1f) < 1e-5f &&
+                Math.Abs(StarPawn.Presentation.ShipView.EscortBodyScale.z - 8.1f * 0.2f) < 1e-5f);
+
+            var cameraController = new StarPawn.Presentation.BattleSceneController();
+            var camField = typeof(StarPawn.Presentation.BattleSceneController).GetField("_camDistance",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Check("战斗相机默认视距缩到 14 km", Math.Abs((float)camField.GetValue(cameraController) - 14f) < 1e-5f);
+
+            var view = new StarPawn.Presentation.ShipView();
+            view.BeginSlotTransition(new FleetSlotOffset(4.5f, 0f, 0f),
+                new FleetSlotOffset(0f, 4.5f, 0.5f), 2.5f);
+            var p0 = view.SampleSlotPath(0f);
+            var p25 = view.SampleSlotPath(0.25f);
+            var p1 = view.SampleSlotPath(1f);
+            Check("换位过渡已启动且首尾对齐起止槽位", view.HasSlotTransition &&
+                Math.Abs(p0.x - 4.5f) < 1e-4f && Math.Abs(p1.y - 4.5f) < 1e-4f &&
+                Math.Abs(p1.z - 0.5f) < 1e-4f);
+            Check("换位过渡是直线平移、无外扩折返", p25.x < p0.x && p25.x > p1.x &&
+                p25.y > p0.y && p25.y < p1.y && p25.z > p0.z && p25.z < p1.z &&
+                Math.Abs(p25.x - 3.375f) < 1e-4f && Math.Abs(p25.y - 1.125f) < 1e-4f);
+            float transitionSeconds = StarPawn.Presentation.ShipView.TransitionSecondsFor(
+                new FleetSlotOffset(4.5f, 0f, 0f), new FleetSlotOffset(0f, 4.5f, 0.5f));
+            Check("换位时长按距离与固定速度计算并限幅", transitionSeconds > 0.3f && transitionSeconds < 2.5f &&
+                transitionSeconds > 1.0f && transitionSeconds < 1.1f);
+
+            StarPawn.Combat.Content.ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var slotStats);
+            var slotSpec = new BattleStartSpec
+            {
+                BattleId = new EntityId("battle.slot"),
+                FixedStep = 1f / 30f,
+                RandomSeed = 1,
+                BattlefieldRadiusKm = 3500f,
+                Allies = new[]
+                {
+                    new FleetEntry
+                    {
+                        ShipId = new EntityId("fleet.slot.escort"), DefinitionId = new ContentId("ship.g_cruiser"),
+                        Role = CombatSquadRole.Escort, SquadIndex = 0, Stats = slotStats,
+                        InheritedHull01 = 1f, Spawn = new SpawnPoint(4.5f, 0f, 0f, 0f, 0f, 0f)
+                    }
+                },
+                Enemies = new FleetEntry[0],
+                Objective = new BattleObjective { Kind = "DestroyAll" }
+            };
+            var slotRuntime = new CombatRuntime();
+            slotRuntime.Initialize(slotSpec);
+            var accepted = slotRuntime.Submit(new EscortSlotCommand
+            {
+                ShipId = new EntityId("fleet.slot.escort"),
+                OffsetX = 0f, OffsetY = 4.5f, OffsetZ = 0.5f, TransitionSeconds = 2.5f
+            });
+            slotRuntime.Step();
+            var worldField = typeof(CombatRuntime).GetField("_w",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var slotWorld = (CombatWorld)worldField.GetValue(slotRuntime);
+            var slotOffset = slotWorld.Ships[0].NavFormationOffsetKm;
+            Check("EscortSlotCommand 写入编队保持槽位", accepted.Success &&
+                Math.Abs(slotOffset.X) < 1e-5f && Math.Abs(slotOffset.Y - 4.5f) < 1e-5f &&
+                Math.Abs(slotOffset.Z - 0.5f) < 1e-5f);
+        }
+
+        // 护航距离三档 + 战术地图光标锚点缩放。
+        {
+            var presets = FleetModel.EscortDistancePresets;
+            Check("护航距离档位为 2.5 / 5 / 12 km", presets.Length == 3 &&
+                Math.Abs(presets[0] - 2.5f) < 1e-5f && Math.Abs(presets[1] - 5f) < 1e-5f &&
+                Math.Abs(presets[2] - 12f) < 1e-5f);
+
+            var distanceIds = new List<EntityId>();
+            for (int i = 0; i < 5; i++) distanceIds.Add(new EntityId("fleet.distance.esc." + i));
+            var distanceFleet = new FleetModel(new EntityId("fleet.distance"),
+                new EntityId("fleet.distance.flag"), distanceIds);
+            var beforeStation = distanceFleet.Groups[0].StationZ;
+            var resized = distanceFleet.SetEscortDistance(2.5f);
+            bool resizedOk = resized.Success && resized.Moves.Length == 5 &&
+                Math.Abs(distanceFleet.EscortOrbitRadiusKm - 2.5f) < 1e-5f &&
+                Math.Abs(distanceFleet.Groups[0].StationZ - beforeStation) < 1e-6f;
+            foreach (var move in resized.Moves)
+            {
+                resizedOk &= move.Kind == EscortMoveKind.IntraGroup;
+                resizedOk &= Math.Abs((float)Math.Sqrt(move.To.X * move.To.X + move.To.Y * move.To.Y) - 2.5f) < 1e-4f;
+            }
+            Check("护航距离切换只缩放半径、不动组站位", resizedOk);
+            Check("非法护航距离被拒绝", !distanceFleet.SetEscortDistance(0f).Success);
+
+            var distanceFacade = GameBootstrap.Create();
+            distanceFacade.LaunchBattle(new[] { new EntityId("enemy.distance") });
+            var to12 = distanceFacade.CycleEscortDistance();
+            var to25 = distanceFacade.CycleEscortDistance();
+            var to5 = distanceFacade.CycleEscortDistance();
+            Check("C 键每按一次前进一档：默认 5 → 12 → 2.5 → 5", to12.Success && to25.Success && to5.Success &&
+                Math.Abs(to12.Moves[0].To.Z + 12f) < 1e-4f &&
+                Math.Abs(to25.Moves[0].To.Z + 2.5f) < 1e-4f &&
+                Math.Abs(to5.Moves[0].To.Z + 5f) < 1e-4f);
+
+            var anchored = StarPawn.Presentation.TacticalMapView.FocusForAnchor(
+                new UnityEngine.Vector3(1f, 0f, 2f),
+                new UnityEngine.Vector3(3f, 0f, 4f),
+                new UnityEngine.Vector3(2f, 0f, 3f));
+            Check("地图缩放锚点补偿保持光标下位置不变",
+                Math.Abs(anchored.x - 2f) < 1e-5f && Math.Abs(anchored.z - 3f) < 1e-5f);
+        }
+
+        // 护航舰：运动学跟随、无护盾厚血、零推进意图。
+        {
+            var escortFacade = GameBootstrap.Create(demoSquads: true, escortCount: 3);
+            var escortSpec = escortFacade.LaunchBattle(new[] { new EntityId("enemy.escort.profile") });
+            escortSpec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 50000f, 180f, 0f, 0f);
+            escortSpec.Objective = new BattleObjective { Kind = "Survive", TimeLimitSeconds = 600f };
+            var escortRuntime = new CombatRuntime();
+            escortRuntime.Initialize(escortSpec);
+            var escortWorldField = typeof(CombatRuntime).GetField("_w",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var escortWorld = (CombatWorld)escortWorldField.GetValue(escortRuntime);
+            CombatShip escortShip = null, flagshipShip = null;
+            foreach (var ship in escortWorld.Ships)
+            {
+                if (!ship.IsAlly) continue;
+                if (ship.Role == CombatSquadRole.Escort && escortShip == null) escortShip = ship;
+                if (ship.Role == CombatSquadRole.Flagship && flagshipShip == null) flagshipShip = ship;
+            }
+            StarPawn.Combat.Content.ShipCatalog.Builtin.TryGet("ship.d_destroyer", out var destroyerStats);
+            Check("护航舰走运动学跟随且不耗推进电", escortShip != null && escortShip.FormationKinematic &&
+                Math.Abs(escortShip.ThrustSetpoint) < 1e-6f);
+            Check("护航舰无护盾且结构加厚 2.5 倍", escortShip != null && !escortShip.HasShield &&
+                Math.Abs(escortShip.Stats.MaxHull - destroyerStats.MaxHull * ResolvedShipStats.EscortHullMultiplier) < 1e-4f);
+            var hit = DamageResolver.ResolveHit(escortWorld, escortShip, new EntityId("enemy.escort.profile"),
+                DamageChannel.Kinetic, 100f, Vec3.Forward);
+            Check("护航舰受击直接走装甲与结构", Math.Abs(hit.ShieldDr) < 1e-6f &&
+                Math.Abs(hit.Absorbed) < 1e-6f && hit.ToHull > 0f);
+
+            // 连续切档后位置严格贴合主舰槽位，不再画圈。用门面自己的仿真推进。
+            var initialSnap = escortFacade.ReadBattleSnapshot();
+            ShipSnapshot initialFlag = null;
+            foreach (var ship in initialSnap.Ships)
+                if (ship.IsAlly && ship.Role == CombatSquadRole.Flagship) { initialFlag = ship; break; }
+            var initialLocal = new Dictionary<EntityId, Vec3>();
+            foreach (var ship in initialSnap.Ships)
+                if (ship.IsAlly && ship.Role == CombatSquadRole.Escort)
+                {
+                    Vec3 offset = new Vec3(ship.X - initialFlag.X, ship.Y - initialFlag.Y, ship.Z - initialFlag.Z);
+                    initialLocal[ship.ShipId] = Quat.FromEulerDeg(initialFlag.Yaw, initialFlag.Pitch, initialFlag.Roll)
+                        .Conjugate.Rotate(offset);
+                }
+            for (int i = 0; i < 3; i++) escortFacade.CycleEscortDistance();
+            for (int tick = 0; tick < 300; tick++) escortFacade.StepBattle();
+            var followSnap = escortFacade.ReadBattleSnapshot();
+            ShipSnapshot followFlag = null;
+            foreach (var ship in followSnap.Ships)
+                if (ship.IsAlly && ship.Role == CombatSquadRole.Flagship) { followFlag = ship; break; }
+            float maxFollowError = 0f, maxRelativeSpeed = 0f;
+            foreach (var ship in followSnap.Ships)
+            {
+                if (!ship.IsAlly || ship.Role != CombatSquadRole.Escort) continue;
+                Vec3 expected = new Vec3(followFlag.X, followFlag.Y, followFlag.Z) +
+                    Quat.FromEulerDeg(followFlag.Yaw, followFlag.Pitch, followFlag.Roll).Rotate(initialLocal[ship.ShipId]);
+                maxFollowError = Math.Max(maxFollowError,
+                    Vec3.Distance(new Vec3(ship.X, ship.Y, ship.Z), expected));
+                maxRelativeSpeed = Math.Max(maxRelativeSpeed,
+                    Vec3.Distance(new Vec3(ship.Vx, ship.Vy, ship.Vz), new Vec3(followFlag.Vx, followFlag.Vy, followFlag.Vz)));
+            }
+            Check("连续切档后护航舰贴合槽位且速度同步", maxFollowError < 0.05f && maxRelativeSpeed < 0.5f,
+                "err=" + maxFollowError.ToString("0.000") + " relV=" + maxRelativeSpeed.ToString("0.000"));
+        }
+
     }
 }

@@ -4,7 +4,7 @@
 // float 在这个量级下精度足够；以后改比例尺只改 KmPerUnit 与相机参数，不碰 View 逻辑。
 //
 // 姿态不换算：快照的 Yaw/Pitch/Roll 与 Unity 的 Quaternion.Euler(pitch, yaw, roll) 同约定
-//（见 docs/architecture.md 第 2 节），直接透传。
+//（见 docs/工程与架构.md 第 3 节），直接透传。
 
 using UnityEngine;
 using StarPawn.Combat.Contracts;

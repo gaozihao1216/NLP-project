@@ -13,6 +13,9 @@ namespace StarPawn.Bootstrap
 {
     public class BattleDemoLauncher : MonoBehaviour
     {
+        // 在场景启动器 Inspector 中设置，每队 3–8 艘。
+        public int EscortCount = 5;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoStart()
         {
@@ -38,8 +41,9 @@ namespace StarPawn.Bootstrap
 
             // contentRoot 给了就必须全对：读不到/读错会抛 InvalidOperationException——
             // 这是既定决策（装配期不吞错误），别在这里 catch 成"悄悄用内置表"。
-            CampaignFacade facade = GameBootstrap.Create(true, contentRoot, demoSquads: true);
-            BattleSceneController.Launch(facade, () => GameBootstrap.Create(true, contentRoot, demoSquads: true));
+            int count = Mathf.Clamp(EscortCount, 3, 8);
+            CampaignFacade facade = GameBootstrap.Create(true, contentRoot, demoSquads: true, escortCount: count);
+            BattleSceneController.Launch(facade, () => GameBootstrap.Create(true, contentRoot, demoSquads: true, escortCount: count));
         }
 
         /// <summary>

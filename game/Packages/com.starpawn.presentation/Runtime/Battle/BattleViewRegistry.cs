@@ -8,7 +8,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 using StarPawn.Combat.Contracts;
+using StarPawn.Fleet.Contracts;
 using StarPawn.Foundation;
+using EntityId = StarPawn.Foundation.EntityId;
+using SquadRole = StarPawn.Combat.Contracts.SquadRole;
 
 namespace StarPawn.Presentation
 {
@@ -30,6 +33,15 @@ namespace StarPawn.Presentation
 
             HashSet<EntityId> aliveProjectiles = new HashSet<EntityId>();
 
+            ShipSnapshot flagship = null;
+            if (snap.Ships != null)
+                for (int i = 0; i < snap.Ships.Length; i++)
+                {
+                    ShipSnapshot candidate = snap.Ships[i];
+                    if (candidate.IsAlly && candidate.IsAlive && candidate.Role == SquadRole.Flagship)
+                    { flagship = candidate; break; }
+                }
+
             if (snap.Ships != null)
             {
                 for (int i = 0; i < snap.Ships.Length; i++)
@@ -37,7 +49,7 @@ namespace StarPawn.Presentation
                     ShipSnapshot s = snap.Ships[i];
                     _lastShips[s.ShipId] = s;
                     ShipView view = GetOrCreateShip(s);
-                    view.Sync(s);
+                    view.Sync(s, flagship);
                 }
             }
 
@@ -88,6 +100,24 @@ namespace StarPawn.Presentation
                         _obstacles.Add(o.ObstacleId, view);
                     }
                     view.Sync(o);
+                }
+            }
+        }
+
+        /// <summary>消费应用层的换位计划，给受影响的护航舰播放三阶段过渡动画。</summary>
+        public void HandleEscortReassignments(EscortReassignment[] plans)
+        {
+            if (plans == null) return;
+            for (int i = 0; i < plans.Length; i++)
+            {
+                if (plans[i] == null || !plans[i].Success) continue;
+                var moves = plans[i].Moves;
+                for (int j = 0; j < moves.Length; j++)
+                {
+                    ShipView view;
+                    if (_ships.TryGetValue(moves[j].EscortId, out view))
+                        view.BeginSlotTransition(moves[j].From, moves[j].To,
+                            ShipView.TransitionSecondsFor(moves[j].From, moves[j].To));
                 }
             }
         }

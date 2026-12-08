@@ -47,6 +47,9 @@ namespace StarPawn.Combat.Domain
 
         private static CombatShip MakeShip(FleetEntry e, bool ally)
         {
+            bool playerEscort = ally && e.Role == SquadRole.Escort;
+            // 护航舰是副炮平台：结构加厚、不走护盾层；机动改为运动学跟随，推进不耗电。
+            var stats = playerEscort ? e.Stats.ForEscortHull() : e.Stats;
             var s = new CombatShip
             {
                 Id = e.ShipId,
@@ -54,18 +57,21 @@ namespace StarPawn.Combat.Domain
                 IsAlly = ally,
                 Role = e.Role,
                 SquadIndex = e.SquadIndex,
-                Stats = e.Stats,
+                AutoFire = e.AutoFire,
+                Stats = stats,
                 Pos = new Vec3(e.Spawn.X, e.Spawn.Y, e.Spawn.Z),
                 Attitude = Quat.FromEulerDeg(e.Spawn.Yaw, e.Spawn.Pitch, e.Spawn.Roll),
                 // 战损继承就在这里落地：上一场的完整度直接决定本场初始血量。
-                Hull = e.Stats.MaxHull * e.InheritedHull01,
+                Hull = stats.MaxHull * e.InheritedHull01,
                 // 缓冲池开局是满的：护盾的「厚度」来自三面 DR，池只负责吸收饱和。
-                ShieldBuffer = e.Stats.Overload.BufferCapacity,
+                ShieldBuffer = stats.Overload.BufferCapacity,
                 // 能源每舰一份，全舰记账：护航舰与敌舰同样扣电、同样会熄火。
                 // 曾经为省算力只模拟主舰，但那样敌舰永远满推，压制结论不可信（T06）。
                 Power = PowerAllocation.Balanced,
-                Energy = e.Stats.Power.Capacity,
-                LockedTargetId = default(EntityId)
+                Energy = stats.Power.Capacity,
+                LockedTargetId = default(EntityId),
+                FormationKinematic = playerEscort,
+                HasShield = !playerEscort
             };
             // 炮座状态（装填计时 + 逐座瞄准）由 ResetTurrets 按属性里的炮座表建；开局全部已装填。
             s.ResetTurrets();
@@ -125,6 +131,16 @@ namespace StarPawn.Combat.Domain
             {
                 if (_w.FindShip(command.ShipId) == null)
                     return CommandResult.Fail("NO_SUCH_SHIP", "没有该舰: " + command.ShipId);
+            }
+            else if (command is EscortSlotCommand slotCmd)
+            {
+                var ship = _w.FindShip(slotCmd.ShipId);
+                if (ship == null) return CommandResult.Fail("NO_SUCH_SHIP", "没有该舰: " + slotCmd.ShipId);
+                if (!ship.IsAlive) return CommandResult.Fail("SHIP_DEAD", "舰船已被击沉: " + slotCmd.ShipId);
+                if (float.IsNaN(slotCmd.OffsetX) || float.IsInfinity(slotCmd.OffsetX) ||
+                    float.IsNaN(slotCmd.OffsetY) || float.IsInfinity(slotCmd.OffsetY) ||
+                    float.IsNaN(slotCmd.OffsetZ) || float.IsInfinity(slotCmd.OffsetZ))
+                    return CommandResult.Fail("BAD_SLOT_OFFSET", "护航舰槽位坐标必须是有限值");
             }
             else if (command is AssistCommand assist)
             {
@@ -224,6 +240,9 @@ namespace StarPawn.Combat.Domain
             //     对所有控制来源一视同仁：手动操舵、敌舰 AI、导航避让失败撞同样的墙。
             AsteroidCollisionSystem.Step(_w);
             TargetingSystem.Step(_w);
+            // 护航舰副炮：只写瞄准与开火请求，和玩家走同一条开火通道；
+            // 不转船、不改推力，位置仍由 NavigationSystem 的编队保持决定。
+            EscortAutoFireSystem.Step(_w);
             WeaponSystem.Step(_w, dt);
             ProjectileSystem.Step(_w, dt);
             DamageSystem.Step(_w, dt);
@@ -322,6 +341,16 @@ namespace StarPawn.Combat.Domain
                 else if (cmd is FireCommand)
                 {
                     ship.FireRequested = true;
+                }
+                else if (cmd is EscortSlotCommand slot)
+                {
+                    // 编队保持每 tick 都从这个局部偏移算世界目标点，不需要额外状态机。
+                    ship.NavFormationOffsetKm = new Vec3(slot.OffsetX, slot.OffsetY, slot.OffsetZ);
+                    // 切档/换位时清掉上一次避障与到达状态，避免旧状态把新槽位绕开。
+                    ship.NavAvoidActive = false;
+                    ship.NavBlocked = false;
+                    ship.NavAvoidObstacleId = default(EntityId);
+                    ship.NavStage = NavStage.Arrived;
                 }
                 else if (cmd is PowerAllocationCommand power)
                 {

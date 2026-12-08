@@ -8,10 +8,12 @@
 // Presentation 不引用 Bootstrap（Bootstrap 已反向引用本包，再引会成环）。
 
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using StarPawn.Application;
 using StarPawn.Combat.Contracts;
 using StarPawn.Foundation;
+using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
 {
@@ -33,12 +35,17 @@ namespace StarPawn.Presentation
         private TacticalMapView _map;
         public bool MapOpen { get; private set; }
 
-        private float _camDistance = 24f;
+        private const float DefaultCameraDistance = 14f;
+        private const float MinCameraDistance = 6f;
+        private const float MaxCameraDistance = 120f;
+        private float _camDistance = DefaultCameraDistance;
         private float _viewYaw;
         private float _viewPitch;
         private bool _waitingForFireRelease;
         private bool _scopeActive;
-        private ShipView _hiddenShip;
+        public float ScopeMagnification { get; private set; } = 5f;
+        public bool IsScoped => _scopeActive;
+        private readonly List<ShipView> _hiddenShips = new List<ShipView>();
 
         public bool ControlsActive => Cursor.lockState == CursorLockMode.Locked &&
             !MapOpen && !ResultShown && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyDown(KeyCode.M);
@@ -136,6 +143,7 @@ namespace StarPawn.Presentation
             _map.ResetFor(Snapshot);
             ResetViewToShip();
             MainCamera.fieldOfView = 60f;
+            ScopeMagnification = 5f;
             CapturePointer();
         }
 
@@ -150,6 +158,7 @@ namespace StarPawn.Presentation
 
             Snapshot = _facade.ReadBattleSnapshot();
             _registry.HandleEvents(_facade.DrainBattleEvents());
+            _registry.HandleEscortReassignments(_facade.DrainEscortReassignments());
         }
 
         private void Update()
@@ -210,11 +219,18 @@ namespace StarPawn.Presentation
             else if (captureOnClose && !ResultShown) CapturePointer();
         }
 
+        public static float ScopeFieldOfView(float magnification)
+        {
+            // 使用投影比例计算光学倍率，60° 普通视野对应 5x≈13.17°、20x≈3.31°。
+            return (float)(2.0 * Math.Atan(Math.Tan(Math.PI / 6.0) /
+                Mathf.Clamp(magnification, 5f, 20f)) * 180.0 / Math.PI);
+        }
+
         private void LateUpdate()
         {
             // 所有舰体 View 更新后再追踪，使用同一份显示位置避免相对抖动。
             FollowCamera();
-            float targetFov = _scopeActive ? 30f : 60f;
+            float targetFov = _scopeActive ? ScopeFieldOfView(ScopeMagnification) : 60f;
             MainCamera.fieldOfView = Mathf.Lerp(MainCamera.fieldOfView, targetFov,
                 1f - (float)Math.Exp(-12f * Time.deltaTime));
         }
@@ -262,6 +278,7 @@ namespace StarPawn.Presentation
             ShipSnapshot player = FindPlayerShip();
             _viewYaw = player != null ? player.Yaw : 0f;
             _viewPitch = player != null ? Mathf.Clamp(player.Pitch, -80f, 80f) : 0f;
+            _camDistance = DefaultCameraDistance;
         }
 
         /// <summary>世界空间观察方向独立于舰体姿态，右键只控制瞄准镜。</summary>
@@ -279,10 +296,16 @@ namespace StarPawn.Presentation
             if (ControlsActive)
             {
                 if (Input.GetKeyDown(KeyCode.R)) ResetViewToShip();
-                float sensitivity = Input.GetMouseButton(1) ? 0.8f : 2.5f;
+                bool scoped = Input.GetMouseButton(1);
+                if (scoped)
+                    ScopeMagnification = Mathf.Clamp(ScopeMagnification *
+                        (float)Math.Exp(Input.mouseScrollDelta.y * 0.18f), 5f, 20f);
+                else
+                    _camDistance = Mathf.Clamp(_camDistance - Input.mouseScrollDelta.y * 2.4f,
+                        MinCameraDistance, MaxCameraDistance);
+                float sensitivity = scoped ? 2.5f / ScopeMagnification : 2.5f;
                 _viewYaw = (_viewYaw + Input.GetAxis("Mouse X") * sensitivity) % 360f;
                 _viewPitch = Mathf.Clamp(_viewPitch - Input.GetAxis("Mouse Y") * sensitivity, -80f, 80f);
-                _camDistance = Mathf.Clamp(_camDistance - Input.mouseScrollDelta.y * 2.4f, 9f, 240f);
             }
 
 
@@ -323,11 +346,18 @@ namespace StarPawn.Presentation
                 _scopeActive = scopeRequested;
             }
 
-            if (_hiddenShip != null && (!_scopeActive || _hiddenShip != view)) RestoreScopeShip();
-            if (_scopeActive && view != null)
+            if (!_scopeActive) RestoreScopeShip();
+            else if (Snapshot.Ships != null)
             {
-                view.SetScopeHidden(true);
-                _hiddenShip = view;
+                // 瞄准镜剔除友军模型，包含当前主舰和周围护航舰；战斗仿真继续运行。
+                foreach (var ship in Snapshot.Ships)
+                {
+                    if (!ship.IsAlly) continue;
+                    ShipView friendly = _registry.TryGetShipView(ship.ShipId);
+                    if (friendly == null || _hiddenShips.Contains(friendly)) continue;
+                    friendly.SetScopeHidden(true);
+                    _hiddenShips.Add(friendly);
+                }
             }
 
             Quaternion rotation = Quaternion.Euler(_viewPitch, _viewYaw, 0f);
@@ -338,11 +368,11 @@ namespace StarPawn.Presentation
 
         private void RestoreScopeShip()
         {
-            if (_hiddenShip != null) _hiddenShip.SetScopeHidden(false);
-            _hiddenShip = null;
+            foreach (ShipView ship in _hiddenShips)
+                if (ship != null) ship.SetScopeHidden(false);
+            _hiddenShips.Clear();
         }
 
-        /// <summary>当前操作分队的主舰（1/2/3/4 切换）。相机、瞄准镜与自舰剔除都以它为准。</summary>
         private ShipSnapshot FindPlayerShip()
         {
             if (Snapshot == null || Snapshot.Ships == null) return null;

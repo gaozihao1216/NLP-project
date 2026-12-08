@@ -1,4 +1,4 @@
-// 玩家输入 → 战斗命令。键位以 docs/combat-controls.md 第 0/2 节为准（2026-11-30 分队版）。
+// 玩家输入 → 战斗命令。键位以 docs/战斗层.md 第 3 节为准（2026-11-30 分队版）。
 //
 // 分档（combat-controls.md §0）：
 //   核心  W/S 俯仰、A/D 偏航、空格 推力档循环
@@ -37,6 +37,7 @@ using UnityEngine;
 using StarPawn.Application;
 using StarPawn.Combat.Contracts;
 using StarPawn.Foundation;
+using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
 {
@@ -144,6 +145,8 @@ namespace StarPawn.Presentation
             if (Input.GetKeyDown(KeyCode.F1)) SendPower(PowerPreset.Navigation);
             if (Input.GetKeyDown(KeyCode.F2)) SendPower(PowerPreset.Balanced);
             if (Input.GetKeyDown(KeyCode.F3)) SendPower(PowerPreset.Engagement);
+            // C：护航距离三档循环（2.5 / 5 / 12 km），只改编队槽位，不占核心五键。
+            if (Input.GetKeyDown(KeyCode.C) && _facade != null) _facade.CycleEscortDistance();
         }
 
         /// <summary>
@@ -337,7 +340,7 @@ namespace StarPawn.Presentation
                 ? BattleSceneController.Instance.Snapshot : null;
             if (cam == null || snap == null || snap.Ships == null) return;
 
-            ShipSnapshot underReticle = PickShipAtReticle(cam, snap, hostileOnly: true);
+            ShipSnapshot underReticle = PickShipAtReticle(cam, snap);
             if (underReticle == null)
             {
                 LastCommandError = "准星下没有敌舰，按 Tab 前先把中心准星对准敌舰";
@@ -366,7 +369,7 @@ namespace StarPawn.Presentation
         {
             aimKm = Vector3.zero;
 
-            ShipSnapshot ship = PickShipAtReticle(cam, snap, hostileOnly: false);
+            ShipSnapshot ship = PickShipAtReticle(cam, snap);
             if (ship != null)
             {
                 aimKm = SimMath.ToWorld(ship.X, ship.Y, ship.Z);
@@ -387,9 +390,9 @@ namespace StarPawn.Presentation
 
         /// <summary>
         /// 中心准星下的舰（§2.1 第一条：射线与包围球求交，取沿射线最近者）。
-        /// hostileOnly=true 只挑敌舰（Tab 锁定用），false 友敌都算（AimCommand 瞄准用）。
+        /// 仅挑敌舰，手动瞄准和 Tab 锁定共用同一规则。
         /// </summary>
-        private static ShipSnapshot PickShipAtReticle(Camera cam, BattleSnapshot snap, bool hostileOnly)
+        private static ShipSnapshot PickShipAtReticle(Camera cam, BattleSnapshot snap)
         {
             if (snap == null || snap.Ships == null) return null;
 
@@ -400,9 +403,8 @@ namespace StarPawn.Presentation
             for (int i = 0; i < snap.Ships.Length; i++)
             {
                 ShipSnapshot s = snap.Ships[i];
-                if (!s.IsAlive || (BattleSceneController.Instance != null &&
-                    s.ShipId == BattleSceneController.Instance.InputState.PlayerShipId)) continue;
-                if (hostileOnly && s.IsAlly) continue;
+                // 己方舰船不参与准星拾取，防止瞄准点吸附到近处护航舰。
+                if (!s.IsAlive || s.IsAlly) continue;
 
                 Vector3 center = SimMath.ToWorld(s.X, s.Y, s.Z);
                 Vector3 toCenter = center - ray.origin;

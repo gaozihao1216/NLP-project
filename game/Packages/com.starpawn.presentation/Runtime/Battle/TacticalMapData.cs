@@ -43,6 +43,9 @@ namespace StarPawn.Presentation
         public EntityId Id;
         public bool IsObstacle;
         public bool IsAlly;
+        /// <summary>LastKnown 残影：地图可显示，3D 视野不显示。</summary>
+        public bool IsGhost;
+        public VisibilityState Visibility = VisibilityState.Detected;
         public Vec3 WorldPositionKm;
         public MapSphericalPosition Position;
         public float RadiusKm;
@@ -69,20 +72,29 @@ namespace StarPawn.Presentation
             if (snapshot == null) return;
             if (snapshot.Ships != null)
                 foreach (var ship in snapshot.Ships)
-                    if (ship.IsAlive)
-                        Add(ship.ShipId, false, ship.IsAlly, new Vec3(ship.X, ship.Y, ship.Z), 0f);
+                {
+                    if (!ship.IsAlive) continue;
+                    if (!ship.IsAlly && ship.Visibility == VisibilityState.Unknown) continue;
+                    bool ghost = !ship.IsAlly && ship.Visibility == VisibilityState.LastKnown;
+                    Vec3 pos = ghost
+                        ? new Vec3(ship.LastKnownX, ship.LastKnownY, ship.LastKnownZ)
+                        : new Vec3(ship.X, ship.Y, ship.Z);
+                    Add(ship.ShipId, false, ship.IsAlly, pos, 0f, ship.Visibility, ghost);
+                }
             if (snapshot.Obstacles != null)
                 foreach (var rock in snapshot.Obstacles)
                     if (rock.IsAlive)
                         Add(rock.ObstacleId, true, false, new Vec3(rock.X, rock.Y, rock.Z), rock.RadiusKm);
         }
 
-        private void Add(EntityId id, bool obstacle, bool ally, Vec3 world, float radius)
+        private void Add(EntityId id, bool obstacle, bool ally, Vec3 world, float radius,
+            VisibilityState visibility = VisibilityState.Detected, bool ghost = false)
         {
             var spherical = MapSphericalPosition.FromOffset(world - OriginKm);
             _entries.Add(new TacticalMapEntry
             {
                 Id = id, IsObstacle = obstacle, IsAlly = ally,
+                Visibility = visibility, IsGhost = ghost,
                 WorldPositionKm = world, Position = spherical, RadiusKm = radius
             });
 

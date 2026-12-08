@@ -40,6 +40,10 @@ namespace StarPawn.Combat.Domain
             // 编队偏移在布阵后快照：副舰记下相对本分队主舰的位置，整场冻结。
             NavigationSystem.CaptureFormation(w);
 
+            // 视野：开局给所有敌对舰一个初始接触，避免第一帧快照全是 Unknown；
+            // 之后每个 tick 由 DetectionSystem 按真实信号重算。
+            DetectionSystem.Seed(w);
+
             _w = w;
             _result = null;
             _pending.Clear();
@@ -121,6 +125,8 @@ namespace StarPawn.Combat.Domain
                         return CommandResult.Fail("TARGET_DEAD", "目标已被击沉: " + lockCmd.TargetId);
                     if (target.IsAlly == self.IsAlly)
                         return CommandResult.Fail("FRIENDLY_TARGET", "不能锁定己方舰船: " + lockCmd.TargetId);
+                    if (self.IsAlly && !DetectionSystem.CanPlayerLock(_w, target.Id))
+                        return CommandResult.Fail("TARGET_NOT_DETECTED", "目标未被发现或无火控解算: " + target.Id);
                     float lockRange = self.Stats.GunRangeKm * BattleRules.LockRangeFactor;
                     if (Vec3.Distance(self.Pos, target.Pos) > lockRange)
                         return CommandResult.Fail("LOCK_OUT_OF_RANGE",
@@ -239,6 +245,8 @@ namespace StarPawn.Combat.Domain
             //     排在 Targeting 之前，命中判定与解算提前量用的都是修正后的位置。
             //     对所有控制来源一视同仁：手动操舵、敌舰 AI、导航避让失败撞同样的墙。
             AsteroidCollisionSystem.Step(_w);
+            // 视野：位置与姿态已是本 tick 最新值，越早算完，锁定与副炮同 tick 就能用到。
+            DetectionSystem.Step(_w);
             TargetingSystem.Step(_w);
             // 护航舰副炮：只写瞄准与开火请求，和玩家走同一条开火通道；
             // 不转船、不改推力，位置仍由 NavigationSystem 的编队保持决定。
@@ -422,6 +430,30 @@ namespace StarPawn.Combat.Domain
                 var s = _w.Ships[i];
                 float yaw, pitch, roll;
                 s.Attitude.ToEulerDeg(out yaw, out pitch, out roll);
+
+                var visibility = VisibilityState.Detected;
+                bool canLock = true, hasHealth = true;
+                var detectedBy = DetectionChannel.None;
+                Vec3 lastKnown = s.Pos;
+                if (!s.IsAlly)
+                {
+                    var record = DetectionSystem.TryGetRecord(_w, s.Id, true);
+                    if (record == null)
+                    {
+                        visibility = VisibilityState.Unknown;
+                        canLock = false;
+                        hasHealth = false;
+                    }
+                    else
+                    {
+                        visibility = record.State;
+                        canLock = record.State == VisibilityState.Detected && record.CanLockThisTick;
+                        hasHealth = record.State == VisibilityState.Detected;
+                        detectedBy = record.DetectedBy;
+                        lastKnown = record.LastKnownPosition;
+                    }
+                }
+
                 ships[i] = new ShipSnapshot
                 {
                     ShipId = s.Id,
@@ -457,6 +489,11 @@ namespace StarPawn.Combat.Domain
                     AimY = s.AimPoint.Y,
                     AimZ = s.AimPoint.Z,
                     HasAim = s.HasAim,
+                    Visibility = visibility,
+                    CanLock = canLock,
+                    HasHealthInfo = hasHealth,
+                    DetectedBy = detectedBy,
+                    LastKnownX = lastKnown.X, LastKnownY = lastKnown.Y, LastKnownZ = lastKnown.Z,
                     // 飞行辅助：权威状态直接从 CombatShip 搬过来，表现层读这三个字段即可。
                     AssistMode = s.AssistMode,
                     AssistStage = s.AssistStage,
@@ -472,6 +509,13 @@ namespace StarPawn.Combat.Domain
                     NavEndReason = s.NavEndReason,
                     NavResultVersion = s.NavResultVersion
                 };
+                if (!s.IsAlly && visibility != VisibilityState.Detected)
+                {
+                    // 非 Detected 不向表现层泄露真实位置；战术地图只消费 LastKnown 残影。
+                    ships[i].X = lastKnown.X; ships[i].Y = lastKnown.Y; ships[i].Z = lastKnown.Z;
+                    ships[i].Vx = 0f; ships[i].Vy = 0f; ships[i].Vz = 0f;
+                    ships[i].Speed = 0f;
+                }
             }
 
             int shellCount = 0;

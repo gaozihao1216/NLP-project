@@ -24,6 +24,11 @@ namespace StarPawn.Combat.Domain
         public readonly List<Projectile> Shells = new List<Projectile>();
         public readonly List<Obstacle> Rocks = new List<Obstacle>();
 
+        /// <summary>玩家阵营视角下，每艘敌舰的共享接触记录。</summary>
+        public readonly Dictionary<EntityId, VisibilityRecord> PlayerVisibility = new Dictionary<EntityId, VisibilityRecord>();
+        /// <summary>敌方阵营视角下，每艘我方舰的共享接触记录。AI 暂不完全消费，但记录统一。</summary>
+        public readonly Dictionary<EntityId, VisibilityRecord> EnemyVisibility = new Dictionary<EntityId, VisibilityRecord>();
+
         public BattlePhase Phase = BattlePhase.Running;
         public readonly List<BattleEvent> Events = new List<BattleEvent>();
 

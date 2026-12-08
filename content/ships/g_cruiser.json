@@ -2,7 +2,12 @@
   "id": "ship.g_cruiser",
   "name": "G级巡洋舰",
   "source": "小说第34章舰船数值表",
-  "base": { "crew": 1200, "mainGun": 100, "subGun": 60, "defense": 100 },
+  "base": {
+    "crew": 1200,
+    "mainGun": 100,
+    "subGun": 60,
+    "defense": 100
+  },
   "combat": {
     "maxSpeed": 2,
     "turnRate": 2,
@@ -32,12 +37,59 @@
     "gunDamage": 100,
     "accuracy": 0.92,
     "turrets": [
-      { "id": "bow.l", "mount": { "right": 0.39, "up": 0.15, "forward": 0.81 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "bow.r", "mount": { "right": -0.39, "up": 0.15, "forward": 0.81 }, "yawCenter": 0, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "stern.l", "mount": { "right": 0.33, "up": 0.09, "forward": -0.81 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 },
-      { "id": "stern.r", "mount": { "right": -0.33, "up": 0.09, "forward": -0.81 }, "yawCenter": 180, "yawHalfArc": 140, "reloadSeconds": 6.0, "damage": 25 }
+      {
+        "id": "bow.l",
+        "mount": {
+          "right": 0.39,
+          "up": 0.15,
+          "forward": 0.81
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6.0,
+        "damage": 25
+      },
+      {
+        "id": "bow.r",
+        "mount": {
+          "right": -0.39,
+          "up": 0.15,
+          "forward": 0.81
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6.0,
+        "damage": 25
+      },
+      {
+        "id": "stern.l",
+        "mount": {
+          "right": 0.33,
+          "up": 0.09,
+          "forward": -0.81
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6.0,
+        "damage": 25
+      },
+      {
+        "id": "stern.r",
+        "mount": {
+          "right": -0.33,
+          "up": 0.09,
+          "forward": -0.81
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6.0,
+        "damage": 25
+      }
     ],
-    "armor": { "beamDr": 0.20, "kineticDr": 0.35 },
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
     "shield": {
       "frontDr": 0.85,
       "sideDr": 0.55,
@@ -53,6 +105,23 @@
       "windowSeconds": 1.5,
       "bufferCapacity": 300,
       "breakSeconds": 6.0
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.1,
+        "thermal": 0.7,
+        "electromagnetic": 1.4
+      },
+      "exposure": {
+        "optical": 0.45,
+        "thermal": 0.35,
+        "electromagnetic": 0.75
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
     },
     "hp": 800
   },

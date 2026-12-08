@@ -48,7 +48,15 @@ namespace StarPawn.Presentation
                 {
                     ShipSnapshot s = snap.Ships[i];
                     _lastShips[s.ShipId] = s;
+                    if (!s.IsAlly && s.Visibility != VisibilityState.Detected)
+                    {
+                        ShipView hidden;
+                        if (_ships.TryGetValue(s.ShipId, out hidden) && hidden != null)
+                            hidden.gameObject.SetActive(false);
+                        continue;
+                    }
                     ShipView view = GetOrCreateShip(s);
+                    view.gameObject.SetActive(true);
                     view.Sync(s, flagship);
                 }
             }

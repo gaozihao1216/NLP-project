@@ -114,6 +114,26 @@ namespace StarPawn.Combat.Content
             float bufferCapacity = (float)overloadNode.Positive("bufferCapacity");
             float breakSeconds = (float)overloadNode.Positive("breakSeconds");
 
+            // ---- 视野 / 暴露 ----
+            Node det;
+            if (!combat.Child("detection", out det)) return Fail(out errors, log, id + ": 缺少 detection 段");
+            Node detSensors, detExposure, detFalloff;
+            if (!det.Child("sensors", out detSensors)) return Fail(out errors, log, id + ": 缺少 detection.sensors 段");
+            if (!det.Child("exposure", out detExposure)) return Fail(out errors, log, id + ": 缺少 detection.exposure 段");
+            if (!det.Child("falloffKm", out detFalloff)) return Fail(out errors, log, id + ": 缺少 detection.falloffKm 段");
+            float detOpticalSensor = (float)detSensors.NonNeg("optical");
+            float detThermalSensor = (float)detSensors.NonNeg("thermal");
+            float detElectromagneticSensor = (float)detSensors.NonNeg("electromagnetic");
+            float detOpticalExposure = (float)detExposure.Unit("optical");
+            float detThermalExposure = (float)detExposure.Unit("thermal");
+            float detElectromagneticExposure = (float)detExposure.Unit("electromagnetic");
+            float detOpticalFalloff = (float)detFalloff.Positive("optical");
+            float detThermalFalloff = (float)detFalloff.Positive("thermal");
+            float detElectromagneticFalloff = (float)detFalloff.Positive("electromagnetic");
+            var detection = new DetectionProfile(detOpticalSensor, detThermalSensor, detElectromagneticSensor,
+                detOpticalExposure, detThermalExposure, detElectromagneticExposure,
+                detOpticalFalloff, detThermalFalloff, detElectromagneticFalloff);
+
             // ---- 炮座 ----
             // 可选段：没有就是「一门全向炮」，参数取上面的舰体标量（与炮塔化之前完全一致）。
             // 有就必须每座都合法：射界写错会让某一门永远打不出去，而且不报错、只是沉默，最难查。
@@ -206,7 +226,8 @@ namespace StarPawn.Combat.Content
                 shield: shield,
                 overload: overload,
                 turrets: turretList != null ? turretList.ToArray() : null,
-                shieldRadiusKm: shieldRadius);
+                shieldRadiusKm: shieldRadius,
+                detection: detection);
 
             errors = new string[0];
             return true;

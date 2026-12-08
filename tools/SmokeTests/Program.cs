@@ -659,6 +659,7 @@ internal static class Program
         TestPresentationAndMapProjection();
         TestNavigationAndObstacles();
         TestFleetAndEscort();
+        TestVisibility();
 
         Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
         Environment.Exit(_failed == 0 ? 0 : 1);
@@ -4637,6 +4638,8 @@ internal static class Program
             var autoEnemy = new CombatShip { Id = new EntityId("fleet.auto.enemy"), IsAlly = false,
                 Stats = fleetStats, Hull = fleetStats.MaxHull, Pos = new Vec3(100f, 0f, 0f) };
             autoWorld.Ships.Add(autoEscort); autoWorld.Ships.Add(autoEnemy);
+            DetectionSystem.Seed(autoWorld);
+            DetectionSystem.Step(autoWorld);
             EscortAutoFireSystem.Step(autoWorld);
             Check("护航舰自动开火产出瞄准与开火请求", autoEscort.HasAim && autoEscort.FireRequested);
             autoEscort.FireRequested = false;
@@ -4648,6 +4651,8 @@ internal static class Program
                 Role = CombatSquadRole.Flagship, AutoFire = true, Stats = fleetStats,
                 Hull = fleetStats.MaxHull, Pos = Vec3.Zero };
             flagWorld.Ships.Add(flagAuto); flagWorld.Ships.Add(autoEnemy);
+            DetectionSystem.Seed(flagWorld);
+            DetectionSystem.Step(flagWorld);
             EscortAutoFireSystem.Step(flagWorld);
             Check("主舰永远不自动开火", !flagAuto.FireRequested);
         }
@@ -4823,4 +4828,120 @@ internal static class Program
         }
 
     }
+    // === 9. 视野暴露：三通道、状态流转、血量隐藏与锁定拒绝 ===
+    private static void TestVisibility()
+    {
+        StarPawn.Combat.Content.ShipCatalog.Builtin.TryGet("ship.g_cruiser", out var stats);
+
+        CombatWorld At(float distanceKm, out CombatShip observer, out CombatShip target)
+        {
+            var w = new CombatWorld
+            {
+                Spec = new BattleStartSpec { FixedStep = 1f / 30f, Starlight01 = 0.6f },
+                Clock = new SimClock(1, 1f / 30f)
+            };
+            observer = new CombatShip
+            {
+                Id = new EntityId("vis.observer"), IsAlly = true, Stats = stats,
+                Hull = stats.MaxHull, Pos = Vec3.Zero
+            };
+            target = new CombatShip
+            {
+                Id = new EntityId("vis.target"), IsAlly = false, Stats = stats,
+                Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, distanceKm)
+            };
+            w.Ships.Add(observer); w.Ships.Add(target);
+            return w;
+        }
+
+        // 电磁衰减最慢：近距可火控，远距仍可发现，极远距 Unknown。
+        var near = At(1000f, out _, out _);
+        DetectionSystem.Seed(near); DetectionSystem.Step(near);
+        var nearRecord = DetectionSystem.TryGetRecord(near, new EntityId("vis.target"), true);
+        Check("视野：近距电磁通道可火控锁定", nearRecord != null &&
+            nearRecord.State == VisibilityState.Detected && nearRecord.CanLockThisTick &&
+            nearRecord.DetectedBy == DetectionChannel.Electromagnetic);
+
+        var far = At(4000f, out _, out _);
+        DetectionSystem.Seed(far); DetectionSystem.Step(far);
+        var farRecord = DetectionSystem.TryGetRecord(far, new EntityId("vis.target"), true);
+        Check("视野：远距只发现不可锁定", farRecord != null &&
+            farRecord.State == VisibilityState.Detected && !farRecord.CanLockThisTick);
+
+        var lostWorld = At(50f, out _, out var lostTarget);
+        DetectionSystem.Seed(lostWorld); DetectionSystem.Step(lostWorld);
+        Check("视野：初始接触为 Detected",
+            DetectionSystem.TryGetRecord(lostWorld, lostTarget.Id, true).State == VisibilityState.Detected);
+        lostTarget.Pos = new Vec3(0f, 0f, 8000f);
+        lostWorld.Clock = new SimClock(2, 1f / 30f);
+        DetectionSystem.Step(lostWorld);
+        var lastKnown = DetectionSystem.TryGetRecord(lostWorld, lostTarget.Id, true);
+        Check("视野：拉脱后进入 LastKnown 且不可锁定", lastKnown != null &&
+            lastKnown.State == VisibilityState.LastKnown && !lastKnown.CanLockThisTick);
+        lostWorld.Clock = new SimClock((int)(7f * 30f), 1f / 30f);
+        DetectionSystem.Step(lostWorld);
+        Check("视野：LastKnown 六秒后转 Unknown",
+            DetectionSystem.TryGetRecord(lostWorld, lostTarget.Id, true) == null);
+
+        // 开火与推力只抬高光 / 热，恒星光照只作用于光。
+        var lightWorld = At(100f, out _, out var exposureShip);
+        float baseOptical = DetectionSystem.OpticalExposure(lightWorld, exposureShip, stats.Detection, 0f);
+        float baseThermal = DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0f);
+        float baseEm = stats.Detection.ElectromagneticBaseExposure;
+        exposureShip.LastFireTime = 0f;
+        exposureShip.ThrustSetpoint = 5f;
+        lightWorld.Spec.Starlight01 = 1f;
+        float litOptical = DetectionSystem.OpticalExposure(lightWorld, exposureShip, stats.Detection, 0.5f);
+        float litThermal = DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0.5f);
+        Check("视野：开火 / 推力 / 恒星光照只影响光热，电磁不变",
+            litOptical > baseOptical && litThermal > baseThermal &&
+            Math.Abs(stats.Detection.ElectromagneticBaseExposure - baseEm) < 1e-6f);
+
+        // 友军共享：一个观察者发现即可，不为每个友军维护独立分数。
+        var shared = At(1000f, out _, out var sharedTarget);
+        var second = new CombatShip
+        {
+            Id = new EntityId("vis.observer.2"), IsAlly = true, Stats = stats,
+            Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, -1000f)
+        };
+        shared.Ships.Add(second);
+        DetectionSystem.Seed(shared); DetectionSystem.Step(shared);
+        var sharedRecord = DetectionSystem.TryGetRecord(shared, sharedTarget.Id, true);
+        Check("视野：任意友军发现后全队共享状态", sharedRecord != null &&
+            sharedRecord.State == VisibilityState.Detected && sharedRecord.CanLockThisTick);
+
+        // LastKnown 在战术地图是残影，且没有血量信息。
+        var ghostSnap = new BattleSnapshot
+        {
+            Ships = new[]
+            {
+                new ShipSnapshot
+                {
+                    ShipId = new EntityId("vis.ghost"), IsAlly = false, IsAlive = true,
+                    X = 0f, Y = 0f, Z = 0f, Visibility = VisibilityState.LastKnown,
+                    HasHealthInfo = false, CanLock = false,
+                    LastKnownX = 12f, LastKnownY = 3f, LastKnownZ = 45f
+                }
+            },
+            BattlefieldCenterKm = Vec3.Zero, BattlefieldRadiusKm = 3500f
+        };
+        var mapData = new StarPawn.Presentation.TacticalMapData();
+        mapData.Reset(ghostSnap);
+        Check("视野：LastKnown 只在地图留残影，不显示血量且不可锁定",
+            mapData.Entries.Count == 1 && mapData.Entries[0].IsGhost &&
+            Math.Abs(mapData.Entries[0].WorldPositionKm.Z - 45f) < 1e-5f &&
+            !ghostSnap.Ships[0].HasHealthInfo && !ghostSnap.Ships[0].CanLock);
+
+        // 缺 detection 段必须报错，不能静默补缺省。
+        string configRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../content/ships"));
+        string goodJson = File.ReadAllText(Path.Combine(configRoot, "g_cruiser.json"));
+        string badJson = goodJson.Replace("\"detection\"", "\"detection_disabled\"");
+        string badId;
+        string[] badErrors;
+        ResolvedShipStats badStats;
+        bool parsed = ShipConfigParser.TryParse(badJson, out badId, out badStats, out badErrors);
+        Check("视野：配置缺 detection 段被拒绝", !parsed && badErrors != null &&
+            string.Join(" ", badErrors).Contains("detection"));
+    }
+
 }

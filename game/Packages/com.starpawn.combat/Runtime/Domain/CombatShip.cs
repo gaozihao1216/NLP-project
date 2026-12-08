@@ -175,6 +175,8 @@ namespace StarPawn.Combat.Domain
         public float ShieldBrokenUntil;
         /// <summary>最近一次被命中的仿真时间，用于「4 秒未受击才回充」。初值给负，开战即可回充。</summary>
         public float LastHitTime = -999f;
+        /// <summary>最近一次实际出膛的仿真时间，用于开火闪光 / 余热暴露。初值给负。</summary>
+        public float LastFireTime = -999f;
         /// <summary>本窗口已经扣过的超额。不记它，同一笔超额会被重复扣，缓冲池两倍速漏。</summary>
         public float OverloadDeducted;
         /// <summary>最近 WindowSeconds 内的 {时刻, 吸收量} 记录，按插入序，超出窗口在 ShieldSystem 里剪掉。</summary>

@@ -145,7 +145,8 @@ namespace StarPawn.Combat.Content
                     {
                         Turret("bow", 0f, 0.09f, 0.45f, 0f, 135f, 3.2f, 10f, 660f, 1800f),
                         Turret("stern", 0f, 0.06f, -0.45f, 180f, 135f, 3.2f, 10f, 660f, 1800f)
-                    }),
+                    },
+                    new DetectionProfile(1.4f, 0.9f, 1.6f, 0.35f, 0.25f, 0.45f, 900f, 350f, 2500f)),
                 ["ship.d_destroyer"] = Make(
                     300f, 2.8f, 3.2f, 40f, 2400f, 780f, 4.5f, 0.88f, 0.81f,
                     new ManeuverProfile(0.35f, 3.2f, 1.9f, 5.8f, 12.8f, 7.6f, 23f),
@@ -157,7 +158,8 @@ namespace StarPawn.Combat.Content
                         Turret("bow.l", 0.27f, 0.12f, 0.6f, 0f, 130f, 4.5f, 13f, 780f, 2400f),
                         Turret("bow.r", -0.27f, 0.12f, 0.6f, 0f, 130f, 4.5f, 13f, 780f, 2400f),
                         Turret("stern", 0f, 0.09f, -0.6f, 180f, 130f, 4.5f, 13f, 780f, 2400f)
-                    }),
+                    },
+                    new DetectionProfile(1f, 0.85f, 1.2f, 0.4f, 0.3f, 0.6f, 900f, 350f, 2500f)),
                 ["ship.g_cruiser"] = Make(
                     800f, 2f, 2f, 100f, 3200f, 900f, 6f, 0.92f, 1.11f,
                     new ManeuverProfile(0.25f, 2f, 1.2f, 3.6f, 8f, 4.8f, 14.4f),
@@ -170,7 +172,8 @@ namespace StarPawn.Combat.Content
                         Turret("bow.r", -0.39f, 0.15f, 0.81f, 0f, 140f, 6f, 25f, 900f, 3200f),
                         Turret("stern.l", 0.33f, 0.09f, -0.81f, 180f, 140f, 6f, 25f, 900f, 3200f),
                         Turret("stern.r", -0.33f, 0.09f, -0.81f, 180f, 140f, 6f, 25f, 900f, 3200f)
-                    }),
+                    },
+                    new DetectionProfile(1.1f, 0.7f, 1.4f, 0.45f, 0.35f, 0.75f, 900f, 350f, 2500f)),
             };
             return new ShipCatalog(map);
         }
@@ -184,7 +187,8 @@ namespace StarPawn.Combat.Content
         private static ResolvedShipStats Make(float hp, float maxSpeed, float turnRate,
             float gunDamage, float gunRange, float shellVelocity, float reload,
             float accuracy, float hullRadius, ManeuverProfile maneuver, PowerProfile power,
-            ShieldProfile shield, OverloadProfile overload, TurretProfile[] turrets)
+            ShieldProfile shield, OverloadProfile overload, TurretProfile[] turrets,
+            DetectionProfile detection = null)
             => new ResolvedShipStats(
                 maxHull: hp, maxSpeedKps: maxSpeed, turnRateDps: turnRate,
                 gunDamage: gunDamage, gunRangeKm: gunRange, shellVelocityKps: shellVelocity,
@@ -193,6 +197,7 @@ namespace StarPawn.Combat.Content
                 accuracy01: accuracy, hullRadiusKm: hullRadius, maneuver: maneuver,
                 maxSpreadDeg: ResolvedShipStats.DefaultMaxSpreadDeg, power: power,
                 armor: ArmorProfile.Default, shield: shield, overload: overload,
-                turrets: turrets, shieldRadiusKm: 1.8f);
+                turrets: turrets, shieldRadiusKm: 1.8f,
+                detection: detection ?? DetectionProfile.Default);
     }
 }

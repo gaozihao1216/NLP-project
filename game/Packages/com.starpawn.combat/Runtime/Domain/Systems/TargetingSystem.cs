@@ -33,6 +33,14 @@ namespace StarPawn.Combat.Domain.Systems
                     continue;
                 }
 
+                if (s.IsAlly && !DetectionSystem.CanPlayerLock(w, target.Id))
+                {
+                    s.LockedTargetId = default(EntityId);
+                    s.HasAim = false;
+                    w.Emit("LockLost", s.Id, target.Id, "目标失去视野或无火控解算");
+                    continue;
+                }
+
                 float dist = Vec3.Distance(s.Pos, target.Pos);
                 if (dist > s.Stats.GunRangeKm * BattleRules.LockRangeFactor)
                 {

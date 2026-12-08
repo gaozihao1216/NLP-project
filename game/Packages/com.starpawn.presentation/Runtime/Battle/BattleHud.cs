@@ -172,7 +172,7 @@ namespace StarPawn.Presentation
                 ShipSnapshot s = _snap.Ships[i];
                 if (!s.IsAlive) continue;
                 if (s.IsAlly) alliesAlive++;
-                else enemiesAlive++;
+                else if (s.Visibility == VisibilityState.Detected) enemiesAlive++;
             }
 
             // 辅助状态单独一行，压在统计框上方；没有辅助时不占位置。
@@ -214,7 +214,7 @@ namespace StarPawn.Presentation
             if (!player.LockedTargetId.IsEmpty && Registry != null)
             {
                 ShipSnapshot target = Registry.TryGetShipSnapshot(player.LockedTargetId);
-                if (target != null && target.IsAlive)
+                if (target != null && target.IsAlive && target.Visibility == VisibilityState.Detected)
                 {
                     Vector3 screen = cam.WorldToScreenPoint(SimMath.ToWorld(target.X, target.Y, target.Z));
                     if (screen.z > 0f)

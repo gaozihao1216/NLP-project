@@ -18,6 +18,7 @@ namespace StarPawn.Combat.Domain.Systems
 
                 CombatShip target = NearestOpponent(w, s);
                 if (target == null) continue;
+                if (!DetectionSystem.CanPlayerLock(w, target.Id)) continue;
                 if (Vec3.Distance(s.Pos, target.Pos) > s.Stats.GunRangeKm) continue;
 
                 Vec3 aim;

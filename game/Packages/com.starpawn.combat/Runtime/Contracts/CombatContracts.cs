@@ -310,6 +310,8 @@ namespace StarPawn.Combat.Contracts
         public float BattlefieldRadiusKm = BattleRules.MaxNavTargetRadiusKm;
         /// <summary>陨石布局的目标数量，受安全约束可少生成，0 表示关闭。</summary>
         public int AsteroidCount = 40;
+        /// <summary>恒星光照强度 0..1，只作用于光暴露；缺省取中等光照。</summary>
+        public float Starlight01 = 0.6f;
         public BattleObjective Objective;
         public int RandomSeed;
         public float FixedStep;
@@ -378,6 +380,64 @@ namespace StarPawn.Combat.Contracts
         public Vec3 MountLocal => new Vec3(MountRightKm, MountUpKm, MountForwardKm);
     }
 
+    /// <summary>视野状态。默认 0 = Detected，避免旧的手工快照在表现层全部变成未知。</summary>
+    public enum VisibilityState { Detected, LastKnown, Unknown }
+
+    /// <summary>点亮该接触的主要通道。</summary>
+    public enum DetectionChannel { None, Optical, Thermal, Electromagnetic }
+
+    /// <summary>
+    /// 某一阵营视角下对一艘敌舰的共享接触记录。
+    /// 视野状态直接标在敌舰上，不维护每个友军的全量分数。
+    /// </summary>
+    public sealed class VisibilityRecord
+    {
+        public VisibilityState State = VisibilityState.Unknown;
+        public Vec3 LastKnownPosition;
+        public float LastDetectedTime = -999f;
+        public float LastLostTime = -999f;
+        public bool CanLockThisTick;
+        public DetectionChannel DetectedBy = DetectionChannel.None;
+        public EntityId BinderId;
+    }
+
+    /// <summary>
+    /// 三通道探测 / 暴露配置。传感器与基础暴露都归一化到 [0,1]；
+    /// falloff 是该通道指数衰减的特征距离（km）。
+    /// </summary>
+    public sealed class DetectionProfile
+    {
+        public readonly float OpticalSensor;
+        public readonly float ThermalSensor;
+        public readonly float ElectromagneticSensor;
+        public readonly float OpticalBaseExposure;
+        public readonly float ThermalBaseExposure;
+        public readonly float ElectromagneticBaseExposure;
+        public readonly float OpticalFalloffKm;
+        public readonly float ThermalFalloffKm;
+        public readonly float ElectromagneticFalloffKm;
+
+        public DetectionProfile(float opticalSensor, float thermalSensor, float electromagneticSensor,
+            float opticalBaseExposure, float thermalBaseExposure, float electromagneticBaseExposure,
+            float opticalFalloffKm, float thermalFalloffKm, float electromagneticFalloffKm)
+        {
+            OpticalSensor = opticalSensor > 0f ? opticalSensor : 0f;
+            ThermalSensor = thermalSensor > 0f ? thermalSensor : 0f;
+            ElectromagneticSensor = electromagneticSensor > 0f ? electromagneticSensor : 0f;
+            OpticalBaseExposure = Clamp01(opticalBaseExposure);
+            ThermalBaseExposure = Clamp01(thermalBaseExposure);
+            ElectromagneticBaseExposure = Clamp01(electromagneticBaseExposure);
+            OpticalFalloffKm = opticalFalloffKm > 0f ? opticalFalloffKm : 1f;
+            ThermalFalloffKm = thermalFalloffKm > 0f ? thermalFalloffKm : 1f;
+            ElectromagneticFalloffKm = electromagneticFalloffKm > 0f ? electromagneticFalloffKm : 1f;
+        }
+
+        public static DetectionProfile Default => new DetectionProfile(
+            1f, 0.8f, 1.2f, 0.4f, 0.3f, 0.6f, 900f, 350f, 2500f);
+
+        private static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
     public sealed class ResolvedShipStats
     {
         public readonly float MaxHull;
@@ -405,6 +465,8 @@ namespace StarPawn.Combat.Contracts
         public readonly ShieldProfile Shield;
         /// <summary>过载缓冲池与破盾失效。</summary>
         public readonly OverloadProfile Overload;
+        /// <summary>三通道探测 / 暴露属性；缺省时走 DetectionProfile.Default。</summary>
+        public readonly DetectionProfile Detection;
 
         /// <summary>
         /// 炮座表，**武器参数的唯一真源**：射程/装药/装填/弹速都按座给。
@@ -462,7 +524,7 @@ namespace StarPawn.Combat.Contracts
             float shieldCapacity, float shieldRegenPerSec, float accuracy01,
             float hullRadiusKm, ManeuverProfile maneuver, float maxSpreadDeg, PowerProfile power,
             ArmorProfile armor, ShieldProfile shield, OverloadProfile overload,
-            TurretProfile[] turrets = null, float? shieldRadiusKm = null)
+            TurretProfile[] turrets = null, float? shieldRadiusKm = null, DetectionProfile detection = null)
         {
             MaxHull = maxHull; MaxSpeedKps = maxSpeedKps; TurnRateDps = turnRateDps;
             GunDamage = gunDamage; GunRangeKm = gunRangeKm; ShellVelocityKps = shellVelocityKps;
@@ -471,6 +533,7 @@ namespace StarPawn.Combat.Contracts
             ShieldRadiusKm = shieldRadiusKm ?? hullRadiusKm;
             MaxSpreadDeg = maxSpreadDeg > 0f ? maxSpreadDeg : DefaultMaxSpreadDeg;
             Power = power; Armor = armor; Shield = shield; Overload = overload;
+            Detection = detection ?? DetectionProfile.Default;
 
             // 没给炮座表 = 旧的单炮舰：一门全向炮，参数取舰体标量。行为与炮塔化之前一致，
             // 差别只在于旧代码把出界方向钳到 ±15° 锥边再开火，现在做的是「射界外就不打」。
@@ -496,7 +559,7 @@ namespace StarPawn.Combat.Contracts
             return new ResolvedShipStats(hull, MaxSpeedKps, TurnRateDps,
                 GunDamage, GunRangeKm, ShellVelocityKps, ReloadSeconds,
                 0f, 0f, Accuracy01, HullRadiusKm, Maneuver, MaxSpreadDeg,
-                Power, Armor, Shield, Overload, Turrets, ShieldRadiusKm);
+                Power, Armor, Shield, Overload, Turrets, ShieldRadiusKm, Detection);
         }
 
         /// <summary>缺省半径：0.04 × cbrt(MaxHull) → 120/300/800 血对应 0.20/0.27/0.37 km。</summary>
@@ -822,6 +885,16 @@ namespace StarPawn.Combat.Contracts
         public float Speed;
         public float Health01;
         public bool IsAlive;
+        /// <summary>玩家视角的可见性。默认 Detected，兼容手工构造快照。</summary>
+        public VisibilityState Visibility = VisibilityState.Detected;
+        /// <summary>当前 tick 是否达到火控阈值，可锁定。</summary>
+        public bool CanLock = true;
+        /// <summary>是否允许显示血量。LastKnown / Unknown 敌舰为 false。</summary>
+        public bool HasHealthInfo = true;
+        /// <summary>最后一次点亮该敌舰的通道。</summary>
+        public DetectionChannel DetectedBy = DetectionChannel.None;
+        /// <summary>LastKnown 残影位置；Detected 时与真实位置一致。</summary>
+        public float LastKnownX, LastKnownY, LastKnownZ;
         public float Reload01;
         /// <summary>炮座总数。HUD 的「X/Y 就位」右边那个 Y。</summary>
         public int TurretCount;

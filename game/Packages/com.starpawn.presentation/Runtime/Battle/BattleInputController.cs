@@ -405,6 +405,7 @@ namespace StarPawn.Presentation
                 ShipSnapshot s = snap.Ships[i];
                 // 己方舰船不参与准星拾取，防止瞄准点吸附到近处护航舰。
                 if (!s.IsAlive || s.IsAlly) continue;
+                if (s.Visibility != VisibilityState.Detected || !s.CanLock) continue;
 
                 Vector3 center = SimMath.ToWorld(s.X, s.Y, s.Z);
                 Vector3 toCenter = center - ray.origin;

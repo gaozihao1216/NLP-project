@@ -2,7 +2,12 @@
   "id": "ship.a_patrol",
   "name": "A级巡逻艇",
   "source": "小说第34章舰船数值表",
-  "base": { "crew": 40, "mainGun": 20, "subGun": 10, "defense": 20 },
+  "base": {
+    "crew": 40,
+    "mainGun": 20,
+    "subGun": 10,
+    "defense": 20
+  },
   "combat": {
     "maxSpeed": 3.2,
     "turnRate": 4.5,
@@ -32,10 +37,35 @@
     "gunDamage": 20,
     "accuracy": 0.85,
     "turrets": [
-      { "id": "bow", "mount": { "right": 0, "up": 0.09, "forward": 0.45 }, "yawCenter": 0, "yawHalfArc": 135, "reloadSeconds": 3.2, "damage": 10 },
-      { "id": "stern", "mount": { "right": 0, "up": 0.06, "forward": -0.45 }, "yawCenter": 180, "yawHalfArc": 135, "reloadSeconds": 3.2, "damage": 10 }
+      {
+        "id": "bow",
+        "mount": {
+          "right": 0,
+          "up": 0.09,
+          "forward": 0.45
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 135,
+        "reloadSeconds": 3.2,
+        "damage": 10
+      },
+      {
+        "id": "stern",
+        "mount": {
+          "right": 0,
+          "up": 0.06,
+          "forward": -0.45
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 135,
+        "reloadSeconds": 3.2,
+        "damage": 10
+      }
     ],
-    "armor": { "beamDr": 0.20, "kineticDr": 0.35 },
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
     "shield": {
       "frontDr": 0.85,
       "sideDr": 0.55,
@@ -51,6 +81,23 @@
       "windowSeconds": 1.5,
       "bufferCapacity": 80,
       "breakSeconds": 6.0
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.4,
+        "thermal": 0.9,
+        "electromagnetic": 1.6
+      },
+      "exposure": {
+        "optical": 0.35,
+        "thermal": 0.25,
+        "electromagnetic": 0.45
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
     },
     "hp": 120
   }

@@ -117,6 +117,7 @@ namespace StarPawn.Combat.Domain.Systems
                     w.Shells.Add(shell);
 
                     s.TurretReload[t] = turret.ReloadSeconds * reloadScale;
+                    s.LastFireTime = w.Clock.Seconds;
                     fired = true;
                     s.FireRejected = false;
                     // Detail 是给人看的一句话；表现层读 Shot 里的结构化字段。

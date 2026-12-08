@@ -31,7 +31,7 @@ namespace StarPawn.Presentation
         public TacticalMapData Data { get; } = new TacticalMapData();
         private readonly Dictionary<string, GameObject> _markers = new Dictionary<string, GameObject>();
         private Camera _camera;
-        private Material _allyMaterial, _enemyMaterial, _rockMaterial, _gridMaterial;
+        private Material _allyMaterial, _enemyMaterial, _rockMaterial, _gridMaterial, _ghostMaterial;
         private float _yaw, _pitch = 25f, _distance = DefaultCameraDistance;
         /// <summary>地图相机焦点（显示单位）。滚轮缩放围绕光标下的地图点平移它。</summary>
         private Vector3 _focus = Vector3.zero;
@@ -41,6 +41,7 @@ namespace StarPawn.Presentation
         {
             _allyMaterial = MakeMaterial(new Color(0.25f, 0.65f, 1f));
             _enemyMaterial = MakeMaterial(new Color(1f, 0.3f, 0.25f));
+            _ghostMaterial = MakeMaterial(new Color(0.65f, 0.22f, 0.2f));
             _rockMaterial = MakeMaterial(new Color(0.6f, 0.55f, 0.45f));
             _gridMaterial = MakeMaterial(new Color(0.12f, 0.25f, 0.32f));
             var background = new GameObject("MapBackgroundCamera");
@@ -138,12 +139,14 @@ namespace StarPawn.Presentation
                     marker.transform.SetParent(transform, false);
                     marker.GetComponent<Collider>().enabled = false;
                     marker.GetComponent<MeshRenderer>().sharedMaterial = entry.IsObstacle
-                        ? _rockMaterial : entry.IsAlly ? _allyMaterial : _enemyMaterial;
+                        ? _rockMaterial : entry.IsAlly ? _allyMaterial
+                        : entry.IsGhost ? _ghostMaterial : _enemyMaterial;
                     _markers.Add(key, marker);
                 }
                 marker.transform.position = SimMath.ToWorld(entry.WorldPositionKm - Data.OriginKm) *
                     (10f / Data.DisplayRadiusKm);
-                float size = entry.IsObstacle ? Math.Max(0.055f, entry.RadiusKm * 20f / Data.DisplayRadiusKm) : 0.18f;
+                float size = entry.IsObstacle ? Math.Max(0.055f, entry.RadiusKm * 20f / Data.DisplayRadiusKm)
+                    : entry.IsGhost ? 0.12f : 0.18f;
                 if (!entry.IsObstacle && IsSelected(entry.Id)) size *= 1.6f;
                 marker.transform.localScale = Vector3.one * size;
             }

@@ -2,7 +2,12 @@
   "id": "ship.d_destroyer",
   "name": "D级驱逐舰",
   "source": "小说第34章舰船数值表",
-  "base": { "crew": 200, "mainGun": 40, "subGun": 20, "defense": 40 },
+  "base": {
+    "crew": 200,
+    "mainGun": 40,
+    "subGun": 20,
+    "defense": 40
+  },
   "combat": {
     "maxSpeed": 2.8,
     "turnRate": 3.2,
@@ -32,11 +37,47 @@
     "gunDamage": 40,
     "accuracy": 0.88,
     "turrets": [
-      { "id": "bow.l", "mount": { "right": 0.27, "up": 0.12, "forward": 0.6 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
-      { "id": "bow.r", "mount": { "right": -0.27, "up": 0.12, "forward": 0.6 }, "yawCenter": 0, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 },
-      { "id": "stern", "mount": { "right": 0, "up": 0.09, "forward": -0.6 }, "yawCenter": 180, "yawHalfArc": 130, "reloadSeconds": 4.5, "damage": 13 }
+      {
+        "id": "bow.l",
+        "mount": {
+          "right": 0.27,
+          "up": 0.12,
+          "forward": 0.6
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 130,
+        "reloadSeconds": 4.5,
+        "damage": 13
+      },
+      {
+        "id": "bow.r",
+        "mount": {
+          "right": -0.27,
+          "up": 0.12,
+          "forward": 0.6
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 130,
+        "reloadSeconds": 4.5,
+        "damage": 13
+      },
+      {
+        "id": "stern",
+        "mount": {
+          "right": 0,
+          "up": 0.09,
+          "forward": -0.6
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 130,
+        "reloadSeconds": 4.5,
+        "damage": 13
+      }
     ],
-    "armor": { "beamDr": 0.20, "kineticDr": 0.35 },
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
     "shield": {
       "frontDr": 0.85,
       "sideDr": 0.55,
@@ -52,6 +93,23 @@
       "windowSeconds": 1.5,
       "bufferCapacity": 160,
       "breakSeconds": 6.0
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.0,
+        "thermal": 0.85,
+        "electromagnetic": 1.2
+      },
+      "exposure": {
+        "optical": 0.4,
+        "thermal": 0.3,
+        "electromagnetic": 0.6
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
     },
     "hp": 300
   },

@@ -7,7 +7,7 @@
   "summary": "战后有人开始注意你。决定与谁靠近。",
   "description": "奥姆斯特元帅的暗示、陈宇的猜疑——军功之外，关系网同样决定你的晋升速度。",
   "references": {
-    "storyNode": "ch1.after_battle"
+    "storyNode": "ch1.debrief_win"
   },
   "prerequisites": {
     "allOf": [
@@ -15,7 +15,7 @@
     ]
   },
   "objectives": [
-    { "id": "obj.decide", "text": "做出选择：上报战功，或接近派系", "kind": "StoryChoice", "targetId": "ch1.after_battle" }
+    { "id": "obj.decide", "text": "做出选择：上报战功，或接近派系", "kind": "StoryChoice", "targetId": "ch1.debrief_win" }
   ],
   "currentObjectiveId": "obj.decide",
   "navigation": {

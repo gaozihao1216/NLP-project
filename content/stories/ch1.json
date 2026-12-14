@@ -1,76 +1,423 @@
 {
   "id": "story.ch1",
+  "title": "小兵传奇：新兵篇",
+  "startNode": "ch1.intro",
+  "counters": {
+    "credits": 1000,
+    "alloy": 200,
+    "merit": 0,
+    "renown": 0,
+    "suspicion": 0,
+    "sorties": 0,
+    "convoyRuns": 0,
+    "battlesWon": 0,
+    "battlesLost": 0
+  },
   "nodes": {
     "ch1.intro": {
+      "kind": "dialogue",
+      "chapter": "序章 · 新兵营",
       "speaker": "机器人教官",
-      "text": "你为什么想当兵？",
+      "text": "你为什么想当兵？——等级不足，你只能进入最后一支步兵训练营。这里原本是纪念性的单位，如今只剩骷髅教官和一群被人遗忘的新兵。",
       "choices": [
         {
           "id": "obey",
           "text": "服从训练，争取军功",
-          "next": "ch1.after_battle"
+          "hint": "军功 +0，进入新兵营",
+          "next": "ch1.bootcamp"
         },
         {
           "id": "resist",
-          "text": "拒绝服从",
+          "text": "拒绝服从，质问教官",
+          "hint": "需要：军功不足 20",
           "condition": "loyaltyBelowThreshold",
           "next": "ch1.conflict"
         }
       ]
     },
-    "ch1.after_battle": {
-      "speaker": "奥姆斯特元帅",
-      "text": "这一仗打得不错。想好站哪边了吗？",
-      "choices": [
-        {
-          "id": "report_merit",
-          "text": "上报战功",
-          "effects": [
-            {
-              "kind": "GrantMerit",
-              "amount": 20
-            }
-          ]
-        },
-        {
-          "id": "court_faction",
-          "text": "接近派系",
-          "effects": [
-            {
-              "kind": "AdjustRelation",
-              "targetId": "npc.chenyu",
-              "amount": 10
-            }
-          ]
-        }
-      ]
-    },
     "ch1.conflict": {
+      "kind": "dialogue",
+      "chapter": "序章 · 新兵营",
       "speaker": "军官",
-      "text": "你拒绝了训练命令。周围的新兵停下手里的活，盯着你看。",
+      "text": "你拒绝了训练命令。周围的新兵停下手里的活，盯着你看。军官缓缓合上档案：档案上写着你的高考成绩——倒数第三。",
       "choices": [
         {
           "id": "back_down",
           "text": "退让，接受安排",
+          "hint": "奥姆斯特忠诚 -5",
+          "next": "ch1.bootcamp",
           "effects": [
-            {
-              "kind": "AdjustRelation",
-              "targetId": "npc.aomusi",
-              "amount": -5
-            }
+            { "kind": "AdjustRelation", "relationKind": "Loyalty", "targetId": "npc.aomusi", "amount": -5 }
           ]
         },
         {
           "id": "hold_firm",
-          "text": "坚持己见",
+          "text": "坚持己见，要求实战机会",
+          "hint": "军功 +5，声望 +1",
+          "next": "ch1.bootcamp",
           "effects": [
-            {
-              "kind": "GrantMerit",
-              "amount": 5
-            }
+            { "kind": "GrantMerit", "amount": 5 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 1 }
           ]
         }
       ]
+    },
+    "ch1.bootcamp": {
+      "kind": "dialogue",
+      "chapter": "序章 · 新兵营",
+      "speaker": "星零（训练辅助人格）",
+      "text": "三个月。骷髅教官把你们当成消耗品，但你在全息沙盘上一次次把劣势打成胜势。我记录了一切——以你的潜力看，步兵营太小了。上级终于批下一份边境侦察任务。",
+      "choices": [
+        {
+          "id": "accept_sortie",
+          "text": "接下任务，率队出击",
+          "hint": "出击次数 +1，进入第一次实战",
+          "next": "ch1.briefing_first",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "sorties", "amount": 1 }
+          ]
+        }
+      ]
+    },
+    "ch1.briefing_first": {
+      "kind": "battle",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "敌情：三艘巡逻艇，正面 520 公里。 shredded 陨石带可做掩体。这是你的第一次实战——我会把提前量解算交给火控，你只需要把舰首对准正确方向。",
+      "battle": {
+        "missionId": "mission.first_contact",
+        "onVictory": "ch1.debrief_win",
+        "onDefeat": "ch1.debrief_loss",
+        "onVictoryEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesWon", "amount": 1 },
+          { "kind": "IncrementCounter", "targetId": "renown", "amount": 2 }
+        ],
+        "onDefeatEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesLost", "amount": 1 }
+        ]
+      },
+      "choices": []
+    },
+    "ch1.debrief_win": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "奥姆斯特元帅",
+      "text": "打得不错。巡逻艇全灭，我方只损失了两艘护航。但军部的通报里，你的名字被排在了最后——有人想替你'保管'这份战功。想好站哪边了吗？",
+      "choices": [
+        {
+          "id": "report_merit",
+          "text": "上报战功，低调行事",
+          "hint": "军功 +20，进入舰队整备",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "GrantMerit", "amount": 20 }
+          ]
+        },
+        {
+          "id": "court_faction",
+          "text": "接近派系，谋求支持",
+          "hint": "陈宇猜疑 +10；信用点 +150（高层暗中补贴）",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "AdjustRelation", "relationKind": "Suspicion", "targetId": "npc.chenyu", "amount": 10 },
+            { "kind": "GrantResource", "amount": 150 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "suspicion", "amount": 10 }
+          ]
+        }
+      ]
+    },
+    "ch1.debrief_loss": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "军官",
+      "text": "战斗失败。舰队残部撤回，军部把你叫去问话——他们更关心谁该背锅，而不是你为什么输了。窗外，几个记者正在拍摄'英雄部队'的宣传片。",
+      "choices": [
+        {
+          "id": "regroup",
+          "text": "承认失误，请求整备后再战",
+          "hint": "声望 +1，进入舰队整备",
+          "next": "ch1.hub",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 1 }
+          ]
+        },
+        {
+          "id": "blame_faction",
+          "text": "把责任推给装备老旧",
+          "hint": "猜疑 +8，信用点 +100（有人替你说话）",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "GrantResource", "amount": 100 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "suspicion", "amount": 8 }
+          ]
+        }
+      ]
+    },
+    "ch1.hub": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "舰队整备完毕。星图已同步到战术台——边境巡逻、星带护航、军官考核都开放了申请。我把可行的任务按优先级排在右侧，点开看详情，确认后再出发。",
+      "choices": [
+        {
+          "id": "sortie_patrol",
+          "text": "星图任务：边境巡逻",
+          "hint": "可重复接取；胜负都会改变后续剧情",
+          "repeatable": true,
+          "next": "ch1.briefing_loop",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "sorties", "amount": 1 }
+          ]
+        },
+        {
+          "id": "sortie_convoy",
+          "text": "星图任务：星带护航",
+          "hint": "需要：胜场 ≥ 1；可重复接取",
+          "repeatable": true,
+          "condition": { "counter": "battlesWon", "op": ">=", "value": 1 },
+          "next": "ch1.briefing_convoy",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "sorties", "amount": 1 },
+            { "kind": "IncrementCounter", "targetId": "convoyRuns", "amount": 1 }
+          ]
+        },
+        {
+          "id": "seek_promotion",
+          "text": "星图任务：军官考核",
+          "hint": "需要：胜场 ≥ 3 且军功 ≥ 100；通往结局",
+          "condition": {
+            "all": [
+              { "counter": "battlesWon", "op": ">=", "value": 3 },
+              { "counter": "merit", "op": ">=", "value": 100 }
+            ]
+          },
+          "next": "ch1.promotion"
+        },
+        {
+          "id": "request_transfer",
+          "text": "星图任务：申请调离前线",
+          "hint": "需要：败场 ≥ 2；另一条结局",
+          "condition": { "counter": "battlesLost", "op": ">=", "value": 2 },
+          "next": "ch1.ending_dismissed"
+        }
+      ]
+    },
+    "ch1.briefing_loop": {
+      "kind": "battle",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "新的巡逻编队进入射程。这次敌人的阵型做了调整，别把上次的成功当成公式——我在火控里保留了提前量解算，但你得自己决定什么时候转向。",
+      "battle": {
+        "missionId": "mission.first_contact",
+        "onVictory": "ch1.loop_win",
+        "onDefeat": "ch1.loop_loss",
+        "onVictoryEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesWon", "amount": 1 },
+          { "kind": "IncrementCounter", "targetId": "renown", "amount": 1 }
+        ],
+        "onDefeatEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesLost", "amount": 1 }
+        ]
+      },
+      "choices": []
+    },
+    "ch1.loop_win": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "又赢了。战报被送到军部，那里的人开始意识到'唐龙'这个名字挡了某些人的路。战利品已经清点完毕。",
+      "choices": [
+        {
+          "id": "take_merit",
+          "text": "把战功记在自己名下",
+          "hint": "军功 +25，合金 +30（占位计数）",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "GrantMerit", "amount": 25 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "alloy", "amount": 30 }
+          ]
+        },
+        {
+          "id": "share_credit",
+          "text": "把战功分给护航舰队",
+          "hint": "声望 +3，奥姆斯特忠诚 +4",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "AdjustRelation", "relationKind": "Loyalty", "targetId": "npc.aomusi", "amount": 4 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 3 }
+          ]
+        }
+      ]
+    },
+    "ch1.loop_loss": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "军官",
+      "text": "又被打回来了。军部会议上，有人提议把你调去后勤，有人说你'运气不好'。你从简报室出来，听见走廊尽头有人在笑。",
+      "choices": [
+        {
+          "id": "retrain",
+          "text": "复盘战术，继续出击",
+          "hint": "声望 +2，进入舰队整备",
+          "next": "ch1.hub",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 2 }
+          ]
+        },
+        {
+          "id": "ask_transfer_now",
+          "text": "提交调离申请",
+          "hint": "需要：败场 ≥ 2；通往结局",
+          "condition": { "counter": "battlesLost", "op": ">=", "value": 2 },
+          "next": "ch1.ending_dismissed"
+        }
+      ]
+    },
+    "ch1.briefing_convoy": {
+      "kind": "battle",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "护航任务：一艘运输舰要通过陨石带，敌舰会试图抢在你前面占据射击阵位。和歼灭战不同，这次你们要守住的是别人的命。",
+      "battle": {
+        "missionId": "mission.first_contact",
+        "onVictory": "ch1.convoy_win",
+        "onDefeat": "ch1.convoy_loss",
+        "onVictoryEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesWon", "amount": 1 },
+          { "kind": "IncrementCounter", "targetId": "credits", "amount": 300 }
+        ],
+        "onDefeatEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesLost", "amount": 1 }
+        ]
+      },
+      "choices": []
+    },
+    "ch1.convoy_win": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "运输舰舰长",
+      "text": "运输舰安全抵达。舰长在通讯频道里说了句'谢谢'，然后立刻切断了画面——他不想被人看见和前线军官说话。",
+      "choices": [
+        {
+          "id": "accept_bonus",
+          "text": "收下感谢费",
+          "hint": "信用点 +200（占位计数）",
+          "next": "ch1.hub",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "credits", "amount": 200 }
+          ]
+        },
+        {
+          "id": "decline_bonus",
+          "text": "拒收，只要一份战报",
+          "hint": "声望 +4",
+          "next": "ch1.hub",
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 4 }
+          ]
+        }
+      ]
+    },
+    "ch1.convoy_loss": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "军官",
+      "text": "运输舰没能保住。调查组来得很快，问题只有一个：谁下的命令让护航舰队摆成那个阵型。你知道答案，但说出来对谁都没好处。",
+      "choices": [
+        {
+          "id": "take_blame",
+          "text": "承担全部责任",
+          "hint": "声望 +3，奥姆斯特忠诚 +6",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "AdjustRelation", "relationKind": "Loyalty", "targetId": "npc.aomusi", "amount": 6 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "renown", "amount": 3 }
+          ]
+        },
+        {
+          "id": "defend_order",
+          "text": "出示星零的战术记录自证",
+          "hint": "陈宇猜疑 +12",
+          "next": "ch1.hub",
+          "effects": [
+            { "kind": "AdjustRelation", "relationKind": "Suspicion", "targetId": "npc.chenyu", "amount": 12 }
+          ],
+          "set": [
+            { "kind": "IncrementCounter", "targetId": "suspicion", "amount": 12 }
+          ]
+        }
+      ]
+    },
+    "ch1.promotion": {
+      "kind": "dialogue",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "奥姆斯特元帅",
+      "text": "你的战功已经压不住了。军部同意安排一次军官考核——通过就授少尉，带一个连队；不通过，就回步兵营继续数地砖。",
+      "choices": [
+        {
+          "id": "accept_trial",
+          "text": "接受考核",
+          "hint": "进入军官考核战；通往晋升结局",
+          "next": "ch1.briefing_trial"
+        },
+        {
+          "id": "delay_trial",
+          "text": "再打几仗，准备得更充分",
+          "hint": "返回舰队整备",
+          "next": "ch1.hub"
+        }
+      ]
+    },
+    "ch1.briefing_trial": {
+      "kind": "battle",
+      "chapter": "第一章 · 边境实战",
+      "speaker": "星零",
+      "text": "考核战：敌军会同时出动主舰和护航编队。考官在观察席上看着，这一仗的胜负不只是军功——它决定你接下来站在哪一边。",
+      "battle": {
+        "missionId": "mission.first_contact",
+        "onVictory": "ch1.ending_promotion",
+        "onDefeat": "ch1.ending_demoted",
+        "onVictoryEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesWon", "amount": 1 }
+        ],
+        "onDefeatEffects": [
+          { "kind": "IncrementCounter", "targetId": "battlesLost", "amount": 1 }
+        ]
+      },
+      "choices": []
+    },
+    "ch1.ending_promotion": {
+      "kind": "ending",
+      "chapter": "结局 · 少尉",
+      "speaker": "奥姆斯特元帅",
+      "text": "考核通过。你被授予少尉军衔，接手一支由全女性士兵组成的 SK23 连队——军部说那是'照顾'，星零说那是'把你放到了没人愿意接的位置'。但至少，你现在有舰队了。\n\n【新兵篇完 · 按 Enter 重开】",
+      "choices": []
+    },
+    "ch1.ending_demoted": {
+      "kind": "ending",
+      "chapter": "结局 · 列兵",
+      "speaker": "军官",
+      "text": "考核失败。通报会上，你的名字被念成'原少尉候选人'。散会后，一个不相识的上校拍了拍你的肩：'年轻人，军队不缺英雄，缺的是听话的人。'\n\n你被降回列兵，调往接近无乱星系的陨石基地。据说那里流放的都是'不听话的人'。\n\n【新兵篇完 · 按 Enter 重开】",
+      "choices": []
+    },
+    "ch1.ending_dismissed": {
+      "kind": "ending",
+      "chapter": "结局 · 离开联邦",
+      "speaker": "星零",
+      "text": "调离申请批准了。有人说你胆小，有人说你聪明。火车驶过边境时，你把军衔章摘下来扔出窗外。\n\n无乱星系有超过两万个割据势力，其中最弱的一支姓唐。你忽然想起骷髅教官那句老话：'没有永恒的军队，只有永恒的机会。'\n\n【新兵篇完 · 按 Enter 重开】",
+      "choices": []
     }
   }
 }

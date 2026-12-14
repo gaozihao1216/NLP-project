@@ -20,6 +20,88 @@ namespace StarPawn.Navigation.Contracts
         public SystemView[] KnownSystems;
     }
 
+    // ---- 星图契约（新版 Demo） ----
+    // 星图只负责“展示 + 选择入口”，移动/剧情/结算仍由 CampaignFacade 执行。
+
+    public class StarMapNodeDefinition
+    {
+        public string SystemId;
+        public string Name;
+        public string Kind;
+        public string Description;
+        public string Threat;
+        public float X;
+        public float Y;
+        public string[] Neighbors = new string[0];
+    }
+
+    public class StarMapMissionDefinition
+    {
+        /// <summary>星图任务键，用于点击定位；不等于战斗 missionId。</summary>
+        public string Key;
+        public string Title;
+        public string Category;
+        public string Difficulty;
+        public string Summary;
+        public string Objective;
+        public string RewardHint;
+        public string MissionId;
+        public string StartChoiceId;
+        public string TargetSystemId;
+        public string RequiredCounterId;
+        public int RequiredCounterValue;
+        public int RequiredMerit;
+        public string CompletionCounterId;
+        public int Order;
+        public float MarkerOffsetX;
+        public float MarkerOffsetY;
+    }
+
+    public sealed class StarMapDefinition
+    {
+        public string Id;
+        public string Title;
+        public string Subtitle;
+        /// <summary>剧情回到这个节点时切到星图。</summary>
+        public string HubNodeId;
+        public StarMapNodeDefinition[] Nodes = new StarMapNodeDefinition[0];
+        public StarMapMissionDefinition[] Missions = new StarMapMissionDefinition[0];
+    }
+
+    public sealed class StarMapNodeView : StarMapNodeDefinition
+    {
+        public bool IsCurrent;
+        public bool IsVisited;
+    }
+
+    public sealed class StarMapMissionView : StarMapMissionDefinition
+    {
+        public bool Available;
+        public string Status;
+        public string LockHint;
+        public int CompletionCount;
+    }
+
+    public sealed class StarMapSnapshot
+    {
+        public string MapId;
+        public string Title;
+        public string Subtitle;
+        public string HubNodeId;
+        public EntityId CurrentSystemId;
+        public int Credits;
+        public int Merit;
+        public int FleetShips;
+        public StarMapNodeView[] Nodes = new StarMapNodeView[0];
+        public StarMapMissionView[] Missions = new StarMapMissionView[0];
+    }
+
+    /// <summary>内容源由 Bootstrap 注入；无 content/ 时使用内置镜像。</summary>
+    public interface IStarMapDefinitionSource
+    {
+        StarMapDefinition Get();
+    }
+
     public interface INavigationService
     {
         NavigationSnapshot Read();

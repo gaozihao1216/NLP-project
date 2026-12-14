@@ -13,6 +13,8 @@ using UnityEngine;
 using StarPawn.Application;
 using StarPawn.Combat.Contracts;
 using StarPawn.Foundation;
+using StarPawn.Narrative.Contracts;
+using StarPawn.Navigation.Contracts;
 using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
@@ -27,9 +29,18 @@ namespace StarPawn.Presentation
         public BattleResult Result { get; private set; }
         public bool ResultShown { get; private set; }
         public string SettleMessage { get; private set; }
+        /// <summary>当前剧情节点。剧情可见时战场暂停，只有战斗节点才进入战斗。</summary>
+        public StoryView Story { get; private set; }
+        public bool StoryVisible { get; private set; } = true;
+        public string StoryMessage { get; private set; }
+        /// <summary>星图模式：停在 hub 节点时打开，战场相机与 HUD 全部让位。</summary>
+        public StarMapSnapshot StarMap { get; private set; }
+        public bool StarMapVisible { get; private set; }
+        public string StarMapMessage { get; private set; }
 
         private CampaignFacade _facade;
         private Func<CampaignFacade> _facadeFactory;
+        private bool _battleRunning;
         private BattleViewRegistry _registry;
         private BattleHud _hud;
         private TacticalMapView _map;
@@ -39,6 +50,7 @@ namespace StarPawn.Presentation
         private const float MinCameraDistance = 6f;
         private const float MaxCameraDistance = 120f;
         private float _camDistance = DefaultCameraDistance;
+        private int _battleCullingMask;
         private float _viewYaw;
         private float _viewPitch;
         private bool _waitingForFireRelease;
@@ -47,7 +59,8 @@ namespace StarPawn.Presentation
         public bool IsScoped => _scopeActive;
         private readonly List<ShipView> _hiddenShips = new List<ShipView>();
 
-        public bool ControlsActive => Cursor.lockState == CursorLockMode.Locked &&
+        public bool ControlsActive => !StoryVisible && !StarMapVisible &&
+            Cursor.lockState == CursorLockMode.Locked &&
             !MapOpen && !ResultShown && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyDown(KeyCode.M);
         public bool CanFire => ControlsActive && !_waitingForFireRelease;
 
@@ -72,6 +85,7 @@ namespace StarPawn.Presentation
 
             StarfieldBuilder.Build();
             MainCamera = BuildCamera();
+            _battleCullingMask = MainCamera.cullingMask;
             var mapObject = new GameObject("TacticalMap");
             mapObject.transform.SetParent(transform, false);
             _map = mapObject.AddComponent<TacticalMapView>();
@@ -94,12 +108,17 @@ namespace StarPawn.Presentation
             _hud.Registry = _registry;
             _hud.Input = InputState;
 
+            GameObject starMapGo = new GameObject("StarMapView");
+            var starMapView = starMapGo.AddComponent<StarMapDemoView>();
+            starMapView.Controller = this;
+
         }
 
         private void Start()
         {
             // Launch 在 AddComponent 返回后注入门面，Start 时依赖才已就绪。
-            StartBattle();
+            // 先展示新兵篇剧情；玩家推进到战斗节点才启动战场。
+            StartCampaignFlow();
         }
 
         private static Camera BuildCamera()
@@ -118,8 +137,121 @@ namespace StarPawn.Presentation
             return cam;
         }
 
+        private void StartCampaignFlow()
+        {
+            _battleRunning = false;
+            Result = null;
+            ResultShown = false;
+            SettleMessage = null;
+            var start = _facade.StartCampaign();
+            RefreshStory();
+            StoryMessage = start.Success ? null : "剧情初始化失败：" + start.Error;
+        }
+
+        private void RefreshStory()
+        {
+            Story = _facade.ReadStory();
+            ResultShown = false;
+
+            // hub 节点整段交给星图：可接任务、任务详情与出发入口都在那里。
+            StarMap = _facade.ReadStarMap();
+            if (StarMap != null && Story != null && Story.NodeId == StarMap.HubNodeId)
+            {
+                OpenStarMap();
+                return;
+            }
+
+            CloseStarMap();
+            StoryVisible = true;
+            SetMapOpen(false, false);
+            ReleasePointer();
+        }
+
+        /// <summary>
+        /// 打开星图。相机保留但剔除全部层、改用纯色清屏，避免停止渲染时出现
+        /// “No cameras rendering”；战斗视图整棵隐藏，HUD 由 StarMapVisible 抑制。
+        /// </summary>
+        private void OpenStarMap()
+        {
+            StoryVisible = false;
+            StarMapVisible = true;
+            ResultShown = false;
+            StarMapMessage = null;
+            SetMapOpen(false, false);
+            if (MainCamera != null)
+            {
+                MainCamera.cullingMask = 0;
+                MainCamera.clearFlags = CameraClearFlags.SolidColor;
+                MainCamera.backgroundColor = new Color(0.01f, 0.013f, 0.03f);
+            }
+            if (_registry != null) _registry.gameObject.SetActive(false);
+            ReleasePointer();
+            StarMap = _facade.ReadStarMap();
+        }
+
+        private void CloseStarMap()
+        {
+            if (!StarMapVisible) return;
+            StarMapVisible = false;
+            StarMap = null;
+            if (_registry != null) _registry.gameObject.SetActive(true);
+            if (MainCamera != null)
+            {
+                MainCamera.cullingMask = _battleCullingMask;
+                MainCamera.clearFlags = CameraClearFlags.Skybox;
+            }
+        }
+
+        /// <summary>星图任务卡片上的「开始任务」。所有校验与推进仍由门面执行。</summary>
+        public void StartStarMapMission(string missionKey)
+        {
+            if (_facade == null || !StarMapVisible) return;
+            var result = _facade.StartStarMapMission(missionKey);
+            if (!result.Success)
+            {
+                StarMapMessage = "无法开始任务：" + result.Error;
+                StarMap = _facade.ReadStarMap();
+                return;
+            }
+            StarMapMessage = null;
+            RefreshStory();
+        }
+
+        public void ChooseStory(string choiceId)
+        {
+            if (_facade == null) return;
+            var result = _facade.ChooseStoryOption(new StoryChoiceId(choiceId));
+            RefreshStory();
+            StoryMessage = result.Success ? null : "选择失败：" + result.Error;
+        }
+
+        public void BeginStoryBattle()
+        {
+            if (_facade == null || Story == null || Story.Battle == null) return;
+            var prepared = _facade.PrepareStoryBattle();
+            if (!prepared.Success)
+            {
+                StoryMessage = "无法进入战斗：" + prepared.Error;
+                return;
+            }
+            StoryMessage = null;
+            StartBattle();
+        }
+
+        public void RestartCampaign()
+        {
+            if (_facadeFactory != null) _facade = _facadeFactory();
+            _battleRunning = false;
+            StartCampaignFlow();
+            StoryMessage = "新兵篇重新开始";
+        }
+
         private void StartBattle()
         {
+            if (StarMapVisible) CloseStarMap();
+            StoryVisible = false;
+            StoryMessage = null;
+            _battleRunning = true;
             SetMapOpen(false, false);
             Result = null;
             ResultShown = false;
@@ -129,7 +261,7 @@ namespace StarPawn.Presentation
             _registry.ResetAll();
             _registry.Fx.ClearAll();
 
-            // 与 CLI 同一套敌舰编成：3 艘巡逻艇，2600 km 正面。
+            // 与 CLI 同一套敌舰编成：3 艘巡逻艇，Z=520（战场中心 Z=260 前方 260 km）。
             EntityId[] enemies =
             {
                 new EntityId("enemy.0"),
@@ -149,7 +281,7 @@ namespace StarPawn.Presentation
 
         private void FixedUpdate()
         {
-            if (_facade == null) return;
+            if (_facade == null || !_battleRunning) return;
 
             if (Snapshot == null) Snapshot = _facade.ReadBattleSnapshot();
 
@@ -163,6 +295,15 @@ namespace StarPawn.Presentation
 
         private void Update()
         {
+            // 星图是纯 GUI 界面：战场不推进、相机不追舰，也不接受战斗输入。
+            if (StarMapVisible) return;
+            if (StoryVisible)
+            {
+                if (Story != null && Story.IsEnding && Input.GetKeyDown(KeyCode.Return)) RestartCampaign();
+                return;
+            }
+            if (!_battleRunning) return;
+
             if (Snapshot != null) _registry.Sync(Snapshot);
 
             if (!ResultShown && Input.GetKeyDown(KeyCode.M)) SetMapOpen(!MapOpen, true);
@@ -186,12 +327,8 @@ namespace StarPawn.Presentation
                       "，用时 " + result.ElapsedSeconds.ToString("0") + " s"
                     : "结算失败：" + settle.Error;
                 Debug.Log("[BattleDemo] " + SettleMessage);
-            }
-
-            if (ResultShown && Input.GetKeyDown(KeyCode.Return))
-            {
-                if (_facadeFactory != null) _facade = _facadeFactory();
-                StartBattle();
+                _battleRunning = false;
+                RefreshStory();
             }
         }
 
@@ -228,6 +365,7 @@ namespace StarPawn.Presentation
 
         private void LateUpdate()
         {
+            if (StarMapVisible) return;
             // 所有舰体 View 更新后再追踪，使用同一份显示位置避免相对抖动。
             FollowCamera();
             float targetFov = _scopeActive ? ScopeFieldOfView(ScopeMagnification) : 60f;

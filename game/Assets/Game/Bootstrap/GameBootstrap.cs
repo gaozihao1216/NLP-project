@@ -11,6 +11,7 @@ using StarPawn.Economy.Domain;
 using StarPawn.Fleet.Domain;
 using StarPawn.Foundation;
 using StarPawn.Infrastructure;
+using StarPawn.Narrative.Contracts;
 using StarPawn.Narrative.Domain;
 using StarPawn.Navigation.Domain;
 using StarPawn.Officer.Domain;
@@ -32,6 +33,11 @@ namespace StarPawn.Bootstrap
         /// </summary>
         public static CampaignFacade Create(bool highCommandCoversSupply = true, string contentRoot = null, bool demoSquads = false, int escortCount = 5)
         {
+            // 给了 contentRoot 就必须从 stories/ch1.json 起剧情；没给才用内置两节点演示。
+            INarrativeRuntime narrative = string.IsNullOrEmpty(contentRoot)
+                ? new FakeNarrativeRuntime()
+                : new DataDrivenNarrativeRuntime(new JsonStoryDefinitionSource(contentRoot).Get());
+
             var services = new GameServices
             {
                 Navigation = new FakeNavigationService(new EntityId("sys.kaila")),
@@ -39,12 +45,16 @@ namespace StarPawn.Bootstrap
                 Economy = new FakeEconomyService(highCommandCoversSupply),
                 Progression = new FakeProgressionService(),
                 Relations = new FakeRelationsService(),
-                Narrative = new FakeNarrativeRuntime(),
+                Narrative = narrative,
                 Combat = new CombatRuntime(),
                 Ships = ResolveShips(contentRoot),
                 Advisor = new RuleBasedOfficer(),
                 TacticalHints = new RuleBasedOfficer() as StarPawn.Officer.Contracts.ITacticalHintProvider,
-                Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot)
+                Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot),
+                // 星图与剧情同口径：没有内容目录时用内置镜像，给了目录就必须读到。
+                StarMaps = string.IsNullOrEmpty(contentRoot)
+                    ? new BuiltinStarMapSource()
+                    : new JsonStarMapSource(contentRoot)
             };
             return new CampaignFacade(services);
         }

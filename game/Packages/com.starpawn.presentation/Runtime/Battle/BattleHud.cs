@@ -10,6 +10,7 @@
 
 using UnityEngine;
 using StarPawn.Combat.Contracts;
+using StarPawn.Narrative.Contracts;
 
 namespace StarPawn.Presentation
 {
@@ -25,6 +26,9 @@ namespace StarPawn.Presentation
         private BattleSnapshot _snap;
 
         private GUIStyle _bannerStyle;
+        private GUIStyle _storyTitleStyle;
+        private GUIStyle _storyBodyStyle;
+        private GUIStyle _storyHintStyle;
         private string _banner;
         private float _bannerUntil;
         private AssistMode _lastAssistMode;
@@ -42,13 +46,22 @@ namespace StarPawn.Presentation
 
         private void Update()
         {
+            if (Controller != null && (Controller.StoryVisible || Controller.StarMapVisible)) return;
             _snap = Controller != null ? Controller.Snapshot : null;
             TrackAssist(FindFlagship(_snap, Input != null ? Input.CurrentSquadIndex : 0, includeDead: true));
         }
 
         private void OnGUI()
         {
-            if (Controller != null && Controller.MapOpen) return;
+            if (Controller == null) return;
+            // 星图模式下整个 HUD 让位，避免战斗背景与数值条透到星图后面。
+            if (Controller.StarMapVisible) return;
+            if (Controller.StoryVisible)
+            {
+                DrawStoryPanel();
+                return;
+            }
+            if (Controller.MapOpen) return;
             ShipSnapshot player = FindPlayer(_snap);
             if (Controller != null && Controller.ControlsActive)
                 DrawCross(Screen.width * 0.5f, Screen.height * 0.5f, 6f, Color.white, null);
@@ -66,6 +79,83 @@ namespace StarPawn.Presentation
             {
                 DrawResultBanner();
             }
+        }
+
+        // ---- 剧情灰盒面板 ----
+
+        private void EnsureStoryStyles()
+        {
+            if (_storyTitleStyle != null) return;
+            _storyTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 17, wordWrap = true };
+            _storyBodyStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
+            _storyHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
+        }
+
+        private void DrawStoryPanel()
+        {
+            EnsureStoryStyles();
+            GUI.Box(new Rect(0f, 0f, Screen.width, Screen.height), "");
+            var story = Controller.Story;
+            if (story == null)
+            {
+                GUI.Label(new Rect(40f, 40f, 400f, 40f), "剧情尚未初始化", _storyTitleStyle);
+                return;
+            }
+
+            int choiceCount = story.Choices != null ? story.Choices.Length : 0;
+            float panelW = Mathf.Min(820f, Screen.width - 40f);
+            float panelH = 330f + choiceCount * 42f + (story.IsEnding ? 44f : 0f);
+            float left = (Screen.width - panelW) * 0.5f;
+            float top = Mathf.Max(18f, (Screen.height - panelH) * 0.5f);
+            GUI.Box(new Rect(left, top, panelW, panelH), "");
+
+            GUI.Label(new Rect(left + 24f, top + 16f, panelW - 48f, 28f),
+                string.IsNullOrEmpty(story.Chapter) ? "新兵篇" : story.Chapter, _storyTitleStyle);
+            GUI.Label(new Rect(left + 24f, top + 48f, panelW - 48f, 24f), story.Speaker ?? "", _storyBodyStyle);
+            GUI.Label(new Rect(left + 24f, top + 76f, panelW - 48f, 120f), story.Text ?? "", _storyBodyStyle);
+
+            float y = top + 202f;
+            if (!string.IsNullOrEmpty(Controller.StoryMessage))
+            {
+                GUI.Label(new Rect(left + 24f, y, panelW - 48f, 22f), Controller.StoryMessage, _storyHintStyle);
+                y += 24f;
+            }
+            if (!string.IsNullOrEmpty(Controller.SettleMessage))
+            {
+                GUI.Label(new Rect(left + 24f, y, panelW - 48f, 22f), Controller.SettleMessage, _storyHintStyle);
+                y += 24f;
+            }
+
+            if (story.Choices != null)
+            {
+                for (int i = 0; i < story.Choices.Length; i++)
+                {
+                    var choice = story.Choices[i];
+                    string label = choice.Text ?? choice.Id.ToString();
+                    if (!string.IsNullOrEmpty(choice.RequirementHint)) label += "   [" + choice.RequirementHint + "]";
+                    var rect = new Rect(left + 24f, y, panelW - 48f, 36f);
+                    if (choice.Available)
+                    {
+                        if (GUI.Button(rect, label)) Controller.ChooseStory(choice.Id.ToString());
+                    }
+                    else GUI.Box(rect, label + "（条件未满足）");
+                    y += 42f;
+                }
+            }
+
+            if (story.Battle != null && GUI.Button(new Rect(left + 24f, y, panelW - 48f, 36f),
+                    "进入战斗（任务：" + story.Battle.MissionId + "）"))
+                Controller.BeginStoryBattle();
+            if (story.IsEnding && GUI.Button(new Rect(left + 24f, y + (story.Battle != null ? 42f : 0f),
+                    panelW - 48f, 36f), "重开新兵篇（或按 Enter）"))
+                Controller.RestartCampaign();
+
+            string counters = "";
+            if (story.Counters != null)
+                foreach (var counter in story.Counters)
+                    counters += counter.Id + " " + counter.Value + "   ";
+            GUI.Box(new Rect(left + 24f, top + panelH - 58f, panelW - 48f, 42f),
+                "剧情计数（占位，不影响战斗/经济）  " + counters);
         }
 
         // ---- 飞行辅助：状态行与提示 ----
@@ -252,8 +342,7 @@ namespace StarPawn.Presentation
             GUI.Label(new Rect(Screen.width * 0.5f - 120f, Screen.height * 0.25f, 240f, 60f), title);
             GUI.color = Color.white;
             string msg = Controller.SettleMessage ?? "";
-            GUI.Label(new Rect(Screen.width * 0.5f - 180f, Screen.height * 0.25f + 46f, 360f, 24f),
-                msg + "   按 Enter 重新开局");
+            GUI.Label(new Rect(Screen.width * 0.5f - 180f, Screen.height * 0.25f + 46f, 360f, 24f), msg);
         }
 
         private ShipSnapshot FindPlayer(BattleSnapshot snap)

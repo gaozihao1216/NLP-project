@@ -9,7 +9,7 @@
   "references": {
     "missionId": "mission.first_contact",
     "startStoryNode": "ch1.intro",
-    "endStoryNode": "ch1.after_battle"
+    "endStoryNode": "ch1.debrief_win"
   },
   "prerequisites": {
     "allOf": [
@@ -19,7 +19,7 @@
   "objectives": [
     { "id": "obj.travel", "text": "航行至边境前哨（中州星）", "kind": "ReachSystem", "targetId": "sys.zhongzhou" },
     { "id": "obj.engage", "text": "击毁敌方巡逻编队", "kind": "CompleteMission", "targetId": "mission.first_contact" },
-    { "id": "obj.report", "text": "返回复命", "kind": "StoryNodeReached", "targetId": "ch1.after_battle" }
+    { "id": "obj.report", "text": "返回复命", "kind": "StoryNodeReached", "targetId": "ch1.debrief_win" }
   ],
   "currentObjectiveId": "obj.travel",
   "navigation": {

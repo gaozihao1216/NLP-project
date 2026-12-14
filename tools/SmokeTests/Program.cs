@@ -652,6 +652,7 @@ internal static class Program
         Console.WriteLine("=== StarPawn 关键契约测试 ===\n");
 
         TestCampaignAndContent();
+        TestStoryContentAndRuntime();
         TestCombatMathAndTargeting();
         TestShieldArmorAndDamage();
         TestEnergyWeaponsAndTurrets();
@@ -870,6 +871,122 @@ internal static class Program
             Check("战斗结果数组深拷贝", second.DestroyedEnemyIds[0] != new EntityId("tampered"));
         }
 
+    }
+
+    // === 1b. 内容驱动剧情：载入、条件、战斗分支与重开 ===
+    private static void TestStoryContentAndRuntime()
+    {
+        string shipsDir = FindContentShipsDir();
+        Check("剧情配置根目录可定位", shipsDir != null, shipsDir ?? "(null)");
+        if (shipsDir == null) return;
+        string root = Directory.GetParent(shipsDir).FullName;
+
+        var errors = new BasicContentValidator().Validate(root);
+        Check("扩写剧情通过内容校验", errors.Length == 0, string.Join("; ", errors));
+
+        var definition = new JsonStoryDefinitionSource(root).Get();
+        Check("剧情入口读取自配置", definition.StartNodeId == "ch1.intro" &&
+            definition.Nodes.ContainsKey("ch1.briefing_first"), definition.StartNodeId);
+        Check("战斗节点读取胜负分支", definition.Nodes["ch1.briefing_first"].Battle != null &&
+            definition.Nodes["ch1.briefing_first"].Battle.OnVictory == "ch1.debrief_win" &&
+            definition.Nodes["ch1.briefing_first"].Battle.OnDefeat == "ch1.debrief_loss");
+
+        var bootstrapFacade = GameBootstrap.Create(true, root);
+        var bootstrapStart = bootstrapFacade.StartCampaign();
+        Check("Bootstrap 注入数据驱动剧情", bootstrapStart.Success &&
+            bootstrapFacade.ReadStory().NodeId == "ch1.intro" &&
+            bootstrapFacade.ReadStory().Choices.Length == 2, bootstrapStart.Error.Code);
+
+        // 剧情流程用 FakeCombatRuntime 收敛战斗时长；真实战斗本身由其它测试覆盖。
+        GameServices s;
+        CampaignFacade facade;
+        s = Build(out facade);
+        s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(definition);
+        s.StarMaps = new JsonStarMapSource(root);
+        facade = new CampaignFacade(s);
+        var started = facade.StartCampaign();
+        Check("内容剧情初始化成功", started.Success && facade.ReadStory().NodeId == "ch1.intro", started.Error.Code);
+        Check("剧情视图带章节与选项", facade.ReadStory().Choices.Length == 2 &&
+            !string.IsNullOrEmpty(facade.ReadStory().Chapter));
+
+        var obey = facade.ChooseStoryOption(new StoryChoiceId("obey"));
+        Check("新兵营分支推进", obey.Success && facade.ReadStory().NodeId == "ch1.bootcamp", obey.Error.Code);
+        var sortie = facade.ChooseStoryOption(new StoryChoiceId("accept_sortie"));
+        Check("出击进入战斗节点", sortie.Success && facade.ReadStory().NodeId == "ch1.briefing_first" &&
+            facade.ReadStory().Battle != null, sortie.Error.Code);
+        var prepared = facade.PrepareStoryBattle();
+        Check("战斗任务由剧情指定", prepared.Success &&
+            facade.ReadStory().Battle.MissionId == "mission.first_contact", prepared.Error.Code);
+
+        var spec = facade.LaunchBattle(new[] { new EntityId("enemy.001") });
+        FinishBattle(s, facade, spec.BattleId);
+        var settled = facade.SettleBattle(spec.BattleId);
+        var afterBattle = facade.ReadStory();
+        Check("战后按胜负进入简报", settled.Success &&
+            (afterBattle.NodeId == "ch1.debrief_win" || afterBattle.NodeId == "ch1.debrief_loss"),
+            settled.Error.Code + " node=" + afterBattle.NodeId);
+
+        string branchNode = afterBattle.NodeId;
+        var repeat = facade.SettleBattle(spec.BattleId);
+        Check("重复结算不重走剧情", !repeat.Success && facade.ReadStory().NodeId == branchNode, repeat.Error.Code);
+
+        string debriefChoice = branchNode == "ch1.debrief_win" ? "report_merit" : "regroup";
+        var debrief = facade.ChooseStoryOption(new StoryChoiceId(debriefChoice));
+        var hub = facade.ReadStory();
+        Check("战后选择回到整备", debrief.Success && hub.NodeId == "ch1.hub", debrief.Error.Code);
+
+        var convoy = Array.Find(hub.Choices, c => c.Id.ToString() == "sortie_convoy");
+        var promotion = Array.Find(hub.Choices, c => c.Id.ToString() == "seek_promotion");
+        var transfer = Array.Find(hub.Choices, c => c.Id.ToString() == "request_transfer");
+        Check("计数条件控制可选分支", convoy != null && promotion != null && transfer != null &&
+            convoy.Available == ("ch1.debrief_win" == branchNode) && !promotion.Available && !transfer.Available,
+            "convoy=" + (convoy != null && convoy.Available) +
+            " promotion=" + (promotion != null && promotion.Available) +
+            " transfer=" + (transfer != null && transfer.Available));
+
+        // 星图：hub 节点上任务清单直接复用剧情选项的可用性，不另开一套任务状态。
+        var starMap = facade.ReadStarMap();
+        var patrolCard = starMap != null ? Array.Find(starMap.Missions, m => m.Key == "patrol_border") : null;
+        var convoyCard = starMap != null ? Array.Find(starMap.Missions, m => m.Key == "convoy_escort") : null;
+        var trialCard = starMap != null ? Array.Find(starMap.Missions, m => m.Key == "officer_trial") : null;
+        var transferCard = starMap != null ? Array.Find(starMap.Missions, m => m.Key == "transfer_front") : null;
+        Check("hub 节点生成星图快照", starMap != null && starMap.Nodes.Length == 6 &&
+            starMap.Missions.Length == 4 && starMap.HubNodeId == "ch1.hub",
+            starMap == null ? "null" : starMap.Nodes.Length + "/" + starMap.Missions.Length);
+        Check("星图任务可用性与剧情条件一致", patrolCard != null && patrolCard.Available &&
+            convoyCard != null && convoyCard.Available == ("ch1.debrief_win" == branchNode) &&
+            trialCard != null && !trialCard.Available && transferCard != null && !transferCard.Available,
+            "patrol=" + (patrolCard != null && patrolCard.Available) +
+            " convoy=" + (convoyCard != null && convoyCard.Available) +
+            " trial=" + (trialCard != null && trialCard.Available));
+        Check("星图航线邻接成立", starMap != null && Array.Exists(starMap.Nodes,
+            n => n.SystemId == "sys.kaila" && Array.IndexOf(n.Neighbors, "sys.zhongzhou") >= 0));
+
+        var lockedStart = facade.StartStarMapMission("officer_trial");
+        Check("锁定任务不能从星图开始", !lockedStart.Success && lockedStart.Error.Code == "MISSION_LOCKED",
+            lockedStart.Error.Code);
+
+        var startedMission = facade.StartStarMapMission("patrol_border");
+        Check("星图任务进入剧情简报", startedMission.Success &&
+            facade.ReadStory().NodeId == "ch1.briefing_loop" && facade.ReadStory().Battle != null,
+            startedMission.Error.Code + " node=" + facade.ReadStory().NodeId);
+
+        facade.PrepareStoryBattle();
+        var loopSpec = facade.LaunchBattle(new[] { new EntityId("enemy.loop") });
+        FinishBattle(s, facade, loopSpec.BattleId);
+        facade.SettleBattle(loopSpec.BattleId);
+        string loopNode = facade.ReadStory().NodeId;
+        facade.ChooseStoryOption(new StoryChoiceId(loopNode == "ch1.loop_win" ? "take_merit" : "retrain"));
+        var starMapAgain = facade.ReadStarMap();
+        var patrolAgain = starMapAgain != null ? Array.Find(starMapAgain.Missions, m => m.Key == "patrol_border") : null;
+        Check("重复任务返回星图并累计完成次数", facade.ReadStory().NodeId == "ch1.hub" &&
+            patrolAgain != null && patrolAgain.Available && patrolAgain.CompletionCount >= 1,
+            "node=" + facade.ReadStory().NodeId +
+            " count=" + (patrolAgain != null ? patrolAgain.CompletionCount : -1));
+
+        var fresh = GameBootstrap.Create(true, root);
+        fresh.StartCampaign();
+        Check("重开后剧情回到入口", fresh.ReadStory().NodeId == "ch1.intro");
     }
 
     // === 2. 战斗数学、扫掠碰撞、飞控回正、提前量与锁定 ===
@@ -4248,14 +4365,46 @@ internal static class Program
                 complete &= flagships == 1 && escorts == 5;
             }
             Check("Unity 演示四队均有主舰和副舰", complete);
+
+            // 1/5 演示尺度：半径 700 / 中心 Z=260；友军网格 ±120 / ±60，敌舰在 Z=520。
+            bool gridOk = true;
+            for (int squad = 0; squad < 4; squad++)
+            {
+                var flagship = Array.Find(spec.Allies, a => a.SquadIndex == squad &&
+                    a.Role == StarPawn.Combat.Contracts.SquadRole.Flagship);
+                gridOk &= flagship != null &&
+                    Math.Abs(flagship.Spawn.X - ((squad % 2) * 240f - 120f)) < 1e-3f &&
+                    Math.Abs(flagship.Spawn.Z - ((squad / 2) * 120f - 60f)) < 1e-3f;
+            }
+            Check("友军出生网格随战场同比缩小", gridOk);
+
+            bool spawnsInside = true, allyGridBounded = true;
+            float centerZ = spec.BattlefieldCenterKm.Z, battleRadius = spec.BattlefieldRadiusKm;
+            foreach (var ally in spec.Allies)
+            {
+                var offset = new Vec3(ally.Spawn.X, ally.Spawn.Y, ally.Spawn.Z - centerZ);
+                spawnsInside &= offset.Length < battleRadius;
+                allyGridBounded &= Math.Abs(ally.Spawn.X) <= 130f && Math.Abs(ally.Spawn.Z) <= 70f;
+            }
+            foreach (var enemy in spec.Enemies)
+            {
+                var offset = new Vec3(enemy.Spawn.X, enemy.Spawn.Y, enemy.Spawn.Z - centerZ);
+                spawnsInside &= offset.Length < battleRadius;
+            }
+            Check("友军出生点不超出缩小后的部署网格", allyGridBounded);
+            Check("敌我出生点均在缩小后的战场内", spawnsInside,
+                "radius=" + battleRadius + " centerZ=" + centerZ);
+            Check("敌舰出生点同比缩小", spec.Enemies.Length == 1 &&
+                spec.Enemies[0].Spawn.X == -120f && spec.Enemies[0].Spawn.Z == 520f);
+
             var fleet = new StarPawn.Fleet.Domain.FakeFleetService(true);
             fleet.RestoreState(fleet.CaptureState());
             Check("持久舰队快照保留分队归属", fleet.Read().Ships[6].SquadIndex == 3);
             var data = new StarPawn.Presentation.TacticalMapData();
             data.Reset(snapshot);
-            Check("地图使用固定战场中心与半径", data.OriginKm.Z == 1300f && data.DisplayRadiusKm == 3500f);
+            Check("地图使用固定战场中心与半径", data.OriginKm.Z == 260f && data.DisplayRadiusKm == 700f);
             var nav = facade.SubmitCombatCommand(new SquadNavigationCommand
-                { SquadIndex = 3, TargetX = 0f, TargetY = 0f, TargetZ = 2000f });
+                { SquadIndex = 3, TargetX = 0f, TargetY = 0f, TargetZ = 500f });
             Check("导航使用地图同一任务区域而非旧 400km", nav.Success);
             var outside = facade.SubmitCombatCommand(new SquadNavigationCommand
                 { SquadIndex = 3, TargetZ = 10000f });

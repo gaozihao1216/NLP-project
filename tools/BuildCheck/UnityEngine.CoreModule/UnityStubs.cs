@@ -393,15 +393,41 @@ namespace UnityEngine
         LowerLeft, LowerCenter, LowerRight
     }
 
-    /// <summary>IMGUI 样式。桩只给 HUD 会用到的两个成员（对齐与字号）。</summary>
+    /// <summary>IMGUI 状态：背景贴图与文字颜色，签名与 Unity 一致。</summary>
+    public class GUIStyleState
+    {
+        public Color textColor { get; set; } = Color.white;
+        public Texture2D background { get; set; }
+    }
+
+    /// <summary>IMGUI 样式。桩覆盖表现层实际用到的成员（对齐、字号、换行、三种状态）。</summary>
     public class GUIStyle
     {
         public TextAnchor alignment { get; set; } = TextAnchor.UpperLeft;
         public int fontSize { get; set; } = 12;
+        public bool wordWrap { get; set; } = false;
+        public GUIStyleState normal { get; set; } = new GUIStyleState();
+        public GUIStyleState hover { get; set; } = new GUIStyleState();
+        public GUIStyleState active { get; set; } = new GUIStyleState();
         public GUIStyle() { }
         public GUIStyle(GUIStyle other)
         {
-            if (other != null) { alignment = other.alignment; fontSize = other.fontSize; }
+            if (other != null)
+            {
+                alignment = other.alignment;
+                fontSize = other.fontSize;
+                wordWrap = other.wordWrap;
+                CopyState(other.normal, normal);
+                CopyState(other.hover, hover);
+                CopyState(other.active, active);
+            }
+        }
+
+        private static void CopyState(GUIStyleState from, GUIStyleState to)
+        {
+            if (from == null || to == null) return;
+            to.textColor = from.textColor;
+            to.background = from.background;
         }
     }
 
@@ -409,6 +435,7 @@ namespace UnityEngine
     {
         public GUIStyle label { get; set; } = new GUIStyle();
         public GUIStyle box { get; set; } = new GUIStyle();
+        public GUIStyle button { get; set; } = new GUIStyle();
     }
 
     public static class GUI
@@ -416,6 +443,7 @@ namespace UnityEngine
         public static Color color { get; set; } = Color.white;
         public static GUISkin skin { get; set; } = new GUISkin();
         public static bool Button(Rect rect, string text) => false;
+        public static bool Button(Rect rect, string text, GUIStyle style) => false;
         public static void Box(Rect rect, string text) { }
         public static void Box(Rect rect, string text, GUIStyle style) { }
         public static void Label(Rect rect, string text) { }

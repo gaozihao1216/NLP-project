@@ -11,6 +11,7 @@
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/MiniJson.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/ShipConfigParser.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/ShipCatalog.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/SkillUnitCatalog.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Combat_Contracts.csproj" />

@@ -48,7 +48,8 @@ namespace StarPawn.Combat.Domain.Systems
                                  Math.Abs(s.AppliedAngularInput.Z)) / 3f;
                 // 飞控反喷的电费忽略：RCS 单次脉冲的能耗比主推进小一个量级，
                 // 且松键后的残余减速本来就不该让玩家觉得「停下来也要花电」。
-                float turnDrain = prof.TurnDrainPerSec * turnUse / eff;
+                // 技能单位按表格口径不耗推进 / 转向电；尾焰暴露仍由 ThrustSetpoint 产生。
+                float turnDrain = s.FreeMovementCost ? 0f : prof.TurnDrainPerSec * turnUse / eff;
 
                 // 滞回解锁放在计费之前：这一 tick 才用得上推进。
                 if (s.PropulsionLocked && s.Energy >= prof.Capacity * prof.RestartFraction)
@@ -60,13 +61,15 @@ namespace StarPawn.Combat.Domain.Systems
 
                 // 锁定时推进不工作，也就没有主推进负载——只按转向收费。
                 float thrustUse = 0f;
-                if (!s.PropulsionLocked)
+                if (!s.FreeMovementCost && !s.PropulsionLocked)
                 {
                     thrustUse = Math.Abs(s.ThrustSetpoint);
                     // 反推的喷口效率低：同样推力要多花一点电。
                     if (s.ThrustSetpoint < 0f) thrustUse *= 1.4f;
                 }
-                float thrustDrain = prof.PropulsionDrainPerSec * thrustUse / eff;
+                float thrustDrain = s.FreeMovementCost
+                    ? 0f
+                    : prof.PropulsionDrainPerSec * thrustUse / eff;
 
                 // 这一档推力会把电打穿：本 tick 就先熄火再计费，不是先扣电、事后才把推力清零。
                 // 差别就是「扣了电却没加速」——玩家感觉得到，而且熄火后持续请求满推的舰

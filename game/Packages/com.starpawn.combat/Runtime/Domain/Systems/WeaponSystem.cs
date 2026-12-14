@@ -201,6 +201,7 @@ namespace StarPawn.Combat.Domain.Systems
 
             Vec3 aim;
             CombatShip target = s.HasLock ? w.FindShip(s.LockedTargetId) : null;
+            s.AimUsesLead = target != null && target.IsAlive;
             if (target != null && target.IsAlive)
             {
                 if (!CombatMath.TryLeadPoint(mount, s.Velocity, target.Pos, target.Velocity,

@@ -53,6 +53,8 @@ namespace StarPawn.Presentation
         /// <summary>玩家操控的旗舰。快照里找不到（阵亡）时 HasPlayer=false，不发操舵命令。</summary>
         public EntityId PlayerShipId { get; private set; }
         public bool HasPlayer { get; private set; }
+        /// <summary>玩家当前接管的僚机领头机；空表示正在操控常规分队主舰。</summary>
+        public EntityId ControlledWingmanId { get; private set; }
         /// <summary>当前操作分队（1/2/3/4 切换，0 起算）。操舵/开火/锁定的接收舰 = 该分队主舰。</summary>
         public int CurrentSquadIndex { get; private set; }
 
@@ -94,10 +96,31 @@ namespace StarPawn.Presentation
             }
         }
 
+        /// <summary>由场景总控写入技能入口的即时错误提示，HUD 统一从 LastCommandError 读。</summary>
+        public void SetCommandError(string message)
+        {
+            LastCommandError = message;
+        }
+
+        /// <summary>由场景总控在接管 / 释放僚机时切换输入目标，并清掉上一艘舰的本地状态。</summary>
+        public void SetControlledWingman(EntityId leaderId)
+        {
+            ControlledWingmanId = leaderId;
+            _pendingAssistMode = null;
+            _thrustStep = 0;
+            ThrustSetpoint = 0f;
+            LockedTargetId = new EntityId();
+            ManualAimActive = false;
+            LastCommandError = null;
+            if (!leaderId.IsEmpty) PlayerShipId = leaderId;
+            else PlayerShipId = new EntityId();
+        }
+
         public void ResetFor(BattleStartSpec spec)
         {
             PlayerShipId = new EntityId();
             HasPlayer = false;
+            ControlledWingmanId = new EntityId();
             CurrentSquadIndex = 0;
             _thrustStep = 0;
             ThrustSetpoint = 0f;
@@ -124,6 +147,12 @@ namespace StarPawn.Presentation
             if (Input.GetKeyDown(KeyCode.Alpha3)) SelectSquad(2);
             if (Input.GetKeyDown(KeyCode.Alpha4)) SelectSquad(3);
             if (!controller.ControlsActive) return;
+            // V：技能 / 接管切换。由场景总控判断当前是部署、接管还是释放。
+            if (Input.GetKeyDown(KeyCode.V))
+            {
+                controller.HandleSkillKey();
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.Space))
             {
                 // 档位循环本身就是一次推力指令：先取消导航/辅助，再换档，本步的手动推力才不会被覆盖。
@@ -435,9 +464,30 @@ namespace StarPawn.Presentation
             // **每次都用当前快照重绑**，不要缓存上一次的 ShipSnapshot：快照是每 tick 新建的
             // 一组对象，缓存住的那个永远停在当时的数值上——辅助模式、锁定目标这些逐帧变化的
             // 字段就读不到了（表现层会一直以为「辅助没开」）。
-            _player = FindFlagship(snap, CurrentSquadIndex);
+            if (!ControlledWingmanId.IsEmpty)
+            {
+                _player = FindShipById(snap, ControlledWingmanId);
+                if (_player == null)
+                {
+                    // 僚机被回收时交由规则层释放控制权，这里只把本地输入退回主舰。
+                    ControlledWingmanId = new EntityId();
+                    _player = FindFlagship(snap, CurrentSquadIndex);
+                }
+            }
+            else
+            {
+                _player = FindFlagship(snap, CurrentSquadIndex);
+            }
             HasPlayer = _player != null;
             if (HasPlayer) PlayerShipId = _player.ShipId;
+        }
+
+        private static ShipSnapshot FindShipById(BattleSnapshot snap, EntityId id)
+        {
+            if (snap == null || snap.Ships == null) return null;
+            for (int i = 0; i < snap.Ships.Length; i++)
+                if (snap.Ships[i].ShipId == id && snap.Ships[i].IsAlive) return snap.Ships[i];
+            return null;
         }
 
         /// <summary>

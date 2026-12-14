@@ -23,6 +23,12 @@ namespace StarPawn.Combat.Domain
         public readonly List<CombatShip> Ships = new List<CombatShip>();
         public readonly List<Projectile> Shells = new List<Projectile>();
         public readonly List<Obstacle> Rocks = new List<Obstacle>();
+        /// <summary>
+        /// 技能单位小队。过期 / 被击毁后保留记录只为 CD 判定和快照历史，Active=false。
+        /// </summary>
+        public readonly List<SkillUnitGroup> SkillGroups = new List<SkillUnitGroup>();
+        /// <summary>玩家当前接管的技能单位；空表示玩家在操控常规分队主舰。</summary>
+        public EntityId PlayerControlledSkillUnitId;
 
         /// <summary>玩家阵营视角下，每艘敌舰的共享接触记录。</summary>
         public readonly Dictionary<EntityId, VisibilityRecord> PlayerVisibility = new Dictionary<EntityId, VisibilityRecord>();
@@ -43,11 +49,13 @@ namespace StarPawn.Combat.Domain
 
         private int _nextShellSerial;
         private int _nextObstacleSerial;
+        private int _nextSkillGroupSerial;
 
         public float Dt => Spec != null ? Spec.FixedStep : 0f;
 
         public string NextShellId() => "shell." + (_nextShellSerial++);
         public string NextObstacleId() => Spec.BattleId + ".rock." + (_nextObstacleSerial++);
+        public string NextSkillGroupId() => Spec.BattleId + ".skill." + (_nextSkillGroupSerial++);
 
         public CombatShip FindShip(EntityId id)
         {

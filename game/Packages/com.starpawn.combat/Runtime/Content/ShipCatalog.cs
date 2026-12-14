@@ -174,21 +174,44 @@ namespace StarPawn.Combat.Content
                         Turret("stern.r", -0.33f, 0.09f, -0.81f, 180f, 140f, 6f, 25f, 900f, 3200f)
                     },
                     new DetectionProfile(1.1f, 0.7f, 1.4f, 0.45f, 0.35f, 0.75f, 900f, 350f, 2500f)),
+                ["ship.u_patrol_craft"] = Make(
+                    90f, 5.5f, 8f, 0f, 1400f, 700f, 3f, 0.6f, 0.45f,
+                    new ManeuverProfile(0.9f, 8f, 5f, 12f, 32f, 20f, 48f),
+                    new PowerProfile(80f, 4f, 0f, 0f, 0f, 0.2f),
+                    new ShieldProfile(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.3f),
+                    new OverloadProfile(20f, 1.5f, 20f, 6f),
+                    new TurretProfile[0],
+                    new DetectionProfile(1.6f, 0.7f, 1.8f, 0.25f, 0.2f, 0.35f, 1200f, 300f, 3000f),
+                    shieldRadiusKm: 0.45f, unarmed: true),
+                ["ship.u_wingman"] = Make(
+                    120f, 7.5f, 14f, 10f, 1800f, 800f, 2.2f, 0.9f, 0.4f,
+                    new ManeuverProfile(1.4f, 14f, 10f, 20f, 56f, 40f, 80f),
+                    new PowerProfile(100f, 4f, 0f, 0f, 0.6f, 0.2f),
+                    new ShieldProfile(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.3f),
+                    new OverloadProfile(22f, 1.5f, 22f, 6f),
+                    new[]
+                    {
+                        Turret("bow", 0.12f, 0.04f, 0.32f, 0f, 120f, 2.2f, 10f, 800f, 1800f, WeaponKind.Secondary),
+                        Turret("port", -0.12f, 0.04f, 0.18f, -45f, 120f, 2.2f, 10f, 800f, 1800f, WeaponKind.Secondary)
+                    },
+                    new DetectionProfile(1f, 1f, 1f, 0.45f, 0.5f, 0.55f, 900f, 350f, 2500f),
+                    shieldRadiusKm: 0.4f),
             };
             return new ShipCatalog(map);
         }
 
         /// <summary>内置镜像里的炮座。俯仰取缺省 -10..75、通道取动能，与 JSON 的缺省规则一致。</summary>
         private static TurretProfile Turret(string id, float right, float up, float forward,
-            float yawCenter, float yawHalf, float reload, float damage, float velocity, float range)
+            float yawCenter, float yawHalf, float reload, float damage, float velocity, float range,
+            WeaponKind kind = WeaponKind.Cannon)
             => new TurretProfile(id, right, up, forward, yawCenter, yawHalf, -10f, 75f,
-                reload, damage, velocity, range, DamageChannel.Kinetic);
+                reload, damage, velocity, range, DamageChannel.Kinetic, kind);
 
         private static ResolvedShipStats Make(float hp, float maxSpeed, float turnRate,
             float gunDamage, float gunRange, float shellVelocity, float reload,
             float accuracy, float hullRadius, ManeuverProfile maneuver, PowerProfile power,
             ShieldProfile shield, OverloadProfile overload, TurretProfile[] turrets,
-            DetectionProfile detection = null)
+            DetectionProfile detection = null, float shieldRadiusKm = 1.8f, bool unarmed = false)
             => new ResolvedShipStats(
                 maxHull: hp, maxSpeedKps: maxSpeed, turnRateDps: turnRate,
                 gunDamage: gunDamage, gunRangeKm: gunRange, shellVelocityKps: shellVelocity,
@@ -197,7 +220,8 @@ namespace StarPawn.Combat.Content
                 accuracy01: accuracy, hullRadiusKm: hullRadius, maneuver: maneuver,
                 maxSpreadDeg: ResolvedShipStats.DefaultMaxSpreadDeg, power: power,
                 armor: ArmorProfile.Default, shield: shield, overload: overload,
-                turrets: turrets, shieldRadiusKm: 1.8f,
-                detection: detection ?? DetectionProfile.Default);
+                turrets: turrets, shieldRadiusKm: shieldRadiusKm,
+                detection: detection ?? DetectionProfile.Default,
+                allowNoTurrets: unarmed);
     }
 }

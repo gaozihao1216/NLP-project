@@ -35,6 +35,12 @@ namespace StarPawn.Presentation
         private TacticalMapView _map;
         public bool MapOpen { get; private set; }
 
+        /// <summary>技能选点期间等待部署的单位类型；None 表示普通地图导航。</summary>
+        public UnitKind PendingSkillUnitKind { get; private set; }
+        public bool SkillSelectionActive => PendingSkillUnitKind != UnitKind.Core;
+        /// <summary>当前技能键对应僚机小队。后续加巡逻舰技能时在这里扩展定义 ID。</summary>
+        public const string WingmanSkillDefinitionId = "skill.wingman";
+
         private const float DefaultCameraDistance = 14f;
         private const float MinCameraDistance = 6f;
         private const float MaxCameraDistance = 120f;
@@ -120,6 +126,7 @@ namespace StarPawn.Presentation
 
         private void StartBattle()
         {
+            PendingSkillUnitKind = UnitKind.Core;
             SetMapOpen(false, false);
             Result = null;
             ResultShown = false;
@@ -165,8 +172,16 @@ namespace StarPawn.Presentation
         {
             if (Snapshot != null) _registry.Sync(Snapshot);
 
-            if (!ResultShown && Input.GetKeyDown(KeyCode.M)) SetMapOpen(!MapOpen, true);
-            else if (MapOpen && Input.GetKeyDown(KeyCode.Escape)) SetMapOpen(false, false);
+            if (!ResultShown && Input.GetKeyDown(KeyCode.M))
+            {
+                CancelSkillSelection();
+                SetMapOpen(!MapOpen, true);
+            }
+            else if (MapOpen && Input.GetKeyDown(KeyCode.Escape))
+            {
+                CancelSkillSelection();
+                SetMapOpen(false, false);
+            }
             if (MapOpen)
             {
                 _map.Refresh(Snapshot);
@@ -202,6 +217,108 @@ namespace StarPawn.Presentation
                 SquadIndex = InputState.CurrentSquadIndex,
                 TargetX = target.X, TargetY = target.Y, TargetZ = target.Z
             });
+        }
+
+        /// <summary>
+        /// V 键统一入口：没有僚机时进入部署选点；已有僚机时接管 / 释放领头机视角。
+        /// </summary>
+        public void HandleSkillKey()
+        {
+            if (ResultShown || _facade == null || InputState == null) return;
+            if (!InputState.ControlledWingmanId.IsEmpty)
+            {
+                ReleaseWingmanControl();
+                return;
+            }
+
+            ShipSnapshot leader = FindActiveWingmanLeader();
+            if (leader != null) TakeWingmanControl(leader);
+            else BeginWingmanSkillSelection();
+        }
+
+        private void TakeWingmanControl(ShipSnapshot leader)
+        {
+            var result = _facade.SubmitCombatCommand(new ControlSkillUnitCommand
+            {
+                ShipId = leader.ShipId,
+                TakeControl = true
+            });
+            if (!result.Success)
+            {
+                InputState.SetCommandError(result.Error.ToString());
+                return;
+            }
+            InputState.SetControlledWingman(leader.ShipId);
+            ResetViewToShip();
+        }
+
+        private void ReleaseWingmanControl()
+        {
+            var result = _facade.SubmitCombatCommand(new ControlSkillUnitCommand
+            {
+                ShipId = InputState.ControlledWingmanId,
+                TakeControl = false
+            });
+            if (!result.Success) InputState.SetCommandError(result.Error.ToString());
+            InputState.SetControlledWingman(default(EntityId));
+            ResetViewToShip();
+        }
+
+        private ShipSnapshot FindActiveWingmanLeader()
+        {
+            if (Snapshot == null || Snapshot.SkillUnits == null || Snapshot.Ships == null) return null;
+            for (int i = 0; i < Snapshot.SkillUnits.Length; i++)
+            {
+                var unit = Snapshot.SkillUnits[i];
+                if (unit.Kind != UnitKind.Wingman || unit.LeaderId.IsEmpty) continue;
+                for (int j = 0; j < Snapshot.Ships.Length; j++)
+                    if (Snapshot.Ships[j].ShipId == unit.LeaderId && Snapshot.Ships[j].IsAlive)
+                        return Snapshot.Ships[j];
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 技能键入口：自动打开战术地图，并把地图切到"选择僚机自主巡航航点"模式。
+        /// 释放成功后，僚机按这个航点部署；接敌时自主交战，失去目标后返回该航点。
+        /// </summary>
+        public void BeginWingmanSkillSelection()
+        {
+            if (ResultShown || _facade == null || InputState == null) return;
+            if (InputState.PlayerShipId.IsEmpty)
+            {
+                InputState.SetCommandError("没有可选技能释放舰");
+                return;
+            }
+            PendingSkillUnitKind = UnitKind.Wingman;
+            if (!MapOpen) SetMapOpen(true, false);
+            _map.BeginSkillSelection(UnitKind.Wingman);
+        }
+
+        /// <summary>地图确认按钮：提交 DeploySkillUnitCommand，成功后退出技能选点并关闭地图。</summary>
+        public CommandResult DeploySkillUnit(Vec3 target)
+        {
+            if (!SkillSelectionActive || _facade == null || InputState == null)
+                return CommandResult.Fail("NO_SKILL_SELECTION", "当前没有待部署技能");
+
+            var result = _facade.SubmitCombatCommand(new DeploySkillUnitCommand
+            {
+                ShipId = InputState.PlayerShipId,
+                DefinitionId = WingmanSkillDefinitionId,
+                TargetX = target.X, TargetY = target.Y, TargetZ = target.Z
+            });
+            if (result.Success)
+            {
+                CancelSkillSelection();
+                SetMapOpen(false, true);
+            }
+            return result;
+        }
+
+        public void CancelSkillSelection()
+        {
+            PendingSkillUnitKind = UnitKind.Core;
+            if (_map != null) _map.CancelSelection();
         }
 
         private void SetMapOpen(bool open, bool captureOnClose)
@@ -376,6 +493,15 @@ namespace StarPawn.Presentation
         private ShipSnapshot FindPlayerShip()
         {
             if (Snapshot == null || Snapshot.Ships == null) return null;
+            // 输入目标优先：接管僚机时相机跟随领头机；否则回落到当前分队主舰。
+            EntityId target = InputState != null ? InputState.PlayerShipId : default(EntityId);
+            if (!target.IsEmpty)
+            {
+                for (int i = 0; i < Snapshot.Ships.Length; i++)
+                    if (Snapshot.Ships[i].ShipId == target && Snapshot.Ships[i].IsAlive)
+                        return Snapshot.Ships[i];
+            }
+
             int squad = InputState != null ? InputState.CurrentSquadIndex : 0;
             for (int i = 0; i < Snapshot.Ships.Length; i++)
             {

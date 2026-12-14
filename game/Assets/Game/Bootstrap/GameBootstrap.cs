@@ -32,6 +32,7 @@ namespace StarPawn.Bootstrap
         /// </summary>
         public static CampaignFacade Create(bool highCommandCoversSupply = true, string contentRoot = null, bool demoSquads = false, int escortCount = 5)
         {
+            var ships = ResolveShips(contentRoot);
             var services = new GameServices
             {
                 Navigation = new FakeNavigationService(new EntityId("sys.kaila")),
@@ -41,7 +42,8 @@ namespace StarPawn.Bootstrap
                 Relations = new FakeRelationsService(),
                 Narrative = new FakeNarrativeRuntime(),
                 Combat = new CombatRuntime(),
-                Ships = ResolveShips(contentRoot),
+                Ships = ships,
+                SkillUnits = ResolveSkillUnits(contentRoot, ships),
                 Advisor = new RuleBasedOfficer(),
                 TacticalHints = new RuleBasedOfficer() as StarPawn.Officer.Contracts.ITacticalHintProvider,
                 Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot)
@@ -75,6 +77,24 @@ namespace StarPawn.Bootstrap
             if (catalog.Count == 0)
                 throw new InvalidOperationException("舰体配置目录里没有任何可用舰体：" + shipsDir);
 
+            return catalog;
+        }
+
+        /// <summary>
+        /// 技能单位配置源。与舰体配置一样：给了 contentRoot 就必须读对，不静默退回内置值。
+        /// </summary>
+        private static ISkillUnitSource ResolveSkillUnits(string contentRoot, IShipStatsSource ships)
+        {
+            if (string.IsNullOrEmpty(contentRoot)) return SkillUnitCatalog.Builtin(ships);
+
+            string dir = Path.Combine(contentRoot, "skill_units");
+            string[] errors;
+            var catalog = SkillUnitCatalog.LoadDirectory(dir, ships, out errors);
+            if (errors.Length > 0)
+                throw new InvalidOperationException(
+                    "技能单位配置读取失败（" + dir + "）：\n  " + string.Join("\n  ", errors));
+            if (catalog.All.Length == 0)
+                throw new InvalidOperationException("技能单位配置目录里没有任何可用定义：" + dir);
             return catalog;
         }
 

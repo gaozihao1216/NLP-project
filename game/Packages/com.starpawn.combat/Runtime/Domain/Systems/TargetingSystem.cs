@@ -58,6 +58,7 @@ namespace StarPawn.Combat.Domain.Systems
 
                 s.AimPoint = aim;
                 s.HasAim = true;
+                s.AimUsesLead = true;
             }
         }
     }

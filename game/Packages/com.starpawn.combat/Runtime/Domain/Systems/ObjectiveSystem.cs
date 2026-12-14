@@ -16,7 +16,8 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
-                if (!s.IsAlive) continue;
+                // 技能单位只是临时战场单位，不能被算作"我方还没输"的筹码。
+                if (!s.IsAlive || !SkillUnitSystem.IsFleetShip(s)) continue;
                 if (s.IsAlly) allies++; else enemies++;
             }
 
@@ -76,6 +77,8 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
+                // 技能单位不写回长期战损、不进击沉战果。
+                if (!SkillUnitSystem.IsFleetShip(s)) continue;
                 bool lost = !s.IsAlive;
                 if (lost)
                 {

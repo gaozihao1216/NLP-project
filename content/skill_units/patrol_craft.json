@@ -1,0 +1,20 @@
+{
+  "id": "skill.patrol_craft",
+  "kind": "PatrolCraft",
+  "shipDefinitionId": "ship.u_patrol_craft",
+  "cooldownSeconds": 30,
+  "lifetimeSeconds": 45,
+  "maxActiveGroups": 1,
+  "membersPerGroup": 3,
+  "deploymentMode": "AreaSpread",
+  "spawnOffsetLocalKm": {
+    "x": -6,
+    "y": 0,
+    "z": -2
+  },
+  "formationSpacingKm": 3,
+  "patrolRadiusKm": 40,
+  "leaderOnlyControl": false,
+  "unarmed": true,
+  "lockPermission": "AutoSecondaryOnly"
+}

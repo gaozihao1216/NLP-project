@@ -180,6 +180,20 @@ namespace StarPawn.Combat.Contracts
         Kinetic = 1,
     }
 
+    /// <summary>
+    /// 武器种类预留。当前所有种类都复用已实现的动能投射体投送，只有 Cannon / Secondary
+    /// 会在配置中出现；Beam / Missile / Area 只占位，不代表机制已实现。
+    /// 它与 DamageChannel 分开：Channel 决定防御结算分支，Kind 决定战场定位与未来的投送实现。
+    /// </summary>
+    public enum WeaponKind
+    {
+        Cannon = 0,
+        Secondary = 1,
+        Beam = 2,
+        Missile = 3,
+        Area = 4
+    }
+
     /// <summary>受击面。绑定舰体的方向盾只有这三档，没有独立朝向角。</summary>
     public enum ShieldFace { Front = 0, Side = 1, Rear = 2 }
 
@@ -311,7 +325,9 @@ namespace StarPawn.Combat.Contracts
         /// <summary>陨石布局的目标数量，受安全约束可少生成，0 表示关闭。</summary>
         public int AsteroidCount = 40;
         /// <summary>恒星光照强度 0..1，只作用于光暴露；缺省取中等光照。</summary>
-        public float Starlight01 = 0.6f;
+        public float Starlight01 = BattleRules.DefaultStarlight01;
+        /// <summary>技能单位小队定义。空数组表示本场没有可部署的巡逻舰 / 僚机。</summary>
+        public SkillUnitDefinition[] SkillUnits;
         public BattleObjective Objective;
         public int RandomSeed;
         public float FixedStep;
@@ -354,12 +370,14 @@ namespace StarPawn.Combat.Contracts
         /// 当前配置层只接受 Kinetic——投射体是唯一已实现的投送，Beam 会被解析器挡下。
         /// </summary>
         public readonly DamageChannel Channel;
+        /// <summary>武器种类。默认 Cannon，兼容所有旧配置与手工构造。</summary>
+        public readonly WeaponKind Kind;
 
         public TurretProfile(string id,
             float mountRightKm, float mountUpKm, float mountForwardKm,
             float yawCenterDeg, float yawHalfArcDeg, float pitchMinDeg, float pitchMaxDeg,
             float reloadSeconds, float damage, float shellVelocityKps, float maxRangeKm,
-            DamageChannel channel)
+            DamageChannel channel, WeaponKind kind = WeaponKind.Cannon)
         {
             Id = string.IsNullOrEmpty(id) ? "gun" : id;
             MountRightKm = mountRightKm;
@@ -374,6 +392,7 @@ namespace StarPawn.Combat.Contracts
             ShellVelocityKps = shellVelocityKps > 0f ? shellVelocityKps : 0.01f;
             MaxRangeKm = maxRangeKm > 0f ? maxRangeKm : 0.01f;
             Channel = channel;
+            Kind = kind;
         }
 
         /// <summary>炮座位置（舰体坐标）。</summary>
@@ -524,7 +543,8 @@ namespace StarPawn.Combat.Contracts
             float shieldCapacity, float shieldRegenPerSec, float accuracy01,
             float hullRadiusKm, ManeuverProfile maneuver, float maxSpreadDeg, PowerProfile power,
             ArmorProfile armor, ShieldProfile shield, OverloadProfile overload,
-            TurretProfile[] turrets = null, float? shieldRadiusKm = null, DetectionProfile detection = null)
+            TurretProfile[] turrets = null, float? shieldRadiusKm = null, DetectionProfile detection = null,
+            bool allowNoTurrets = false)
         {
             MaxHull = maxHull; MaxSpeedKps = maxSpeedKps; TurnRateDps = turnRateDps;
             GunDamage = gunDamage; GunRangeKm = gunRangeKm; ShellVelocityKps = shellVelocityKps;
@@ -537,7 +557,7 @@ namespace StarPawn.Combat.Contracts
 
             // 没给炮座表 = 旧的单炮舰：一门全向炮，参数取舰体标量。行为与炮塔化之前一致，
             // 差别只在于旧代码把出界方向钳到 ±15° 锥边再开火，现在做的是「射界外就不打」。
-            Turrets = turrets != null && turrets.Length > 0
+            Turrets = turrets != null && (turrets.Length > 0 || allowNoTurrets)
                 ? turrets
                 : new[]
                 {
@@ -545,6 +565,18 @@ namespace StarPawn.Combat.Contracts
                         reloadSeconds, gunDamage, shellVelocityKps, gunRangeKm, DamageChannel.Kinetic)
                 };
         }
+
+        /// <summary>
+        /// 生成无武器单位属性：保留舰体、机动、能源与视野，炮座表置空。
+        /// 巡逻舰按表格口径是纯传感器节点，不能用「没配炮就默认给一门炮」的旧规则。
+        /// </summary>
+        public ResolvedShipStats ForUnarmed()
+            => new ResolvedShipStats(
+                MaxHull, MaxSpeedKps, TurnRateDps,
+                0f, GunRangeKm, ShellVelocityKps, ReloadSeconds,
+                0f, 0f, Accuracy01, HullRadiusKm, Maneuver, MaxSpreadDeg,
+                Power, Armor, Shield, Overload, new TurretProfile[0],
+                ShieldRadiusKm, Detection, allowNoTurrets: true);
 
         /// <summary>我方护航舰相对原舰型血量的倍率：副炮定位需要更厚的结构。</summary>
         public const float EscortHullMultiplier = 2.5f;
@@ -569,6 +601,52 @@ namespace StarPawn.Combat.Contracts
         /// <summary>测试与假实现用的默认属性。</summary>
         public static ResolvedShipStats Default => new ResolvedShipStats(
             100f, 20f, 30f, 10f, 300f, 3f, 3f, 60f, 2f, 0.9f);
+    }
+
+    /// <summary>
+    /// 技能单位小队定义。舰体数值由 ShipDefinitionId 指向 content/ships/*.json，
+    /// 这里只放 CD / 寿命 / 队规模 / 阵型等技能规则，避免调 CD 时误改舰体属性。
+    /// </summary>
+    public sealed class SkillUnitDefinition
+    {
+        public string Id;
+        public UnitKind Kind;
+        public string ShipDefinitionId;
+        public ResolvedShipStats Stats;
+        public float CooldownSeconds;
+        public float LifetimeSeconds;
+        public int MaxActiveGroups;
+        /// <summary>一次释放生成的单位数。Squad 模式是队员数；AreaSpread 模式是独立巡逻舰数。</summary>
+        public int MembersPerGroup;
+        /// <summary>Squad = 领头舰跟队；AreaSpread = 区域内独立散布。</summary>
+        public SkillUnitDeployment DeploymentMode;
+        public Vec3 SpawnOffsetLocalKm;
+        /// <summary>队内横向间距。领头舰在中间，其余成员按左右展开。</summary>
+        public float FormationSpacingKm;
+        /// <summary>AreaSpread 模式下的巡逻点分布半径；Squad 模式可为 0。</summary>
+        public float PatrolRadiusKm;
+        /// <summary>Squad 模式只操控 / 驱动领头舰；AreaSpread 模式下每艘独立导航。</summary>
+        public bool LeaderOnlyControl;
+        /// <summary>巡逻舰固定无武器；配置里显式写明，避免“忘了配炮”被当成有武器。</summary>
+        public bool Unarmed;
+        public LockPermission LockPermission;
+
+        public bool IsValid => !string.IsNullOrEmpty(Id) &&
+            (Kind == UnitKind.PatrolCraft || Kind == UnitKind.Wingman) &&
+            !string.IsNullOrEmpty(ShipDefinitionId) && Stats != null &&
+            CooldownSeconds > 0f && LifetimeSeconds > 0f &&
+            MaxActiveGroups > 0 &&
+            MembersPerGroup == SkillUnitRules.ExpectedMembers(Kind) &&
+            FormationSpacingKm >= 0f &&
+            (DeploymentMode == SkillUnitDeployment.Squad ||
+             (DeploymentMode == SkillUnitDeployment.AreaSpread && PatrolRadiusKm > 0f));
+    }
+
+    /// <summary>按定义 ID 取技能单位小队配置。由 Bootstrap 装配，Combat 不读文件。</summary>
+    public interface ISkillUnitSource
+    {
+        SkillUnitDefinition[] All { get; }
+        bool TryGet(string definitionId, out SkillUnitDefinition definition);
     }
 
     /// <summary>
@@ -619,6 +697,83 @@ namespace StarPawn.Combat.Contracts
 
     public enum SquadRole { Flagship, Escort, Scout, Carrier }
     public enum SquadOrder { Follow, AttackTarget, Scout, Withdraw, Hold, Launch }
+
+    /// <summary>
+    /// 战斗单位身份。与 SquadRole 分开：SquadRole 是玩家分队槽位，UnitKind 是实体类型，
+    /// 技能召唤的临时小队不进 Fleet、不占 SquadRole 槽位。
+    /// </summary>
+    public enum UnitKind
+    {
+        /// <summary>常规主舰。零值，兼容旧快照与手工构造。</summary>
+        Core = 0,
+        Escort = 1,
+        PatrolCraft = 2,
+        Wingman = 3
+    }
+
+    /// <summary>
+    /// 锁定权限。**与 VisibilityState 分开**：可见只说明传感器看到它，不说明玩家能常规锁定。
+    /// </summary>
+    public enum LockPermission
+    {
+        /// <summary>可被玩家 / 主炮常规锁定。零值，兼容旧快照。</summary>
+        RegularLockable = 0,
+        /// <summary>只接受僚机 / 专属武器锁定，玩家常规锁定不可用。</summary>
+        WingmanLockableOnly = 1,
+        /// <summary>只接受副炮自动锁定。</summary>
+        AutoSecondaryOnly = 2,
+        /// <summary>不可被锁定，但仍可被范围伤害 / 溅射处理。</summary>
+        NotLockable = 3
+    }
+
+    /// <summary>
+    /// 技能单位部署方式。
+    /// Squad：一队舰，领头舰承载主动控制，其余成员运动学跟随；
+    /// AreaSpread：一次释放若干独立单位，分别飞向目标区域内均匀分布的巡逻点。
+    /// </summary>
+    public enum SkillUnitDeployment { Squad = 0, AreaSpread = 1 }
+
+    /// <summary>技能单位小队阶段。</summary>
+    public enum SkillUnitPhase
+    {
+        None = 0,
+        Launching = 1,
+        Transit = 2,
+        OnStation = 3,
+        Engaging = 4,
+        Reforming = 5,
+        Expired = 6,
+        Destroyed = 7
+    }
+
+    /// <summary>
+    /// 技能单位单次释放数量。当前按设计固定为每批 3 个，代码与配置都必须引用这一个口径。
+    /// </summary>
+    public static class SkillUnitRules
+    {
+        /// <summary>一次释放的巡逻舰数量；巡逻舰按区域散布，每艘独立。</summary>
+        public const int PatrolCraftCountPerDeploy = 3;
+        /// <summary>一次释放的僚机数量；僚机按小队部署，含 1 个领头机。</summary>
+        public const int WingmanCountPerDeploy = 3;
+        /// <summary>僚机接战距离 = 武器射程 × 该系数，避免贴脸追击。</summary>
+        public const float WingmanEngageRangeFactor = 0.65f;
+        /// <summary>无目标归队时，领头机相对释放舰的局部偏移。</summary>
+        public const float WingmanHoldOffsetRightKm = -8f;
+        public const float WingmanHoldOffsetForwardKm = 4f;
+        /// <summary>归队位置 / 速度容差。</summary>
+        public const float WingmanHoldTolKm = 4f;
+        public const float WingmanHoldSpeedKps = 0.5f;
+
+        public static int ExpectedMembers(UnitKind kind)
+        {
+            switch (kind)
+            {
+                case UnitKind.PatrolCraft: return PatrolCraftCountPerDeploy;
+                case UnitKind.Wingman: return WingmanCountPerDeploy;
+                default: return 0;
+            }
+        }
+    }
 
     /// <summary>能量三档预设。原作靠一句口令切换，不做实时滑条。</summary>
     public enum PowerPreset { Navigation, Balanced, Engagement, Custom }
@@ -777,6 +932,28 @@ namespace StarPawn.Combat.Contracts
 
     public sealed class FireCommand : CombatCommand { }
 
+    /// <summary>
+    /// 接管 / 释放技能单位控制权。只允许接管僚机小队领头机；
+    /// 接管期间玩家发来的 Helm / Aim / Fire / Lock 命令都寻址这架僚机。
+    /// </summary>
+    public sealed class ControlSkillUnitCommand : CombatCommand
+    {
+        public bool TakeControl;
+    }
+
+    /// <summary>
+    /// 部署技能单位小队。**寻址单位是主舰，部署结果是一队舰**：领头舰自主导航或自主攻击，
+    /// 其余成员运动学跟随领头舰。玩家不能直接给成员下操舵 / 开火命令。
+    /// </summary>
+    public sealed class DeploySkillUnitCommand : CombatCommand
+    {
+        /// <summary>技能单位定义 ID，对应 content/skill_units/*.json。</summary>
+        public string DefinitionId;
+        public float TargetX;
+        public float TargetY;
+        public float TargetZ;
+    }
+
     public sealed class SquadCommand : CombatCommand
     {
         public SquadRole Squad;
@@ -844,6 +1021,22 @@ namespace StarPawn.Combat.Contracts
         public float TransitionSeconds;
     }
 
+    /// <summary>技能单位小队快照。表现层用它画队形、CD 与寿命，不改规则。</summary>
+    public sealed class SkillUnitSnapshot
+    {
+        public EntityId GroupId;
+        public EntityId OwnerShipId;
+        public UnitKind Kind;
+        public string DefinitionId;
+        public SkillUnitDeployment DeploymentMode;
+        public SkillUnitPhase Phase;
+        public int MemberCount;
+        public EntityId LeaderId;
+        public float Cooldown01;
+        public float Lifetime01;
+        public EntityId TargetId;
+    }
+
     /// <summary>只读战场快照。表现层消费它，不能把插值结果写回仿真。</summary>
     public sealed class BattleSnapshot
     {
@@ -853,6 +1046,8 @@ namespace StarPawn.Combat.Contracts
         public ShipSnapshot[] Ships;
         public ProjectileSnapshot[] Projectiles;
         public ObstacleSnapshot[] Obstacles;
+        /// <summary>当前存在的技能单位小队。常规舰队不在这里。</summary>
+        public SkillUnitSnapshot[] SkillUnits;
         public BattlePhase Phase;
     }
 
@@ -863,6 +1058,20 @@ namespace StarPawn.Combat.Contracts
         public ContentId DefinitionId;
         public bool IsAlly;
         public SquadRole Role;
+        /// <summary>实体类型。技能单位用它和常规舰队区分，默认 Core 兼容旧快照。</summary>
+        public UnitKind UnitKind = UnitKind.Core;
+        /// <summary>锁定权限。默认常规可锁定，兼容旧快照。</summary>
+        public LockPermission LockPermission = LockPermission.RegularLockable;
+        /// <summary>技能单位小队 ID；常规舰船为空。</summary>
+        public EntityId SkillGroupId;
+        /// <summary>技能单位队内序号，0 为领头舰。</summary>
+        public int SkillUnitIndex;
+        /// <summary>是否是小队领头舰。</summary>
+        public bool SkillIsLeader;
+        /// <summary>玩家是否正在直接操控该技能单位。</summary>
+        public bool PlayerControlled;
+        /// <summary>是否由编队槽位直接驱动位置 / 姿态（技能单位跟随成员为 true）。</summary>
+        public bool FormationKinematic;
         /// <summary>所属分队（0..MaxSquads-1）。表现层用它做分队选择与高亮。</summary>
         public int SquadIndex;
         public float X;
@@ -893,6 +1102,8 @@ namespace StarPawn.Combat.Contracts
         public bool HasHealthInfo = true;
         /// <summary>最后一次点亮该敌舰的通道。</summary>
         public DetectionChannel DetectedBy = DetectionChannel.None;
+        /// <summary>当前瞄准点是否来自锁定后的提前量解算；非锁定为 false。</summary>
+        public bool AimUsesLead;
         /// <summary>LastKnown 残影位置；Detected 时与真实位置一致。</summary>
         public float LastKnownX, LastKnownY, LastKnownZ;
         public float Reload01;
@@ -977,6 +1188,8 @@ namespace StarPawn.Combat.Contracts
     {
         /// <summary>炮座 ID（来自配置，如 "bow.l"）。表现层按它匹配视觉炮塔。</summary>
         public string TurretId;
+        /// <summary>武器种类，给表现层区分炮 / 副炮 / 未来武器外观；当前规则不分支。</summary>
+        public WeaponKind Kind;
         /// <summary>炮座安装点（舰体坐标 km）：x 右、y 上、z 舰首。</summary>
         public Vec3 MountLocal;
         /// <summary>
@@ -1026,8 +1239,18 @@ namespace StarPawn.Combat.Contracts
     /// 战斗契约的共享校验。Combat.Domain 与 Application 都调用这里，
     /// 避免并行开发时两个人各写一套边界检查，行为慢慢分叉。
     /// </summary>
+    /// <summary>全局规则常量：能被多个系统共用的调参值必须放在这里，不留在计算式里。</summary>
     public static class BattleRules
     {
+        /// <summary>缺省恒星光照强度；只作用于光暴露。</summary>
+        public const float DefaultStarlight01 = 0.6f;
+        /// <summary>无恒星光照时仍保留的光暴露比例。</summary>
+        public const float OpticalExposureFloor = 0.6f;
+        /// <summary>恒星光照从 0 到 1 时额外叠加的光暴露比例。</summary>
+        public const float OpticalExposureStarlightGain = 0.4f;
+        /// <summary>护航舰跟随主舰暴露时的倍率；1 表示完全继承主舰暴露。</summary>
+        public const float EscortExposureFollowFactor = 1f;
+
         /// <summary>玩家最多指挥四个分队，对应原型的四个槽位。</summary>
         public const int MaxSquads = 4;
         /// <summary>推力档位下限（反推）与上限（全速）。</summary>
@@ -1072,6 +1295,18 @@ namespace StarPawn.Combat.Contracts
             }
             if (squads.Count > MaxSquads)
                 return CommandResult.Fail("TOO_MANY_SQUADS", "分队数超过 " + MaxSquads);
+            if (spec.SkillUnits != null)
+            {
+                var skillIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < spec.SkillUnits.Length; i++)
+                {
+                    var def = spec.SkillUnits[i];
+                    if (def == null || !def.IsValid)
+                        return CommandResult.Fail("BAD_SKILL_UNIT", "技能单位配置非法：" + (def == null ? "null" : def.Id));
+                    if (!skillIds.Add(def.Id))
+                        return CommandResult.Fail("BAD_SKILL_UNIT", "技能单位 ID 重复: " + def.Id);
+                }
+            }
             return CommandResult.Ok();
         }
 

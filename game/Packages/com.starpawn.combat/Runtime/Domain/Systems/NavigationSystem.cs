@@ -251,13 +251,16 @@ namespace StarPawn.Combat.Domain.Systems
 
         private static void StepEscort(CombatWorld w, CombatShip s)
         {
-            CombatShip flagship = FindSquadFlagship(w, s.SquadIndex);
+            // 技能单位成员跟随本队领头舰；常规护航舰仍跟随分队主舰。
+            CombatShip flagship = !s.FormationLeaderId.IsEmpty
+                ? w.FindShip(s.FormationLeaderId)
+                : FindSquadFlagship(w, s.SquadIndex);
             if (flagship == null)
             {
-                // 主舰没了，编队保持失去意义：任务结束，副舰退化为惯性滑行。
+                // 跟随目标没了，编队保持失去意义：任务结束，退化为惯性滑行。
                 if (s.NavActive || s.NavStage != NavStage.None)
                     EndNav(s, NavEndReason.ShipLost, w, "NavShipLost",
-                        "主舰被击沉，编队保持结束");
+                        "编队领头舰消失，队形保持结束");
                 return;
             }
 

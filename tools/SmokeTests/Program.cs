@@ -660,6 +660,8 @@ internal static class Program
         TestNavigationAndObstacles();
         TestFleetAndEscort();
         TestVisibility();
+        TestSkillUnitSquads();
+        TestRemainingCombatRules();
 
         Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
         Environment.Exit(_failed == 0 ? 0 : 1);
@@ -1189,7 +1191,7 @@ internal static class Program
                     new FleetEntry
                     {
                         ShipId = new EntityId("enemy.near"), DefinitionId = new ContentId("ship.test"),
-                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 2,
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 2,
                         Spawn = new SpawnPoint(0f, 0f, 100f, 180f, 0f, 0f),
                         Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
                             0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
@@ -1198,7 +1200,7 @@ internal static class Program
                     new FleetEntry
                     {
                         ShipId = new EntityId("enemy.far"), DefinitionId = new ContentId("ship.test"),
-                        Role = StarPawn.Combat.Contracts.SquadRole.Escort, SquadIndex = 3,
+                        Role = StarPawn.Combat.Contracts.SquadRole.Flagship, SquadIndex = 3,
                         Spawn = new SpawnPoint(0f, 0f, 600f, 180f, 0f, 0f),
                         Stats = new ResolvedShipStats(120f, 20f, 30f, 10f, 180f, 220f, 3f, 50f, 2f, 0.9f,
                             0.30f, new ManeuverProfile(2.5f, 20f, 12f, 36f, 80f, 48f, 144f), 1f),
@@ -1234,6 +1236,7 @@ internal static class Program
             var tgtPos = new Vec3(tgt.X, tgt.Y, tgt.Z);
             Check("锁定后解出提前量（瞄准点领先目标）", (aim - tgtPos).Length > 0.05f,
                 "偏差 " + (aim - tgtPos).Length.ToString("0.00") + " km");
+            Check("锁定状态下瞄准标记为提前量", snap.Ships[0].AimUsesLead);
 
             var tooFar = rt.Submit(new LockTargetCommand { ShipId = ally, TargetId = new EntityId("enemy.far") });
             Check("超出锁定距离被拒绝", !tooFar.Success && tooFar.Error.Code == "LOCK_OUT_OF_RANGE", tooFar.Error.Code);
@@ -1245,6 +1248,15 @@ internal static class Program
             rt.Step();     // 同样是入队语义：解除锁定也要等下一帧
             Check("空目标等于解除锁定",
                 clear.Success && rt.ReadSnapshot().Ships[0].LockedTargetId.IsEmpty);
+
+            rt.Submit(new AimCommand { ShipId = ally, WorldX = 0f, WorldY = 0f, WorldZ = 100f });
+            rt.Step();
+            var rawAimSnap = rt.ReadSnapshot();
+            Check("非锁定瞄准使用原始位置且不带提前量", rawAimSnap.Ships[0].HasAim &&
+                !rawAimSnap.Ships[0].AimUsesLead &&
+                Math.Abs(rawAimSnap.Ships[0].AimX) < 1e-4f &&
+                Math.Abs(rawAimSnap.Ships[0].AimY) < 1e-4f &&
+                Math.Abs(rawAimSnap.Ships[0].AimZ - 100f) < 1e-4f);
         }
 
     }
@@ -1417,7 +1429,7 @@ internal static class Program
             {
                 string[] errors;
                 var disk = ShipCatalog.LoadDirectory(shipsDir, out errors);
-                Check("三份舰体配置全部解析通过", errors.Length == 0 && disk.Count == 3,
+                Check("五份舰体配置全部解析通过", errors.Length == 0 && disk.Count == 5,
                     "count=" + disk.Count + " errors=" + string.Join("; ", errors));
 
                 foreach (string definition in new[] { "ship.a_patrol", "ship.d_destroyer", "ship.g_cruiser" })
@@ -1688,6 +1700,40 @@ internal static class Program
             Check("射程内开火扣电并出弹",
                 hit.Projectiles.Length == 1 && hit.Ships[0].Energy01 < 1f,
                 "shells=" + hit.Projectiles.Length + " energy=" + hit.Ships[0].Energy01.ToString("0.0000"));
+            bool rawAimDirection = false;
+            foreach (var ev in inRange.DrainEvents())
+            {
+                if (ev.Kind == "Fire" && ev.Shot != null)
+                    rawAimDirection |= new Vec3(ev.Shot.Direction.X, ev.Shot.Direction.Y, 0f).Length < 0.01f &&
+                        ev.Shot.Direction.Z > 0.99f;
+            }
+            Check("非锁定开火按原始瞄准点出膛", hit.Projectiles.Length == 1 && rawAimDirection);
+
+            // 同一把炮换成锁定移动目标：出膛方向必须向右偏，吃到来向速度提前量。
+            var leadWorld = new CombatWorld
+            {
+                Spec = new BattleStartSpec { FixedStep = 1f / 30f },
+                Clock = new SimClock(1, 1f / 30f)
+            };
+            var gunner = new CombatShip
+            {
+                Id = new EntityId("aim.gunner"), IsAlly = true, Stats = gunStats,
+                Hull = gunStats.MaxHull, Energy = gunStats.Power.Capacity,
+                Power = PowerAllocation.Balanced, Pos = Vec3.Zero
+            };
+            var moving = new CombatShip
+            {
+                Id = new EntityId("aim.moving"), IsAlly = false, Stats = gunStats,
+                Hull = gunStats.MaxHull, Pos = new Vec3(0f, 0f, 200f),
+                Velocity = new Vec3(10f, 0f, 0f)
+            };
+            gunner.ResetTurrets(); moving.ResetTurrets();
+            gunner.LockedTargetId = moving.Id; gunner.HasAim = true; gunner.FireRequested = true;
+            leadWorld.Ships.Add(gunner); leadWorld.Ships.Add(moving);
+            WeaponSystem.Step(leadWorld, 1f / 30f);
+            Check("锁定开火自动响应提前量", gunner.AimUsesLead && leadWorld.Shells.Count == 1 &&
+                leadWorld.Shells[0].Vel.X > 0f && leadWorld.Shells[0].Vel.Z > 0f,
+                "vx=" + (leadWorld.Shells.Count > 0 ? leadWorld.Shells[0].Vel.X.ToString("0.00") : "none"));
         }
 
         // 32. 非法配置必须报错，不能被契约层的 clamp 悄悄改成合法值
@@ -4889,7 +4935,7 @@ internal static class Program
         float baseThermal = DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0f);
         float baseEm = stats.Detection.ElectromagneticBaseExposure;
         exposureShip.LastFireTime = 0f;
-        exposureShip.ThrustSetpoint = 5f;
+        exposureShip.ThrustSetpoint = BattleRules.MaxThrust;
         lightWorld.Spec.Starlight01 = 1f;
         float litOptical = DetectionSystem.OpticalExposure(lightWorld, exposureShip, stats.Detection, 0.5f);
         float litThermal = DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0.5f);
@@ -4942,6 +4988,489 @@ internal static class Program
         bool parsed = ShipConfigParser.TryParse(badJson, out badId, out badStats, out badErrors);
         Check("视野：配置缺 detection 段被拒绝", !parsed && badErrors != null &&
             string.Join(" ", badErrors).Contains("detection"));
+    }
+
+
+    // === 10. 技能单位：巡逻舰区域散布，僚机小队领头机控制 + 成员运动学跟随 ===
+    private static void TestSkillUnitSquads()
+    {
+        string shipsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../content/ships"));
+        string skillDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../content/skill_units"));
+        var ships = ShipCatalog.LoadDirectory(shipsDir, out var shipErrors);
+        var units = SkillUnitCatalog.LoadDirectory(skillDir, ships, out var skillErrors);
+        Check("技能单位：新增舰体与技能配置全部可解析",
+            shipErrors.Length == 0 && skillErrors.Length == 0 && units.All.Length == 2,
+            "ships=" + string.Join(" ", shipErrors) + " skills=" + string.Join(" ", skillErrors));
+        units.TryGet("skill.patrol_craft", out var patrolDef);
+        units.TryGet("skill.wingman", out var wingDef);
+        Check("技能单位：巡逻舰无武器且僚机保留武器",
+            patrolDef != null && patrolDef.Unarmed && patrolDef.Stats.Turrets.Length == 0 &&
+            wingDef != null && !wingDef.Unarmed && wingDef.Stats.Turrets.Length > 0);
+        Check("技能单位：巡逻舰区域散布，僚机按小队跟队",
+            patrolDef.MembersPerGroup == SkillUnitRules.PatrolCraftCountPerDeploy &&
+            wingDef.MembersPerGroup == SkillUnitRules.WingmanCountPerDeploy &&
+            patrolDef.DeploymentMode == SkillUnitDeployment.AreaSpread &&
+            !patrolDef.LeaderOnlyControl &&
+            wingDef.DeploymentMode == SkillUnitDeployment.Squad &&
+            wingDef.LeaderOnlyControl);
+
+        string patrolJson = File.ReadAllText(Path.Combine(skillDir, "patrol_craft.json"));
+        string wrongCountJson = patrolJson.Replace(
+            "\"membersPerGroup\": " + SkillUnitRules.PatrolCraftCountPerDeploy,
+            "\"membersPerGroup\": " + (SkillUnitRules.PatrolCraftCountPerDeploy + 1));
+        SkillUnitDefinition ignoredDef;
+        string[] countErrors;
+        bool wrongCountParsed = SkillUnitConfigParser.TryParse(wrongCountJson, ships,
+            out ignoredDef, out countErrors);
+        Check("技能单位：释放数量与常量不一致的配置被拒绝",
+            !wrongCountParsed && string.Join(" ", countErrors).Contains("SkillUnitRules"),
+            string.Join(" ", countErrors));
+
+        var ownerId = new EntityId("skill.owner");
+        var enemyId = new EntityId("skill.enemy");
+        var spec = AssistSpec("skill.runtime", ownerId, enemyId, 600f, "Survive");
+        spec.SkillUnits = units.All;
+        var rt = new CombatRuntime();
+        rt.Initialize(spec);
+        var deploy = new DeploySkillUnitCommand
+        {
+            ShipId = ownerId,
+            DefinitionId = "skill.patrol_craft",
+            TargetX = 0f, TargetY = 0f, TargetZ = 300f
+        };
+        var deployResult = rt.Submit(deploy);
+        rt.Step();
+        var snap = rt.ReadSnapshot();
+        var patrolShips = new List<ShipSnapshot>();
+        for (int i = 0; i < snap.Ships.Length; i++)
+            if (snap.Ships[i].UnitKind == UnitKind.PatrolCraft) patrolShips.Add(snap.Ships[i]);
+        Check("技能单位：一次释放生成一批独立巡逻舰", deployResult.Success &&
+            patrolShips.Count == SkillUnitRules.PatrolCraftCountPerDeploy &&
+            snap.SkillUnits != null && snap.SkillUnits.Length == 1 &&
+            snap.SkillUnits[0].MemberCount == SkillUnitRules.PatrolCraftCountPerDeploy &&
+            snap.SkillUnits[0].DeploymentMode == SkillUnitDeployment.AreaSpread,
+            "deploy=" + deployResult.Error.Code + " ships=" + patrolShips.Count);
+        bool sameBatch = true, allIndependent = true, allNavigating = true, distinctTargets = true;
+        for (int i = 0; i < patrolShips.Count; i++)
+        {
+            if (patrolShips[i].SkillGroupId != snap.SkillUnits[0].GroupId) sameBatch = false;
+            if (patrolShips[i].SkillIsLeader || patrolShips[i].FormationKinematic) allIndependent = false;
+            if (!patrolShips[i].HasNavTarget) allNavigating = false;
+            for (int j = i + 1; j < patrolShips.Count; j++)
+            {
+                float delta = Math.Abs(patrolShips[i].NavTargetX - patrolShips[j].NavTargetX) +
+                    Math.Abs(patrolShips[i].NavTargetY - patrolShips[j].NavTargetY) +
+                    Math.Abs(patrolShips[i].NavTargetZ - patrolShips[j].NavTargetZ);
+                if (delta < 1f) distinctTargets = false;
+            }
+        }
+        Check("技能单位：巡逻舰无领头舰，各自导航到不同巡逻点",
+            sameBatch && allIndependent && allNavigating && distinctTargets,
+            "batch=" + sameBatch + " independent=" + allIndependent +
+            " navigating=" + allNavigating + " distinct=" + distinctTargets);
+        int armedPatrol = 0, regularLockablePatrol = 0;
+        for (int i = 0; i < patrolShips.Count; i++)
+        {
+            if (patrolShips[i].TurretCount != 0) armedPatrol++;
+            if (patrolShips[i].CanLock) regularLockablePatrol++;
+        }
+        Check("技能单位：巡逻舰无炮且不可常规锁定",
+            armedPatrol == 0 && regularLockablePatrol == 0,
+            "armed=" + armedPatrol + " lockable=" + regularLockablePatrol);
+
+        var second = rt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = "skill.patrol_craft",
+            TargetX = 0f, TargetY = 0f, TargetZ = 300f
+        });
+        Check("技能单位：同一时刻最多一队", !second.Success && second.Error.Code == "SKILL_UNIT_LIMIT",
+            second.Error.Code);
+        var firstPatrol = patrolShips[0];
+        var badHelm = rt.Submit(new HelmCommand { ShipId = firstPatrol.ShipId, Thrust = 1f });
+        Check("技能单位：玩家不能给技能单位下操舵命令",
+            !badHelm.Success && badHelm.Error.Code == "SKILL_UNIT_NO_COMMAND", badHelm.Error.Code);
+        var badLock = rt.Submit(new LockTargetCommand { ShipId = enemyId, TargetId = firstPatrol.ShipId });
+        Check("技能单位：巡逻舰不可被常规锁定",
+            !badLock.Success && badLock.Error.Code == "TARGET_NOT_REGULAR_LOCKABLE", badLock.Error.Code);
+
+        // 僚机仍按队部署：一个小队只有一个领头机，其余运动学跟随。
+        var wingDeploy = rt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = "skill.wingman",
+            TargetX = 0f, TargetY = 0f, TargetZ = 250f
+        });
+        rt.Step();
+        var wingSnap = rt.ReadSnapshot();
+        var wingmen = new List<ShipSnapshot>();
+        SkillUnitSnapshot wingGroup = null;
+        for (int i = 0; i < wingSnap.Ships.Length; i++)
+            if (wingSnap.Ships[i].UnitKind == UnitKind.Wingman) wingmen.Add(wingSnap.Ships[i]);
+        for (int i = 0; i < wingSnap.SkillUnits.Length; i++)
+            if (wingSnap.SkillUnits[i].Kind == UnitKind.Wingman) wingGroup = wingSnap.SkillUnits[i];
+        int wingLeaders = 0, wingFollowers = 0;
+        for (int i = 0; i < wingmen.Count; i++)
+        {
+            if (wingmen[i].SkillIsLeader) wingLeaders++;
+            else wingFollowers++;
+        }
+        Check("技能单位：僚机按队部署且成员运动学跟随领头机",
+            wingDeploy.Success && wingmen.Count == SkillUnitRules.WingmanCountPerDeploy && wingGroup != null &&
+            wingGroup.DeploymentMode == SkillUnitDeployment.Squad &&
+            wingLeaders == 1 && wingFollowers == 2 &&
+            wingmen.TrueForAll(x => x.FormationKinematic == !x.SkillIsLeader),
+            "wingmen=" + wingmen.Count + " leaders=" + wingLeaders);
+
+        // CD 单独测：放开同时在场上限，只剩冷却约束。
+        var cdDef = new SkillUnitDefinition
+        {
+            Id = patrolDef.Id, Kind = patrolDef.Kind, ShipDefinitionId = patrolDef.ShipDefinitionId,
+            Stats = patrolDef.Stats, CooldownSeconds = 30f, LifetimeSeconds = 45f,
+            MaxActiveGroups = 2,
+            MembersPerGroup = SkillUnitRules.PatrolCraftCountPerDeploy,
+            DeploymentMode = patrolDef.DeploymentMode,
+            SpawnOffsetLocalKm = patrolDef.SpawnOffsetLocalKm,
+            FormationSpacingKm = patrolDef.FormationSpacingKm, PatrolRadiusKm = patrolDef.PatrolRadiusKm,
+            LeaderOnlyControl = false, Unarmed = true, LockPermission = patrolDef.LockPermission
+        };
+        var cdSpec = AssistSpec("skill.cooldown", ownerId, enemyId, 600f, "Survive");
+        cdSpec.SkillUnits = new[] { cdDef };
+        var cdRt = new CombatRuntime();
+        cdRt.Initialize(cdSpec);
+        Check("技能单位：首次部署成功", cdRt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = cdDef.Id, TargetX = 0f, TargetY = 0f, TargetZ = 300f
+        }).Success);
+        cdRt.Step(); // 命令是入队语义，落地后才能形成 CD 记录。
+        var cdSecond = cdRt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = cdDef.Id, TargetX = 0f, TargetY = 0f, TargetZ = 300f
+        });
+        Check("技能单位：冷却未结束时再次部署被拒绝",
+            !cdSecond.Success && cdSecond.Error.Code == "SKILL_UNIT_COOLDOWN", cdSecond.Error.Code);
+
+        // 巡逻舰作为观察者：放到敌舰附近即可点亮，证明它参与 DetectionSystem。
+        var visWorld = new CombatWorld { Spec = spec, Clock = new SimClock(0, spec.FixedStep) };
+        var main = new CombatShip
+        {
+            Id = ownerId, IsAlly = true, Stats = ships.Get("ship.a_patrol"),
+            Hull = ships.Get("ship.a_patrol").MaxHull, Pos = Vec3.Zero
+        };
+        var visEnemy = new CombatShip
+        {
+            Id = enemyId, IsAlly = false, Stats = ships.Get("ship.a_patrol"),
+            Hull = ships.Get("ship.a_patrol").MaxHull, Pos = new Vec3(0f, 0f, 3000f)
+        };
+        var observer = new CombatShip
+        {
+            Id = new EntityId("skill.observer"), IsAlly = true,
+            UnitKind = UnitKind.PatrolCraft, LockPermission = LockPermission.AutoSecondaryOnly,
+            Stats = patrolDef.Stats, Hull = patrolDef.Stats.MaxHull,
+            Pos = new Vec3(0f, 0f, 2900f)
+        };
+        visWorld.Ships.Add(main); visWorld.Ships.Add(visEnemy); visWorld.Ships.Add(observer);
+        DetectionSystem.Step(visWorld);
+        var visRecord = DetectionSystem.TryGetRecord(visWorld, enemyId, true);
+        Check("技能单位：巡逻舰作为观察者扩大发现范围",
+            visRecord != null && visRecord.State == VisibilityState.Detected);
+
+        // 寿命到期整批回收；被击毁时巡逻舰只回收阵亡舰，僚机小队仍整队回收。
+        var lifeSpec = AssistSpec("skill.life", ownerId, enemyId, 600f, "Survive");
+        lifeSpec.SkillUnits = units.All;
+        var lifeWorld = new CombatWorld { Spec = lifeSpec, Clock = new SimClock(0, lifeSpec.FixedStep) };
+        lifeWorld.Ships.Add(new CombatShip
+        {
+            Id = ownerId, IsAlly = true, Stats = ships.Get("ship.a_patrol"),
+            Hull = ships.Get("ship.a_patrol").MaxHull, Energy = ships.Get("ship.a_patrol").Power.Capacity
+        });
+        var lifeGroup = SkillUnitSystem.Deploy(lifeWorld, ownerId, "skill.patrol_craft", 0f, 0f, 100f);
+        lifeWorld.Clock = new SimClock((int)(46f * 30f), lifeSpec.FixedStep);
+        SkillUnitSystem.Step(lifeWorld, lifeSpec.FixedStep);
+        int lifePatrol = 0;
+        for (int i = 0; i < lifeWorld.Ships.Count; i++)
+            if (lifeWorld.Ships[i].UnitKind == UnitKind.PatrolCraft) lifePatrol++;
+        Check("技能单位：寿命到期整队回收", !lifeGroup.Active && lifePatrol == 0);
+
+        var deadSpec = AssistSpec("skill.destroyed", ownerId, enemyId, 600f, "Survive");
+        deadSpec.SkillUnits = units.All;
+        var deadWorld = new CombatWorld { Spec = deadSpec, Clock = new SimClock(0, deadSpec.FixedStep) };
+        deadWorld.Ships.Add(new CombatShip
+        {
+            Id = ownerId, IsAlly = true, Stats = ships.Get("ship.a_patrol"),
+            Hull = ships.Get("ship.a_patrol").MaxHull, Energy = ships.Get("ship.a_patrol").Power.Capacity
+        });
+        var deadGroup = SkillUnitSystem.Deploy(deadWorld, ownerId, "skill.patrol_craft", 0f, 0f, 100f);
+        var skillIds = new HashSet<EntityId>();
+        for (int i = 0; i < deadGroup.Members.Count; i++) skillIds.Add(deadGroup.Members[i].Id);
+        deadGroup.Members[0].Hull = 0f;
+        SkillUnitSystem.ClearDestroyedShips(deadWorld);
+        var result = ObjectiveSystem.BuildResult(deadWorld);
+        bool wroteSkillLoss = false;
+        for (int i = 0; i < result.ShipOutcomes.Length; i++)
+            if (skillIds.Contains(result.ShipOutcomes[i].ShipId)) wroteSkillLoss = true;
+        int survivors = 0;
+        for (int i = 0; i < deadWorld.Ships.Count; i++)
+            if (deadWorld.Ships[i].UnitKind == UnitKind.PatrolCraft) survivors++;
+        Check("技能单位：巡逻舰阵亡只回收该舰且不写回战损",
+            deadGroup.Active && deadGroup.Members.Count == 2 && survivors == 2 && !wroteSkillLoss,
+            "active=" + deadGroup.Active + " members=" + deadGroup.Members.Count + " survivors=" + survivors);
+
+        var wingDeadGroup = SkillUnitSystem.Deploy(deadWorld, ownerId, "skill.wingman", 0f, 0f, 100f);
+        wingDeadGroup.Members[0].Hull = 0f;
+        SkillUnitSystem.ClearDestroyedShips(deadWorld);
+        Check("技能单位：僚机小队任一成员阵亡整队回收", !wingDeadGroup.Active);
+    }
+
+
+    // === 11. 收尾规则：僚机 AI、锁定权限、副炮目标、暴露继承与武器种类预留 ===
+    private static void TestRemainingCombatRules()
+    {
+        var builtinShips = ShipCatalog.Builtin;
+        var builtinUnits = SkillUnitCatalog.Builtin(builtinShips);
+
+        // 僚机优先攻击释放舰当前锁定的目标，并且实际出膛。
+        var ownerId = new EntityId("ai.owner");
+        var enemyId = new EntityId("ai.enemy");
+        var spec = AssistSpec("skill.ai", ownerId, enemyId, 600f, "Survive");
+        spec.Enemies[0].Role = CombatSquadRole.Flagship;
+        spec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 100f, 180f, 0f, 0f);
+        spec.SkillUnits = builtinUnits.All;
+        var rt = new CombatRuntime();
+        rt.Initialize(spec);
+        var lockOk = rt.Submit(new LockTargetCommand { ShipId = ownerId, TargetId = enemyId });
+        var deployOk = rt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = "skill.wingman",
+            TargetX = 0f, TargetY = 0f, TargetZ = 80f
+        });
+        rt.Step();
+        var aiSnap = rt.ReadSnapshot();
+        var wingmen = new List<ShipSnapshot>();
+        SkillUnitSnapshot wingGroup = null;
+        var wingIds = new HashSet<EntityId>();
+        for (int i = 0; i < aiSnap.Ships.Length; i++)
+            if (aiSnap.Ships[i].UnitKind == UnitKind.Wingman)
+            {
+                wingmen.Add(aiSnap.Ships[i]);
+                wingIds.Add(aiSnap.Ships[i].ShipId);
+            }
+        for (int i = 0; i < aiSnap.SkillUnits.Length; i++)
+            if (aiSnap.SkillUnits[i].Kind == UnitKind.Wingman) wingGroup = aiSnap.SkillUnits[i];
+        bool sharedTarget = false;
+        for (int i = 0; i < wingmen.Count; i++)
+            if (wingmen[i].LockedTargetId == enemyId) sharedTarget = true;
+        bool firedByWingman = false;
+        var events = rt.DrainEvents();
+        for (int i = 0; i < events.Length; i++)
+            if (events[i].Kind == "Fire" && wingIds.Contains(events[i].SourceId)) firedByWingman = true;
+        Check("僚机 AI：优先攻击释放舰锁定目标并实际出膛",
+            lockOk.Success && deployOk.Success && wingGroup != null &&
+            wingGroup.TargetId == enemyId && sharedTarget && firedByWingman,
+            "lock=" + lockOk.Error.Code + " deploy=" + deployOk.Error.Code +
+            " target=" + (wingGroup == null ? "null" : wingGroup.TargetId.ToString()) +
+            " fired=" + firedByWingman);
+
+        // V 接管：玩家可以给僚机领头机下常规命令，AI 不再抢占导航权；再按 V 释放后 AI 恢复。
+        var takeSpec = AssistSpec("skill.take", ownerId, enemyId, 600f, "Survive");
+        takeSpec.SkillUnits = builtinUnits.All;
+        var takeRt = new CombatRuntime();
+        takeRt.Initialize(takeSpec);
+        takeRt.Submit(new DeploySkillUnitCommand
+        {
+            ShipId = ownerId, DefinitionId = "skill.wingman",
+            TargetX = 0f, TargetY = 0f, TargetZ = 80f
+        });
+        takeRt.Step();
+        var takeSnap = takeRt.ReadSnapshot();
+        ShipSnapshot takeLeader = null;
+        for (int i = 0; i < takeSnap.Ships.Length; i++)
+            if (takeSnap.Ships[i].UnitKind == UnitKind.Wingman && takeSnap.Ships[i].SkillIsLeader)
+                takeLeader = takeSnap.Ships[i];
+        var take = takeRt.Submit(new ControlSkillUnitCommand
+        {
+            ShipId = takeLeader.ShipId, TakeControl = true
+        });
+        var takeHelm = takeRt.Submit(new HelmCommand
+        {
+            ShipId = takeLeader.ShipId, Thrust = 0.5f, Yaw = 0.2f
+        });
+        takeRt.Step();
+        var controlledSnap = takeRt.ReadSnapshot();
+        ShipSnapshot controlledLeader = null;
+        for (int i = 0; i < controlledSnap.Ships.Length; i++)
+            if (controlledSnap.Ships[i].ShipId == takeLeader.ShipId) controlledLeader = controlledSnap.Ships[i];
+        Check("接管僚机：玩家可操控领头机且 AI 让出导航权",
+            take.Success && takeHelm.Success && controlledLeader != null &&
+            controlledLeader.PlayerControlled && !controlledLeader.HasNavTarget,
+            "take=" + take.Error.Code + " helm=" + takeHelm.Error.Code);
+
+        var release = takeRt.Submit(new ControlSkillUnitCommand
+        {
+            ShipId = takeLeader.ShipId, TakeControl = false
+        });
+        takeRt.Step();
+        var releasedSnap = takeRt.ReadSnapshot();
+        ShipSnapshot releasedLeader = null;
+        for (int i = 0; i < releasedSnap.Ships.Length; i++)
+            if (releasedSnap.Ships[i].ShipId == takeLeader.ShipId) releasedLeader = releasedSnap.Ships[i];
+        Check("释放僚机：控制权回到自主 AI",
+            release.Success && releasedLeader != null &&
+            !releasedLeader.PlayerControlled && releasedLeader.HasNavTarget);
+
+        // 无目标时，领头机应带小队飞向玩家在地图上选择的自主巡航航点。
+        var waypointSpec = AssistSpec("skill.waypoint", ownerId, enemyId, 600f, "Survive");
+        waypointSpec.Enemies = new FleetEntry[0];
+        waypointSpec.SkillUnits = builtinUnits.All;
+        var waypointWorld = new CombatWorld
+        {
+            Spec = waypointSpec,
+            Clock = new SimClock(0, waypointSpec.FixedStep)
+        };
+        waypointWorld.Ships.Add(new CombatShip
+        {
+            Id = ownerId, IsAlly = true, UnitKind = UnitKind.Core,
+            LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = builtinShips.Get("ship.d_destroyer"),
+            Hull = builtinShips.Get("ship.d_destroyer").MaxHull,
+            Energy = builtinShips.Get("ship.d_destroyer").Power.Capacity
+        });
+        var waypointGroup = SkillUnitSystem.Deploy(waypointWorld, ownerId, "skill.wingman", 0f, 0f, 300f);
+        SkillUnitControlSystem.Step(waypointWorld);
+        var waypointLeader = waypointWorld.FindShip(waypointGroup.LeaderId);
+        Check("僚机 AI：无目标时飞向地图选择的自主巡航航点",
+            waypointGroup.TargetId.IsEmpty && waypointLeader != null &&
+            waypointLeader.NavActive &&
+            Math.Abs(waypointLeader.NavTargetKm.Z - 300f) < 1e-4f,
+            "nav=" + (waypointLeader == null ? "null" : waypointLeader.NavTargetKm.ToString()));
+
+        // 巡逻舰 / 僚机类型不能成为僚机的自动目标。
+        var ignoreSpec = AssistSpec("skill.ignore", ownerId, enemyId, 600f, "Survive");
+        ignoreSpec.Enemies[0].Role = CombatSquadRole.Scout;
+        ignoreSpec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 100f, 180f, 0f, 0f);
+        ignoreSpec.SkillUnits = builtinUnits.All;
+        var ignoreWorld = new CombatWorld
+        {
+            Spec = ignoreSpec,
+            Clock = new SimClock(0, ignoreSpec.FixedStep)
+        };
+        ignoreWorld.Ships.Add(new CombatShip
+        {
+            Id = ownerId, IsAlly = true, UnitKind = UnitKind.Core,
+            LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = builtinShips.Get("ship.d_destroyer"),
+            Hull = builtinShips.Get("ship.d_destroyer").MaxHull,
+            Energy = builtinShips.Get("ship.d_destroyer").Power.Capacity
+        });
+        ignoreWorld.Ships.Add(new CombatShip
+        {
+            Id = enemyId, IsAlly = false, UnitKind = UnitKind.PatrolCraft,
+            LockPermission = LockPermission.AutoSecondaryOnly,
+            Role = CombatSquadRole.Scout, SquadIndex = 0,
+            Stats = builtinShips.Get("ship.u_patrol_craft"),
+            Hull = builtinShips.Get("ship.u_patrol_craft").MaxHull,
+            Pos = new Vec3(0f, 0f, 100f)
+        });
+        var ignoreGroup = SkillUnitSystem.Deploy(ignoreWorld, ownerId, "skill.wingman", 0f, 0f, 80f);
+        DetectionSystem.Seed(ignoreWorld);
+        SkillUnitControlSystem.Step(ignoreWorld);
+        Check("僚机 AI：不攻击 AutoSecondaryOnly 目标", ignoreGroup.TargetId.IsEmpty);
+
+        // 护航舰不可常规锁定，但副炮可自动锁定巡逻舰。
+        var permSpec = AssistSpec("perm.escort", ownerId, enemyId, 600f, "Survive");
+        permSpec.Enemies[0].Role = CombatSquadRole.Escort;
+        var permRt = new CombatRuntime();
+        permRt.Initialize(permSpec);
+        var badEscortLock = permRt.Submit(new LockTargetCommand { ShipId = ownerId, TargetId = enemyId });
+        Check("锁定权限：护航舰不可被玩家常规锁定",
+            !badEscortLock.Success && badEscortLock.Error.Code == "TARGET_NOT_REGULAR_LOCKABLE",
+            badEscortLock.Error.Code);
+
+        var secondaryWorld = new CombatWorld { Spec = permSpec, Clock = new SimClock(0, permSpec.FixedStep) };
+        var secondaryStats = builtinShips.Get("ship.a_patrol");
+        var escort = new CombatShip
+        {
+            Id = new EntityId("sec.escort"), IsAlly = true,
+            UnitKind = UnitKind.Escort, LockPermission = LockPermission.WingmanLockableOnly,
+            Role = CombatSquadRole.Escort, SquadIndex = 0,
+            AutoFire = true, Stats = secondaryStats, Hull = secondaryStats.MaxHull,
+            Energy = secondaryStats.Power.Capacity, Pos = Vec3.Zero
+        };
+        var patrolTarget = new CombatShip
+        {
+            Id = enemyId, IsAlly = false,
+            UnitKind = UnitKind.PatrolCraft, LockPermission = LockPermission.AutoSecondaryOnly,
+            Stats = builtinShips.Get("ship.u_patrol_craft"),
+            Hull = builtinShips.Get("ship.u_patrol_craft").MaxHull,
+            Pos = new Vec3(0f, 0f, 120f)
+        };
+        escort.ResetTurrets();
+        secondaryWorld.Ships.Add(escort);
+        secondaryWorld.Ships.Add(patrolTarget);
+        DetectionSystem.Seed(secondaryWorld);
+        EscortAutoFireSystem.Step(secondaryWorld);
+        Check("副炮：可自动锁定 AutoSecondaryOnly 巡逻舰", escort.FireRequested);
+
+        // 护航舰暴露跟随主舰：主舰高暴露、护航舰零暴露时仍应被敌方发现。
+        var exposureSpec = AssistSpec("exposure.escort", ownerId, enemyId, 600f, "Survive");
+        var exposureWorld = new CombatWorld
+        {
+            Spec = exposureSpec,
+            Clock = new SimClock(0, exposureSpec.FixedStep)
+        };
+        var observerStats = new ResolvedShipStats(
+            200f, 20f, 30f, 10f, 300f, 300f, 3f, 50f, 2f, 0.3f,
+            0.3f, ManeuverProfile.Default, 1f, PowerProfile.Default,
+            ArmorProfile.Default, ShieldProfile.DefaultFor(0f), OverloadProfile.DefaultFor(50f),
+            null, 0.3f, new DetectionProfile(2f, 2f, 2f, 0f, 0f, 0f, 2000f, 2000f, 2000f));
+        var zeroExposureStats = new ResolvedShipStats(
+            200f, 20f, 30f, 10f, 300f, 300f, 3f, 50f, 2f, 0.3f,
+            0.3f, ManeuverProfile.Default, 1f, PowerProfile.Default,
+            ArmorProfile.Default, ShieldProfile.DefaultFor(0f), OverloadProfile.DefaultFor(50f),
+            null, 0.3f, new DetectionProfile(1f, 1f, 1f, 0f, 0f, 0f, 900f, 350f, 2500f));
+        var flagship = new CombatShip
+        {
+            Id = new EntityId("exp.flag"), IsAlly = true,
+            UnitKind = UnitKind.Core, Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = builtinShips.Get("ship.g_cruiser"), Hull = 800f,
+            Pos = new Vec3(0f, 0f, 500f)
+        };
+        var followEscort = new CombatShip
+        {
+            Id = new EntityId("exp.escort"), IsAlly = true,
+            UnitKind = UnitKind.Escort, Role = CombatSquadRole.Escort, SquadIndex = 0,
+            Stats = zeroExposureStats, Hull = zeroExposureStats.MaxHull,
+            Pos = new Vec3(0f, 0f, 500f)
+        };
+        var enemyObserver = new CombatShip
+        {
+            Id = new EntityId("exp.observer"), IsAlly = false,
+            UnitKind = UnitKind.Core, Role = CombatSquadRole.Flagship, SquadIndex = 1,
+            Stats = observerStats, Hull = observerStats.MaxHull, Pos = Vec3.Zero
+        };
+        exposureWorld.Ships.Add(flagship);
+        exposureWorld.Ships.Add(followEscort);
+        exposureWorld.Ships.Add(enemyObserver);
+        DetectionSystem.Step(exposureWorld);
+        var escortRecord = DetectionSystem.TryGetRecord(exposureWorld, followEscort.Id, false);
+        Check("视野：护航舰暴露跟随同分队主舰",
+            escortRecord != null && escortRecord.State == VisibilityState.Detected);
+
+        // WeaponKind 只是预留：Cannon / Secondary 可配置，未实现类型必须拒绝。
+        var wingStats = builtinShips.Get("ship.u_wingman");
+        Check("武器：僚机炮座使用 Secondary 预留类型",
+            wingStats.Turrets.Length > 0 && wingStats.Turrets[0].Kind == WeaponKind.Secondary);
+        string shipsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../content/ships"));
+        string wingJson = File.ReadAllText(Path.Combine(shipsDir, "u_wingman.json"));
+        string badWeaponJson = wingJson.Replace("\"weaponKind\": \"Secondary\"", "\"weaponKind\": \"Beam\"");
+        string ignoredId;
+        ResolvedShipStats ignoredStats;
+        string[] weaponErrors;
+        bool badWeaponParsed = ShipConfigParser.TryParse(badWeaponJson,
+            out ignoredId, out ignoredStats, out weaponErrors);
+        Check("武器：未实现的 WeaponKind 被配置层拒绝",
+            !badWeaponParsed && string.Join(" ", weaponErrors).Contains("尚未实现"),
+            string.Join(" ", weaponErrors));
     }
 
 }

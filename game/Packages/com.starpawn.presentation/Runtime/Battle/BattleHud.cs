@@ -10,6 +10,7 @@
 
 using UnityEngine;
 using StarPawn.Combat.Contracts;
+using StarPawn.Foundation;
 
 namespace StarPawn.Presentation
 {
@@ -17,6 +18,15 @@ namespace StarPawn.Presentation
     {
         /// <summary>辅助提示停留时长（秒）。</summary>
         private const float BannerSeconds = 1f;
+
+        // HUD 准星参数集中在契约里调；不把颜色和厚度散落在 DrawCross 调用点。
+        private const float ScreenCrossHalf = 6f;
+        private const float AimCrossHalf = 12f;
+        private const float LockCrossHalf = 26f;
+        private const float CrossThickness = 1f;
+        private static readonly Color ScreenCrossColor = new Color(1f, 1f, 1f, 0.9f);
+        private static readonly Color AimCrossColor = new Color(1f, 0.96f, 0.62f, 0.95f);
+        private static readonly Color LockCrossColor = new Color(1f, 0.25f, 0.2f, 0.95f);
 
         public BattleSceneController Controller;
         public BattleViewRegistry Registry;
@@ -51,11 +61,12 @@ namespace StarPawn.Presentation
             if (Controller != null && Controller.MapOpen) return;
             ShipSnapshot player = FindPlayer(_snap);
             if (Controller != null && Controller.ControlsActive)
-                DrawCross(Screen.width * 0.5f, Screen.height * 0.5f, 6f, Color.white, null);
+                DrawCross(Screen.width * 0.5f, Screen.height * 0.5f, ScreenCrossHalf, ScreenCrossColor, null);
             else if (Controller != null && !Controller.ResultShown)
                 GUI.Label(new Rect(Screen.width * 0.5f - 100f, Screen.height * 0.5f + 25f, 220f, 24f),
                     "点击继续操控");
             DrawSummary(player);
+            DrawSkillUnits();
             DrawWorldMarkers(player);
             DrawAssistBanner();
             if (Controller != null && Controller.IsScoped && Controller.ControlsActive)
@@ -183,13 +194,54 @@ namespace StarPawn.Presentation
                     "辅助  " + assist);
             }
 
-            string text = "我方存活 " + alliesAlive + "   敌舰存活 " + enemiesAlive +
+            string controlName = Input != null && !Input.ControlledWingmanId.IsEmpty
+                ? "僚机领头机" : "分队主舰";
+            string text = "操控 " + controlName +
+                "\n我方存活 " + alliesAlive + "   敌舰存活 " + enemiesAlive +
                 "\n战斗时间 " + _snap.Clock.Seconds.ToString("0.0") + " s";
             if (Input != null && !string.IsNullOrEmpty(Input.LastCommandError))
             {
                 text += "\n最近拒绝: " + Input.LastCommandError;
             }
             GUI.Box(new Rect(Screen.width - 280f, Screen.height - 92f, 270f, 82f), text);
+        }
+
+        /// <summary>
+        /// 技能单位小队状态。只展示快照里的权威数据：种类 / 阶段 / 成员数 / CD / 寿命。
+        /// </summary>
+        private void DrawSkillUnits()
+        {
+            if (_snap == null || _snap.SkillUnits == null || _snap.SkillUnits.Length == 0) return;
+
+            string text = "技能单位";
+            for (int i = 0; i < _snap.SkillUnits.Length; i++)
+            {
+                var g = _snap.SkillUnits[i];
+                text += "\n" + SkillUnitName(g.Kind) + "  " + SkillPhaseName(g.Phase) +
+                    "  " + g.MemberCount + " 艘" +
+                    "  CD " + (g.Cooldown01 * 100f).ToString("0") + "%" +
+                    "  寿命 " + (g.Lifetime01 * 100f).ToString("0") + "%";
+                if (!g.TargetId.IsEmpty) text += "  目标 " + g.TargetId;
+            }
+            GUI.Box(new Rect(Screen.width - 280f, Screen.height - 210f, 270f, 108f), text);
+        }
+
+        private static string SkillUnitName(UnitKind kind)
+            => kind == UnitKind.PatrolCraft ? "巡逻舰" : kind == UnitKind.Wingman ? "僚机" : "未知";
+
+        private static string SkillPhaseName(SkillUnitPhase phase)
+        {
+            switch (phase)
+            {
+                case SkillUnitPhase.Launching: return "部署";
+                case SkillUnitPhase.Transit: return "航行";
+                case SkillUnitPhase.OnStation: return "驻留";
+                case SkillUnitPhase.Engaging: return "接战";
+                case SkillUnitPhase.Reforming: return "返航点";
+                case SkillUnitPhase.Expired: return "到期";
+                case SkillUnitPhase.Destroyed: return "损失";
+                default: return "待命";
+            }
         }
 
         // ---- 世界坐标标记 ----
@@ -206,7 +258,7 @@ namespace StarPawn.Presentation
                 Vector3 screen = cam.WorldToScreenPoint(SimMath.ToWorld(player.AimX, player.AimY, player.AimZ));
                 if (screen.z > 0f)
                 {
-                    DrawCross(screen.x, Screen.height - screen.y, 16f, new Color(1f, 0.85f, 0.3f), "提前量");
+                    DrawCross(screen.x, Screen.height - screen.y, AimCrossHalf, AimCrossColor, null);
                 }
             }
 
@@ -223,7 +275,7 @@ namespace StarPawn.Presentation
                         float dy = target.Y - player.Y;
                         float dz = target.Z - player.Z;
                         float dist = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
-                        DrawCross(screen.x, Screen.height - screen.y, 26f, new Color(1f, 0.25f, 0.2f),
+                        DrawCross(screen.x, Screen.height - screen.y, LockCrossHalf, LockCrossColor,
                             target.ShipId + " " + dist.ToString("0") + " km");
                     }
                 }
@@ -233,8 +285,8 @@ namespace StarPawn.Presentation
         private static void DrawCross(float sx, float sy, float half, Color c, string label)
         {
             GUI.color = c;
-            GUI.Box(new Rect(sx - half, sy - 1f, half * 2f, 2f), "");
-            GUI.Box(new Rect(sx - 1f, sy - half, 2f, half * 2f), "");
+            GUI.Box(new Rect(sx - half, sy - CrossThickness * 0.5f, half * 2f, CrossThickness), "");
+            GUI.Box(new Rect(sx - CrossThickness * 0.5f, sy - half, CrossThickness, half * 2f), "");
             if (!string.IsNullOrEmpty(label))
             {
                 GUI.Label(new Rect(sx + half + 4f, sy - 10f, 180f, 20f), label);
@@ -257,7 +309,15 @@ namespace StarPawn.Presentation
         }
 
         private ShipSnapshot FindPlayer(BattleSnapshot snap)
-            => FindFlagship(snap, Input != null ? Input.CurrentSquadIndex : 0, includeDead: false);
+        {
+            EntityId target = Input != null ? Input.PlayerShipId : default(EntityId);
+            if (!target.IsEmpty && snap != null && snap.Ships != null)
+            {
+                for (int i = 0; i < snap.Ships.Length; i++)
+                    if (snap.Ships[i].ShipId == target && snap.Ships[i].IsAlive) return snap.Ships[i];
+            }
+            return FindFlagship(snap, Input != null ? Input.CurrentSquadIndex : 0, includeDead: false);
+        }
 
         /// <summary>
         /// 当前操作分队的旗舰快照。includeDead=true 时连已阵亡的也算——辅助/导航提示要在

@@ -29,8 +29,6 @@ namespace StarPawn.Combat.Domain.Systems
         public const float ThrustExposureBoost = 0.25f;
         /// <summary>刚开火时额外光 / 热暴露。</summary>
         public const float FireExposureBoost = 0.35f;
-        /// <summary>满推力档位的绝对值，用于归一化。</summary>
-        private const float MaxThrustSetpoint = 5f;
 
         private struct ChannelScore
         {
@@ -114,16 +112,36 @@ namespace StarPawn.Combat.Domain.Systems
         {
             float dist = Vec3.Distance(observer.Pos, target.Pos);
             var p = observer.Stats.Detection;
-            var e = target.Stats.Detection;
-            var optical = Score(p.OpticalSensor, OpticalExposure(w, target, e, now), p.OpticalFalloffKm, dist);
-            var thermal = Score(p.ThermalSensor, ThermalExposure(target, e, now), p.ThermalFalloffKm, dist);
-            var em = Score(p.ElectromagneticSensor, e.ElectromagneticBaseExposure, p.ElectromagneticFalloffKm, dist);
+
+            // 护航舰暴露跟随本分队主舰：观察者的传感器 / 衰减距离不变，只换目标的暴露源。
+            var exposureShip = FindExposureShip(w, target);
+            var e = exposureShip.Stats.Detection;
+            float follow = exposureShip == target ? 1f : BattleRules.EscortExposureFollowFactor;
+            var optical = Score(p.OpticalSensor,
+                OpticalExposure(w, exposureShip, e, now) * follow, p.OpticalFalloffKm, dist);
+            var thermal = Score(p.ThermalSensor,
+                ThermalExposure(exposureShip, e, now) * follow, p.ThermalFalloffKm, dist);
+            var em = Score(p.ElectromagneticSensor,
+                e.ElectromagneticBaseExposure * follow, p.ElectromagneticFalloffKm, dist);
 
             var best = optical;
             var channel = DetectionChannel.Optical;
             if (thermal > best) { best = thermal; channel = DetectionChannel.Thermal; }
             if (em > best) { best = em; channel = DetectionChannel.Electromagnetic; }
             return new ChannelScore { Score = best, Channel = channel };
+        }
+
+        /// <summary>护航舰的暴露源取同分队存活主舰；找不到主舰时退回自身。</summary>
+        private static CombatShip FindExposureShip(CombatWorld w, CombatShip target)
+        {
+            if (w == null || target == null || target.UnitKind != UnitKind.Escort) return target;
+            for (int i = 0; i < w.Ships.Count; i++)
+            {
+                var s = w.Ships[i];
+                if (!s.IsAlive || s.UnitKind != UnitKind.Core || s.Role != SquadRole.Flagship) continue;
+                if (s.IsAlly == target.IsAlly && s.SquadIndex == target.SquadIndex) return s;
+            }
+            return target;
         }
 
         private static float Score(float sensor, float exposure, float falloffKm, float distanceKm)
@@ -135,8 +153,11 @@ namespace StarPawn.Combat.Domain.Systems
         /// <summary>光暴露：恒星光照只作用于这一路；尾焰与开火也抬高它。</summary>
         public static float OpticalExposure(CombatWorld w, CombatShip target, DetectionProfile p, float now)
         {
-            float starlight = w != null && w.Spec != null ? Clamp01(w.Spec.Starlight01) : 0.6f;
-            float lit = p.OpticalBaseExposure * (0.6f + 0.4f * starlight);
+            float starlight = w != null && w.Spec != null
+                ? Clamp01(w.Spec.Starlight01)
+                : BattleRules.DefaultStarlight01;
+            float lit = p.OpticalBaseExposure *
+                (BattleRules.OpticalExposureFloor + BattleRules.OpticalExposureStarlightGain * starlight);
             return Clamp01(lit + DynamicExposure(target, now));
         }
 
@@ -146,7 +167,7 @@ namespace StarPawn.Combat.Domain.Systems
 
         private static float DynamicExposure(CombatShip target, float now)
         {
-            float thrust = Math.Min(1f, Math.Abs(target.ThrustSetpoint) / MaxThrustSetpoint) * ThrustExposureBoost;
+            float thrust = Math.Min(1f, Math.Abs(target.ThrustSetpoint) / BattleRules.MaxThrust) * ThrustExposureBoost;
             float fire = 0f;
             if (target.LastFireTime > -900f)
             {

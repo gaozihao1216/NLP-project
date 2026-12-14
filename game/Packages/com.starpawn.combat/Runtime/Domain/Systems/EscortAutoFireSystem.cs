@@ -16,9 +16,8 @@ namespace StarPawn.Combat.Domain.Systems
                 if (!s.IsAlly || !s.IsAlive || !s.AutoFire) continue;
                 if (s.Role == SquadRole.Flagship || s.Stats == null) continue;
 
-                CombatShip target = NearestOpponent(w, s);
+                CombatShip target = NearestSecondaryTarget(w, s);
                 if (target == null) continue;
-                if (!DetectionSystem.CanPlayerLock(w, target.Id)) continue;
                 if (Vec3.Distance(s.Pos, target.Pos) > s.Stats.GunRangeKm) continue;
 
                 Vec3 aim;
@@ -28,12 +27,17 @@ namespace StarPawn.Combat.Domain.Systems
 
                 s.AimPoint = aim;
                 s.HasAim = true;
+                s.AimUsesLead = true;
                 // 射界由炮座自己判：副炮不转船去追目标，只打本座射界内的窗口。
                 s.FireRequested = true;
             }
         }
 
-        private static CombatShip NearestOpponent(CombatWorld w, CombatShip self)
+        /// <summary>
+        /// 副炮自动锁定：主舰、护航舰、巡逻舰都能处理；僚机不可锁定。
+        /// 仍需达到共享视野的火控阈值，不能打 Unknown / LastKnown。
+        /// </summary>
+        private static CombatShip NearestSecondaryTarget(CombatWorld w, CombatShip self)
         {
             CombatShip best = null;
             float bestSqr = float.MaxValue;
@@ -41,6 +45,9 @@ namespace StarPawn.Combat.Domain.Systems
             {
                 var other = w.Ships[i];
                 if (other.IsAlly == self.IsAlly || !other.IsAlive) continue;
+                if (other.LockPermission == LockPermission.NotLockable) continue;
+                if (!DetectionSystem.CanPlayerLock(w, other.Id)) continue;
+
                 float sqr = (other.Pos - self.Pos).SqrLength;
                 if (sqr < bestSqr)
                 {

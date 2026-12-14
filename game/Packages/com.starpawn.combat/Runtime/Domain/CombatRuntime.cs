@@ -51,7 +51,13 @@ namespace StarPawn.Combat.Domain
 
         private static CombatShip MakeShip(FleetEntry e, bool ally)
         {
-            bool playerEscort = ally && e.Role == SquadRole.Escort;
+            bool isEscort = e.Role == SquadRole.Escort;
+            bool playerEscort = ally && isEscort;
+            UnitKind unitKind = isEscort ? UnitKind.Escort : UnitKind.Core;
+            // 护航舰不开放玩家常规锁定：它主要由僚机 / 副炮路径处理。
+            LockPermission lockPermission = isEscort
+                ? LockPermission.WingmanLockableOnly
+                : LockPermission.RegularLockable;
             // 护航舰是副炮平台：结构加厚、不走护盾层；机动改为运动学跟随，推进不耗电。
             var stats = playerEscort ? e.Stats.ForEscortHull() : e.Stats;
             var s = new CombatShip
@@ -61,6 +67,8 @@ namespace StarPawn.Combat.Domain
                 IsAlly = ally,
                 Role = e.Role,
                 SquadIndex = e.SquadIndex,
+                UnitKind = unitKind,
+                LockPermission = lockPermission,
                 AutoFire = e.AutoFire,
                 Stats = stats,
                 Pos = new Vec3(e.Spawn.X, e.Spawn.Y, e.Spawn.Z),
@@ -93,7 +101,52 @@ namespace StarPawn.Combat.Domain
             if (_result != null) return CommandResult.Fail("BATTLE_FINISHED", "战斗已结束");
             if (command == null) return CommandResult.Fail("NULL_COMMAND", "命令为空");
 
-            if (command is HelmCommand helm)
+            // 接管 / 释放技能单位控制权。立即生效，不走入队：按下 V 后同一帧的输入应发往新目标。
+            if (command is ControlSkillUnitCommand control)
+            {
+                if (!control.TakeControl)
+                {
+                    var current = _w.FindShip(_w.PlayerControlledSkillUnitId);
+                    if (current != null) current.PlayerControlled = false;
+                    _w.PlayerControlledSkillUnitId = default(EntityId);
+                    _w.Emit("SkillUnitControlReleased", current != null ? current.Id : default(EntityId),
+                        default(EntityId), "释放僚机控制权，恢复自主 AI");
+                    return CommandResult.Ok();
+                }
+
+                var target = _w.FindShip(control.ShipId);
+                if (target == null || !target.IsAlive)
+                    return CommandResult.Fail("NO_SUCH_SHIP", "没有该技能单位: " + control.ShipId);
+                if (!SkillUnitSystem.IsSkillUnit(target) || target.UnitKind != UnitKind.Wingman ||
+                    !target.SkillIsLeader)
+                    return CommandResult.Fail("NOT_WINGMAN_LEADER", "只能接管僚机小队领头机");
+                if (FindActiveSkillGroup(target.Id) == null)
+                    return CommandResult.Fail("SKILL_UNIT_INACTIVE", "僚机小队不存在或已回收");
+
+                var previous = _w.FindShip(_w.PlayerControlledSkillUnitId);
+                if (previous != null) previous.PlayerControlled = false;
+                target.PlayerControlled = true;
+                // 接管即夺走自主导航权：清掉 AI 写下的航点，否则导航系统会和手动操舵抢控制权。
+                if (target.NavActive || target.NavStage != NavStage.None)
+                    target.EndNav(NavEndReason.ManualOverride);
+                _w.PlayerControlledSkillUnitId = target.Id;
+                _w.Emit("SkillUnitControlTaken", target.Id, default(EntityId), "玩家接管僚机领头机");
+                return CommandResult.Ok();
+            }
+
+            // 技能单位默认由 AI 驱动；只有当前被玩家接管的领头机接受常规输入命令。
+            var addressed = command.ShipId.IsEmpty ? null : _w.FindShip(command.ShipId);
+            if (SkillUnitSystem.IsSkillUnit(addressed) &&
+                addressed.Id != _w.PlayerControlledSkillUnitId)
+                return CommandResult.Fail("SKILL_UNIT_NO_COMMAND", "技能单位不接受玩家命令: " + command.ShipId);
+
+            if (command is DeploySkillUnitCommand deploy)
+            {
+                var check = SkillUnitSystem.ValidateDeploy(_w, deploy.ShipId, deploy.DefinitionId,
+                    deploy.TargetX, deploy.TargetY, deploy.TargetZ);
+                if (!check.Success) return check;
+            }
+            else if (command is HelmCommand helm)
             {
                 var check = BattleRules.ValidateHelm(helm);
                 if (!check.Success) return check;
@@ -125,6 +178,9 @@ namespace StarPawn.Combat.Domain
                         return CommandResult.Fail("TARGET_DEAD", "目标已被击沉: " + lockCmd.TargetId);
                     if (target.IsAlly == self.IsAlly)
                         return CommandResult.Fail("FRIENDLY_TARGET", "不能锁定己方舰船: " + lockCmd.TargetId);
+                    if (target.LockPermission != LockPermission.RegularLockable)
+                        return CommandResult.Fail("TARGET_NOT_REGULAR_LOCKABLE",
+                            "该目标不可被常规锁定: " + target.Id);
                     if (self.IsAlly && !DetectionSystem.CanPlayerLock(_w, target.Id))
                         return CommandResult.Fail("TARGET_NOT_DETECTED", "目标未被发现或无火控解算: " + target.Id);
                     float lockRange = self.Stats.GunRangeKm * BattleRules.LockRangeFactor;
@@ -207,7 +263,11 @@ namespace StarPawn.Combat.Domain
             //    真实输入。排到能源之后，AI 的三轴操舵会在能源眼里恒为零（主动转向不扣电），
             //    推力则按上一帧档位计费——玩家和 AI 受的约束就不一样了。
             ApplyPendingCommands();
+            // 技能单位小队：先处理寿命 / 释放舰死亡回收，再让领头舰写导航意图。
+            SkillUnitSystem.Step(_w, dt);
             SimpleEnemyController.Step(_w);
+            // 僚机 AI 只写导航 / 锁定 / 开火意图，随后进入 Assist / Navigation 与输入合成链。
+            SkillUnitControlSystem.Step(_w);
 
             // 2b. 飞行辅助系统的接入点。
             //     位置必须在「玩家与 AI 意图都收齐之后、能源结算之前」：
@@ -254,6 +314,8 @@ namespace StarPawn.Combat.Domain
             WeaponSystem.Step(_w, dt);
             ProjectileSystem.Step(_w, dt);
             DamageSystem.Step(_w, dt);
+            // 任意技能单位成员阵亡就整队回收，避免留下半队和错误的战损回写。
+            SkillUnitSystem.ClearDestroyedShips(_w);
             // 击沉的舰：活动中的飞行辅助随舰结束（结束原因 = 阵亡）。
             // 必须排在 ObjectiveSystem 之前：全舰覆灭时战斗同时结束，
             // 那样结束原因会被记成「战斗结束」，就分不清「辅助是被打死的」还是「仗打完了」。
@@ -291,6 +353,16 @@ namespace StarPawn.Combat.Domain
             for (int i = 0; i < _pending.Count; i++)
             {
                 var cmd = _pending[i];
+
+                if (cmd is DeploySkillUnitCommand deploy)
+                {
+                    var check = SkillUnitSystem.ValidateDeploy(_w, deploy.ShipId, deploy.DefinitionId,
+                        deploy.TargetX, deploy.TargetY, deploy.TargetZ);
+                    if (check.Success)
+                        SkillUnitSystem.Deploy(_w, deploy.ShipId, deploy.DefinitionId,
+                            deploy.TargetX, deploy.TargetY, deploy.TargetZ);
+                    continue;
+                }
 
                 // 分队命令按 SquadIndex 寻址，不走基类的 ShipId 守卫。
                 // 主舰是命令落地时才查的：入队到落地之间主舰可能被击沉，落空即静默跳过。
@@ -345,6 +417,7 @@ namespace StarPawn.Combat.Domain
                 {
                     ship.AimPoint = new Vec3(aim.WorldX, aim.WorldY, aim.WorldZ);
                     ship.HasAim = true;
+                    ship.AimUsesLead = false;
                 }
                 else if (cmd is FireCommand)
                 {
@@ -377,6 +450,7 @@ namespace StarPawn.Combat.Domain
                     {
                         ship.LockedTargetId = default(EntityId);
                         ship.HasAim = false;
+                        ship.AimUsesLead = false;
                         _w.Emit("LockCleared", ship.Id, default(EntityId), "解除锁定");
                     }
                     else
@@ -388,6 +462,7 @@ namespace StarPawn.Combat.Domain
                         {
                             ship.AimPoint = target.Pos;
                             ship.HasAim = true;
+                            ship.AimUsesLead = false; // 锁定当帧先给当前位置，下一帧 TargetingSystem 换成提前量。
                             _w.Emit("Locked", ship.Id, target.Id,
                                 "距离 " + Vec3.Distance(ship.Pos, target.Pos).ToString("0") + " km");
                         }
@@ -406,6 +481,17 @@ namespace StarPawn.Combat.Domain
 
         private static float Clamp(float v, float min, float max)
             => v < min ? min : (v > max ? max : v);
+
+        /// <summary>按领头机 ID 找当前仍在场的技能单位小队。</summary>
+        private SkillUnitGroup FindActiveSkillGroup(EntityId leaderId)
+        {
+            for (int i = 0; i < _w.SkillGroups.Count; i++)
+            {
+                var g = _w.SkillGroups[i];
+                if (g.Active && g.LeaderId == leaderId) return g;
+            }
+            return null;
+        }
 
         /// <summary>分队主舰：同分队、存活、Flagship 角色的我方舰。找不到返回 null。</summary>
         private CombatShip FindSquadFlagship(int squadIndex)
@@ -454,12 +540,22 @@ namespace StarPawn.Combat.Domain
                     }
                 }
 
+                // 可见性只说明传感器看到目标；锁定权限独立，不可常规锁定的单位快照必须报 false。
+                if (s.LockPermission != LockPermission.RegularLockable) canLock = false;
+
                 ships[i] = new ShipSnapshot
                 {
                     ShipId = s.Id,
                     DefinitionId = s.DefinitionId,
                     IsAlly = s.IsAlly,
                     Role = s.Role,
+                    UnitKind = s.UnitKind,
+                    LockPermission = s.LockPermission,
+                    SkillGroupId = s.SkillGroupId,
+                    SkillUnitIndex = s.SkillUnitIndex,
+                    SkillIsLeader = s.SkillIsLeader,
+                    PlayerControlled = s.PlayerControlled,
+                    FormationKinematic = s.FormationKinematic,
                     SquadIndex = s.SquadIndex,
                     X = s.Pos.X, Y = s.Pos.Y, Z = s.Pos.Z,
                     Yaw = yaw, Pitch = pitch, Roll = roll,
@@ -489,6 +585,7 @@ namespace StarPawn.Combat.Domain
                     AimY = s.AimPoint.Y,
                     AimZ = s.AimPoint.Z,
                     HasAim = s.HasAim,
+                    AimUsesLead = s.AimUsesLead,
                     Visibility = visibility,
                     CanLock = canLock,
                     HasHealthInfo = hasHealth,
@@ -551,6 +648,7 @@ namespace StarPawn.Combat.Domain
                 Ships = ships,
                 Projectiles = shells,
                 Obstacles = rocks,
+                SkillUnits = SkillUnitSystem.BuildSnapshots(_w),
                 Phase = _w.Phase
             };
         }
@@ -581,6 +679,7 @@ namespace StarPawn.Combat.Domain
                 arr[t] = new TurretSnapshot
                 {
                     TurretId = def.Id,
+                    Kind = def.Kind,
                     MountLocal = def.MountLocal,
                     Reload01 = p,
                     Loaded = reload <= 0f,

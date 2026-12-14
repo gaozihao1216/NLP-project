@@ -20,12 +20,11 @@ NLP 课程 project，方向是 AI + gaming。做一个基于玄雨《小兵传�
 │       ├── 小兵传奇_故事线.md        按主要矛盾转化划分的四阶段
 │       ├── 小兵传奇_作战体系.md      阵营、舰船、军衔、指挥体系
 │       └── 小兵传奇_民用经济与训练科技.md
-├── docs/                           设计文档（三个专题文件夹 + 归档）
+├── docs/                           设计文档（三个专题文件夹）
 │   ├── README.md                   索引与维护约定
 │   ├── 战斗层/                      规则、操控、契约、未决项、补全规划、参数平衡、视野设计
 │   ├── 战略层/                      叙事结构、阵营与成长、任务日志、舰队编成
-│   ├── 工程与架构/                  分层与 asmdef、接口、Phase 1 任务、构建与验证
-│   └── archive/                    2026-12-05 合并前的 15 份旧文档（只读）
+│   └── 工程与架构/                  分层与 asmdef、接口、Phase 1 任务、构建与验证
 ├── content/                        游戏配置：factions / missions / quests / ships / star-maps / stories
 ├── game/                           Unity 工程（Assets、Packages 内 12 个 UPM 包、ProjectSettings）
 └── tools/                          SmokeTests、CombatSimCli、BuildCheck

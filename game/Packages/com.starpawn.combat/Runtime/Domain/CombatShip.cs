@@ -70,6 +70,26 @@ namespace StarPawn.Combat.Domain
         public bool IsAlly;
         public SquadRole Role;
         public int SquadIndex;
+        /// <summary>实体身份：常规主舰 / 护航舰 / 临时巡逻舰 / 临时僚机。</summary>
+        public UnitKind UnitKind = UnitKind.Core;
+        /// <summary>锁定权限。可见性只决定"看不看得见"，这里决定"能不能常规锁定"。</summary>
+        public LockPermission LockPermission = LockPermission.RegularLockable;
+        /// <summary>技能单位所属小队；常规舰船为空。</summary>
+        public EntityId SkillGroupId;
+        /// <summary>技能单位队内序号，0 为领头舰。</summary>
+        public int SkillUnitIndex;
+        /// <summary>是否是小队领头舰。领头舰执行导航 / 攻击意图，成员运动学跟队。</summary>
+        public bool SkillIsLeader;
+        /// <summary>玩家是否正在直接操控该技能单位；true 时 AI 不再写它的控制意图。</summary>
+        public bool PlayerControlled;
+        /// <summary>技能单位小队阶段。</summary>
+        public SkillUnitPhase SkillPhase = SkillUnitPhase.None;
+        /// <summary>
+        /// 运动学跟随目标。护航舰用分队主舰，技能单位成员用本队领头舰。
+        /// </summary>
+        public EntityId FormationLeaderId;
+        /// <summary>技能单位不消耗推进 / 转向能源，但仍会产生尾焰暴露。</summary>
+        public bool FreeMovementCost;
         /// <summary>副炮式自动开火标记。只有护航舰会置位，主舰仍由玩家手动开火。</summary>
         public bool AutoFire;
 
@@ -211,6 +231,8 @@ namespace StarPawn.Combat.Domain
         public int TurretsInArc;
         public Vec3 AimPoint;
         public bool HasAim;
+        /// <summary>当前瞄准点来自锁定目标的提前量解算；非锁定 AimCommand 为 false。</summary>
+        public bool AimUsesLead;
         /// <summary>本 tick 是否请求开火，由 ApplyCommands 置位，WeaponSystem 消费后清掉。</summary>
         public bool FireRequested;
         /// <summary>

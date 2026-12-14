@@ -140,10 +140,13 @@ namespace StarPawn.Combat.Content
             // 缺省规则（写在这里，不写进 JSON）：mount 缺省 0、pitch 缺省 -10..75、
             // 装填/伤害/弹速/射程缺省取舰体标量、channel 缺省 kinetic。
             List<TurretProfile> turretList = null;
+            bool allowNoTurrets = false;
             var rawTurrets = combat.Array("turrets");
             if (rawTurrets != null)
             {
-                if (rawTurrets.Count == 0) log.Add("combat.turrets 是空数组：至少给一门炮");
+                // 空数组是合法的「无武器单位」（巡逻舰）。常规舰船没有 turrets 段时仍走
+                // 单炮兜底，避免旧配置静默失去武器。
+                allowNoTurrets = rawTurrets.Count == 0;
                 turretList = new List<TurretProfile>(rawTurrets.Count);
                 for (int i = 0; i < rawTurrets.Count; i++)
                 {
@@ -183,9 +186,15 @@ namespace StarPawn.Combat.Content
                     if (!TryChannel(channelText, out channel, out channelError))
                         log.Add(tn.Path + ".channel " + channelError);
 
+                    string weaponText = tn.OptStr("weaponKind", "Cannon");
+                    WeaponKind weaponKind;
+                    string weaponError;
+                    if (!TryWeaponKind(weaponText, out weaponKind, out weaponError))
+                        log.Add(tn.Path + ".weaponKind " + weaponError);
+
                     turretList.Add(new TurretProfile(tid, mr, mu, mf,
                         yawCenter, yawHalf, pitchMin, pitchMax,
-                        tReload, tDamage, tVelocity, tRange, channel));
+                        tReload, tDamage, tVelocity, tRange, channel, weaponKind));
                 }
             }
 
@@ -227,7 +236,8 @@ namespace StarPawn.Combat.Content
                 overload: overload,
                 turrets: turretList != null ? turretList.ToArray() : null,
                 shieldRadiusKm: shieldRadius,
-                detection: detection);
+                detection: detection,
+                allowNoTurrets: allowNoTurrets);
 
             errors = new string[0];
             return true;
@@ -259,6 +269,36 @@ namespace StarPawn.Combat.Content
                     return false;
                 default:
                     error = "只能是 kinetic（当前版本），当前 " + text;
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// 武器种类预留：Cannon / Secondary 可配置；Beam / Missile / Area 只在契约中占位，
+        /// 投送与伤害机制尚未实现，配置期拒绝，避免出现"配了但按普通炮弹打"的假实现。
+        /// </summary>
+        private static bool TryWeaponKind(string text, out WeaponKind kind, out string error)
+        {
+            kind = WeaponKind.Cannon;
+            error = null;
+            if (string.IsNullOrWhiteSpace(text))
+                return true;
+
+            switch (text.Trim())
+            {
+                case "Cannon": kind = WeaponKind.Cannon; return true;
+                case "Secondary": kind = WeaponKind.Secondary; return true;
+                case "Beam":
+                    error = "Beam 尚未实现，目前只预留字段";
+                    return false;
+                case "Missile":
+                    error = "Missile 尚未实现，目前只预留字段";
+                    return false;
+                case "Area":
+                    error = "Area 尚未实现，目前只预留字段";
+                    return false;
+                default:
+                    error = "未知武器种类: " + text;
                     return false;
             }
         }

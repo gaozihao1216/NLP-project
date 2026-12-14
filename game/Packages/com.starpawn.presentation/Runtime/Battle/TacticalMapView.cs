@@ -21,6 +21,9 @@ namespace StarPawn.Presentation
         private readonly TacticalMapSelection _selection = new TacticalMapSelection();
         private int _selectionStage;
         private int _selectionSquad;
+        /// <summary>技能选点模式：一次点击选自主巡航航点，不走普通导航的双点击定位线。</summary>
+        private bool _skillSelection;
+        private UnitKind _skillKind;
         private Vec3 _target;
         private float _savedYaw, _savedPitch, _savedDistance;
         private LineRenderer _selectionLine;
@@ -159,8 +162,23 @@ namespace StarPawn.Presentation
             }
         }
 
+        /// <summary>由技能键入口调用：地图进入一次性航点选择，不需要两次点击拉定位线。</summary>
+        public void BeginSkillSelection(UnitKind kind)
+        {
+            CancelSelection();
+            _skillSelection = true;
+            _skillKind = kind;
+            _selectionStage = 0;
+            _feedback = "左键选择" + SkillName(kind) + "自主巡航航点，然后确认部署";
+        }
+
+        private static string SkillName(UnitKind kind)
+            => kind == UnitKind.Wingman ? "僚机" : kind == UnitKind.PatrolCraft ? "巡逻舰" : "技能单位";
+
         public void CancelSelection()
         {
+            _skillSelection = false;
+            _skillKind = UnitKind.Core;
             if (_selectionStage != 0)
             {
                 _yaw = _savedYaw; _pitch = _savedPitch; _distance = _savedDistance;
@@ -205,6 +223,19 @@ namespace StarPawn.Presentation
             Ray ray = _camera.ScreenPointToRay(Input.mousePosition);
             Vec3 origin = Data.OriginKm + new Vec3(ray.origin.x, ray.origin.y, ray.origin.z) * (Data.DisplayRadiusKm / 10f);
             Vec3 direction = new Vec3(ray.direction.x, ray.direction.y, ray.direction.z);
+            if (_skillSelection)
+            {
+                if (!TryMapPlanePoint(Input.mousePosition, out Vector3 planePoint))
+                {
+                    _feedback = "当前视角无法在地图平面选点，请调整视角后重试";
+                    return;
+                }
+                _target = Data.OriginKm + new Vec3(planePoint.x, planePoint.y, planePoint.z) *
+                    (Data.DisplayRadiusKm / 10f);
+                _selectionStage = 2;
+                _feedback = null;
+                return;
+            }
             if (_selectionStage == 0)
             {
                 if (!_selection.Begin(origin, direction, Data.OriginKm, Data.DisplayRadiusKm))
@@ -295,7 +326,12 @@ namespace StarPawn.Presentation
         private void OnGUI()
         {
             float width = PanelWidth;
-            GUI.Box(new Rect(12f, 12f, width, Screen.height - 24f), "战术地图");
+            string title = _skillSelection ? "战术地图 - " + SkillName(_skillKind) + "部署" : "战术地图";
+            GUI.Box(new Rect(12f, 12f, width, Screen.height - 24f), title);
+            if (_skillSelection)
+                GUI.Label(new Rect(width + 30f, 42f, Screen.width - width - 42f, 24f),
+                    _selectionStage == 2 ? "确认部署，或重新左键选择航点" :
+                    "左键选择自主巡航航点；技能释放后僚机自行接战 / 返航点");
             bool compact = Screen.height < 620;
             float y = 42f;
             for (int squad = 0; squad < 4; squad++)
@@ -308,14 +344,29 @@ namespace StarPawn.Presentation
             var ship = Flagship();
             if (_selectionStage == 2)
             {
-                if (GUI.Button(new Rect(24f, Screen.height - 82f, width - 24f, 28f), "确认导航"))
+                string confirmLabel = _skillSelection
+                    ? "确认部署" + SkillName(_skillKind)
+                    : "确认导航";
+                if (GUI.Button(new Rect(24f, Screen.height - 82f, width - 24f, 28f), confirmLabel))
                 {
-                    CommandResult result = Controller.NavigateSelectedSquad(_target);
-                    _feedback = result.Success ? "导航指令已提交" : result.Error.ToString();
-                    if (result.Success) CancelSelection();
+                    CommandResult result = _skillSelection
+                        ? Controller.DeploySkillUnit(_target)
+                        : Controller.NavigateSelectedSquad(_target);
+                    _feedback = result.Success
+                        ? (_skillSelection ? "技能已部署，僚机将自主行动" : "导航指令已提交")
+                        : result.Error.ToString();
+                    if (result.Success)
+                    {
+                        if (_skillSelection) Controller.CancelSkillSelection();
+                        else CancelSelection();
+                    }
                 }
             }
-            if (_selectionStage != 0 && GUI.Button(new Rect(24f, Screen.height - 48f, width - 24f, 28f), "取消选点")) CancelSelection();
+            if (_selectionStage != 0 && GUI.Button(new Rect(24f, Screen.height - 48f, width - 24f, 28f), "取消选点"))
+            {
+                if (_skillSelection) Controller.CancelSkillSelection();
+                else CancelSelection();
+            }
             if (!string.IsNullOrEmpty(_feedback))
                 GUI.Label(new Rect(width + 30f, Screen.height - 36f, Screen.width - width - 42f, 24f), _feedback);
             if (ship != null)

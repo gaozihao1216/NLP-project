@@ -1,0 +1,184 @@
+// 僚机自主交战：小队共享目标，领头机接战，成员共享开火意图；无目标时归队。
+//
+// 玩家不直接操控僚机。这里只写 AI 意图：导航目标、锁定目标、开火请求。
+// 真正的装填 / 射界 / 能源仍由 WeaponSystem 判定，不能绕过。
+
+using StarPawn.Combat.Contracts;
+using StarPawn.Foundation;
+
+namespace StarPawn.Combat.Domain.Systems
+{
+    public static class SkillUnitControlSystem
+    {
+        /// <summary>排在 SimpleEnemyController 之后、Assist / Navigation 之前，让意图进入同一条输入链。</summary>
+        public static void Step(CombatWorld w)
+        {
+            if (w == null) return;
+            for (int i = 0; i < w.SkillGroups.Count; i++)
+            {
+                var g = w.SkillGroups[i];
+                if (!g.Active || g.Definition == null ||
+                    g.Definition.Kind != UnitKind.Wingman ||
+                    g.Definition.DeploymentMode != SkillUnitDeployment.Squad) continue;
+
+                var leader = w.FindShip(g.LeaderId);
+                var owner = w.FindShip(g.OwnerId);
+                if (leader == null || !leader.IsAlive || owner == null || !owner.IsAlive) continue;
+
+                // 玩家接管时不写领头机的导航 / 锁定 / 开火意图，只让成员跟随并共享领头机目标。
+                if (leader.PlayerControlled)
+                {
+                    FollowPlayerControlledLeader(w, g, leader);
+                    continue;
+                }
+
+                var target = SelectTarget(w, g, owner, leader);
+                g.TargetId = target != null ? target.Id : default(EntityId);
+                if (target == null)
+                {
+                    Reforming(w, g, owner, leader);
+                    continue;
+                }
+
+                g.Phase = SkillUnitPhase.Engaging;
+                Engage(w, g, leader, target);
+            }
+        }
+
+        /// <summary>
+        /// 玩家接管领头机时，AI 只同步队内火力：成员共享领头机当前锁定目标并运动学跟随。
+        /// 领头机的操舵 / 瞄准 / 开火完全来自玩家输入。
+        /// </summary>
+        private static void FollowPlayerControlledLeader(CombatWorld w, SkillUnitGroup g, CombatShip leader)
+        {
+            CombatShip target = leader.HasLock ? w.FindShip(leader.LockedTargetId) : null;
+            if (target != null && (!target.IsAlive || target.IsAlly == leader.IsAlly))
+                target = null;
+
+            g.TargetId = target != null ? target.Id : default(EntityId);
+            g.Phase = target != null ? SkillUnitPhase.Engaging : SkillUnitPhase.Reforming;
+
+            for (int i = 0; i < g.Members.Count; i++)
+            {
+                var member = g.Members[i];
+                if (!member.IsAlive || member == leader) continue;
+                if (target == null || member.Stats == null || member.Stats.Turrets.Length == 0)
+                {
+                    member.LockedTargetId = default(EntityId);
+                    member.FireRequested = false;
+                    continue;
+                }
+                member.LockedTargetId = target.Id;
+                float dist = Vec3.Distance(member.Pos, target.Pos);
+                member.FireRequested = dist <= member.Stats.GunRangeKm;
+            }
+        }
+
+        /// <summary>
+        /// 目标优先级：释放舰当前锁定目标 → 最近的已发现且可火控目标。
+        /// 只打主舰（Core）和护航舰（WingmanLockableOnly），不打巡逻舰 / 僚机。
+        /// </summary>
+        private static CombatShip SelectTarget(CombatWorld w, SkillUnitGroup g,
+            CombatShip owner, CombatShip leader)
+        {
+            if (owner.HasLock)
+            {
+                var locked = w.FindShip(owner.LockedTargetId);
+                if (CanWingmanTarget(w, locked)) return locked;
+            }
+
+            CombatShip best = null;
+            float bestSqr = float.MaxValue;
+            for (int i = 0; i < w.Ships.Count; i++)
+            {
+                var candidate = w.Ships[i];
+                if (!CanWingmanTarget(w, candidate)) continue;
+                float sqr = (candidate.Pos - leader.Pos).SqrLength;
+                if (sqr < bestSqr)
+                {
+                    bestSqr = sqr;
+                    best = candidate;
+                }
+            }
+            return best;
+        }
+
+        private static bool CanWingmanTarget(CombatWorld w, CombatShip target)
+        {
+            if (target == null || !target.IsAlive || target.IsAlly) return false;
+            if (target.UnitKind != UnitKind.Core && target.UnitKind != UnitKind.Escort) return false;
+            if (target.LockPermission != LockPermission.RegularLockable &&
+                target.LockPermission != LockPermission.WingmanLockableOnly) return false;
+
+            // 不能打 Unknown / LastKnown；僚机吃阵营共享视野。
+            var record = DetectionSystem.TryGetRecord(w, target.Id, true);
+            return record != null &&
+                record.State == VisibilityState.Detected &&
+                record.CanLockThisTick;
+        }
+
+        private static void Engage(CombatWorld w, SkillUnitGroup g, CombatShip leader, CombatShip target)
+        {
+            float dist = Vec3.Distance(leader.Pos, target.Pos);
+            float preferred = leader.Stats.GunRangeKm * SkillUnitRules.WingmanEngageRangeFactor;
+
+            // 远了追，进到有效射程就停船瞄准；目标跑了下一 tick 会再追。
+            if (dist > preferred)
+            {
+                leader.NavActive = true;
+                leader.NavTargetKm = target.Pos;
+                leader.NavStage = NavStage.Turning;
+            }
+            else if (leader.NavActive)
+            {
+                leader.EndNav(NavEndReason.Arrived);
+            }
+
+            for (int i = 0; i < g.Members.Count; i++)
+            {
+                var member = g.Members[i];
+                if (!member.IsAlive || member.Stats == null || member.Stats.Turrets.Length == 0) continue;
+                member.LockedTargetId = target.Id;
+                float memberDist = Vec3.Distance(member.Pos, target.Pos);
+                member.FireRequested = memberDist <= member.Stats.GunRangeKm;
+            }
+        }
+
+        private static void Reforming(CombatWorld w, SkillUnitGroup g, CombatShip owner, CombatShip leader)
+        {
+            g.Phase = SkillUnitPhase.Reforming;
+            leader.LockedTargetId = default(EntityId);
+            leader.HasAim = false;
+            leader.AimUsesLead = false;
+            leader.FireRequested = false;
+
+            // 玩家在地图上选的航点就是僚机无目标时的自主巡航点；没有航点时才退回释放舰周围。
+            Vec3 hold = g.HasWaypoint
+                ? g.TargetKm
+                : owner.Pos + owner.Attitude.Rotate(new Vec3(
+                    SkillUnitRules.WingmanHoldOffsetRightKm,
+                    0f,
+                    SkillUnitRules.WingmanHoldOffsetForwardKm));
+            float dist = Vec3.Distance(leader.Pos, hold);
+            if (dist > SkillUnitRules.WingmanHoldTolKm ||
+                leader.Velocity.Length > SkillUnitRules.WingmanHoldSpeedKps)
+            {
+                leader.NavActive = true;
+                leader.NavTargetKm = hold;
+                leader.NavStage = NavStage.Turning;
+            }
+            else if (leader.NavActive)
+            {
+                leader.EndNav(NavEndReason.Arrived);
+            }
+
+            for (int i = 0; i < g.Members.Count; i++)
+            {
+                var member = g.Members[i];
+                if (!member.IsAlive) continue;
+                member.LockedTargetId = default(EntityId);
+                member.FireRequested = false;
+            }
+        }
+    }
+}

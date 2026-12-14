@@ -355,7 +355,7 @@ namespace UnityEngine
     public enum KeyCode
     {
         None, Space, Return, Escape, Tab,
-        W, A, S, D, Q, E, R, F, G, T, X, Z, C,
+        W, A, S, D, Q, E, R, F, G, T, X, Z, C, V,
         F1, F2, F3, F4, M,
         Alpha0, Alpha1, Alpha2, Alpha3, Alpha4,
         Mouse0, Mouse1,

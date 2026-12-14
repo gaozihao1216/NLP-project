@@ -15,6 +15,7 @@
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Obstacle.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/CombatWorld.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/SkillUnitGroup.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/CountermeasureState.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/CombatRuntime.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/AsteroidFieldGenerator.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Systems/MovementSystem.cs" />
@@ -35,6 +36,7 @@
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Systems/DetectionSystem.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Systems/SkillUnitSystem.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Systems/SkillUnitControlSystem.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Domain/Systems/CountermeasureSystem.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Combat_Contracts.csproj" />

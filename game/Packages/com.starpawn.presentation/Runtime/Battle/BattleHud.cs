@@ -196,14 +196,34 @@ namespace StarPawn.Presentation
 
             string controlName = Input != null && !Input.ControlledWingmanId.IsEmpty
                 ? "僚机领头机" : "分队主舰";
-            string text = "操控 " + controlName +
+            string sensorName = player != null && player.SensorMode == SensorMode.Active
+                ? "主动探测" : "常规探测";
+            string text = "操控 " + controlName + "   传感器 " + sensorName +
                 "\n我方存活 " + alliesAlive + "   敌舰存活 " + enemiesAlive +
                 "\n战斗时间 " + _snap.Clock.Seconds.ToString("0.0") + " s";
+            text += "\n对抗 " + CountermeasureLine(player != null ? player.ShipId : default(EntityId));
             if (Input != null && !string.IsNullOrEmpty(Input.LastCommandError))
             {
                 text += "\n最近拒绝: " + Input.LastCommandError;
             }
-            GUI.Box(new Rect(Screen.width - 280f, Screen.height - 92f, 270f, 82f), text);
+            GUI.Box(new Rect(Screen.width - 280f, Screen.height - 104f, 270f, 94f), text);
+        }
+
+        private string CountermeasureLine(EntityId shipId)
+        {
+            if (_snap == null || _snap.Countermeasures == null || shipId.IsEmpty) return "无";
+            string line = "";
+            for (int i = 0; i < _snap.Countermeasures.Length; i++)
+            {
+                var c = _snap.Countermeasures[i];
+                if (c == null || c.ShipId != shipId) continue;
+                string name = c.Kind == CountermeasureKind.HeatFlare ? "热诱弹"
+                    : c.Kind == CountermeasureKind.ElectromagneticJam ? "电磁干扰" : "未知";
+                line += (line.Length > 0 ? " / " : "") + name +
+                    (c.Active ? " " + (c.Remaining01 * 100f).ToString("0") + "%"
+                              : " CD " + (c.Cooldown01 * 100f).ToString("0") + "%");
+            }
+            return line.Length > 0 ? line : "无";
         }
 
         /// <summary>

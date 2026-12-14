@@ -23,7 +23,15 @@ namespace StarPawn.Combat.Domain.Systems
         private static void Update(CombatWorld w, CombatShip s)
         {
             CombatShip target = NearestOpponent(w, s);
-            if (target == null) return;
+            if (target == null)
+            {
+                // 没有可火控目标时不保留上一 tick 的瞄准 / 开火意图。
+                s.FireRequested = false;
+                s.HasAim = false;
+                s.AimUsesLead = false;
+                s.ThrustSetpoint = 0f;
+                return;
+            }
 
             var m = s.Stats.Maneuver;
 
@@ -75,6 +83,9 @@ namespace StarPawn.Combat.Domain.Systems
             {
                 var other = w.Ships[i];
                 if (other.IsAlly == self.IsAlly || !other.IsAlive) continue;
+                // 敌舰主炮只打常规可锁定目标；巡逻舰 / 僚机留给副炮 / 溅射路径。
+                if (other.LockPermission != LockPermission.RegularLockable) continue;
+                if (!DetectionSystem.CanEnemyLock(w, other.Id)) continue;
                 float sqr = (other.Pos - self.Pos).SqrLength;
                 if (sqr < bestSqr)
                 {

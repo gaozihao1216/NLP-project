@@ -44,6 +44,7 @@ namespace StarPawn.Bootstrap
                 Combat = new CombatRuntime(),
                 Ships = ships,
                 SkillUnits = ResolveSkillUnits(contentRoot, ships),
+                Countermeasures = ResolveCountermeasures(contentRoot),
                 Advisor = new RuleBasedOfficer(),
                 TacticalHints = new RuleBasedOfficer() as StarPawn.Officer.Contracts.ITacticalHintProvider,
                 Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot)
@@ -95,6 +96,24 @@ namespace StarPawn.Bootstrap
                     "技能单位配置读取失败（" + dir + "）：\n  " + string.Join("\n  ", errors));
             if (catalog.All.Length == 0)
                 throw new InvalidOperationException("技能单位配置目录里没有任何可用定义：" + dir);
+            return catalog;
+        }
+
+        /// <summary>
+        /// 对抗措施配置源。给了 contentRoot 就必须读对，不静默回退内置镜像。
+        /// </summary>
+        private static ICountermeasureSource ResolveCountermeasures(string contentRoot)
+        {
+            if (string.IsNullOrEmpty(contentRoot)) return CountermeasureCatalog.Builtin;
+
+            string dir = Path.Combine(contentRoot, "countermeasures");
+            string[] errors;
+            var catalog = CountermeasureCatalog.LoadDirectory(dir, out errors);
+            if (errors.Length > 0)
+                throw new InvalidOperationException(
+                    "对抗措施配置读取失败（" + dir + "）：\n  " + string.Join("\n  ", errors));
+            if (catalog.All.Length == 0)
+                throw new InvalidOperationException("对抗措施配置目录里没有任何可用定义：" + dir);
             return catalog;
         }
 

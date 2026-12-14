@@ -1,0 +1,11 @@
+{
+  "id": "cm.heat_flare",
+  "kind": "HeatFlare",
+  "cooldownSeconds": 25,
+  "durationSeconds": 8,
+  "energyCost": 8,
+  "heatFlareCount": 6,
+  "heatFlareSpreadKm": 1.5,
+  "heatFlareStrength": 1,
+  "electromagneticExposureMultiplier": 1
+}

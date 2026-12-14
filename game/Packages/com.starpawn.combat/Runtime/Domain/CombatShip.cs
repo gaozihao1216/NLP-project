@@ -162,6 +162,11 @@ namespace StarPawn.Combat.Domain
         /// 手动操舵不作用于这种舰；推力恒为 0，因此编队保持不耗推进电。
         /// </summary>
         public bool FormationKinematic;
+        /// <summary>传感器模式。Active 会增强电磁探测并提高自身电磁暴露。</summary>
+        public SensorMode SensorMode = SensorMode.Normal;
+        /// <summary>每种对抗措施一个运行时状态，按定义 ID 索引。</summary>
+        public readonly Dictionary<string, CountermeasureState> Countermeasures =
+            new Dictionary<string, CountermeasureState>(System.StringComparer.Ordinal);
         /// <summary>是否有护盾层。我方护航舰为 false，伤害直接走装甲与结构。</summary>
         public bool HasShield = true;
 

@@ -328,6 +328,8 @@ namespace StarPawn.Combat.Contracts
         public float Starlight01 = BattleRules.DefaultStarlight01;
         /// <summary>技能单位小队定义。空数组表示本场没有可部署的巡逻舰 / 僚机。</summary>
         public SkillUnitDefinition[] SkillUnits;
+        /// <summary>对抗措施定义（热诱弹 / 电磁干扰）。空数组表示本场没有可用对抗措施。</summary>
+        public CountermeasureDefinition[] Countermeasures;
         public BattleObjective Objective;
         public int RandomSeed;
         public float FixedStep;
@@ -642,6 +644,47 @@ namespace StarPawn.Combat.Contracts
              (DeploymentMode == SkillUnitDeployment.AreaSpread && PatrolRadiusKm > 0f));
     }
 
+    /// <summary>
+    /// 对抗措施定义。舰体 / 技能参数仍由独立配置提供，这里只描述释放方式、CD、寿命与强度。
+    /// </summary>
+    public sealed class CountermeasureDefinition
+    {
+        public string Id;
+        public CountermeasureKind Kind;
+        public float CooldownSeconds;
+        public float DurationSeconds;
+        public float EnergyCost;
+        /// <summary>热诱弹数量。电磁干扰忽略该字段。</summary>
+        public int HeatFlareCount;
+        /// <summary>热诱弹相对释放舰的初始散布半径（km）。</summary>
+        public float HeatFlareSpreadKm;
+        /// <summary>热诱弹强度。当前只给未来制导弹系统消费，不进入 DetectionSystem。</summary>
+        public float HeatFlareStrength;
+        /// <summary>电磁干扰期间自身电磁暴露倍率；必须大于 0。</summary>
+        public float ElectromagneticExposureMultiplier;
+
+        public bool IsValid
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Id) || CooldownSeconds <= 0f || DurationSeconds <= 0f ||
+                    EnergyCost < 0f || HeatFlareCount < 0 || HeatFlareSpreadKm < 0f ||
+                    HeatFlareStrength < 0f || ElectromagneticExposureMultiplier <= 0f ||
+                    ElectromagneticExposureMultiplier > 1f) return false;
+                if (Kind == CountermeasureKind.HeatFlare)
+                    return HeatFlareCount > 0 && HeatFlareStrength > 0f;
+                return Kind == CountermeasureKind.ElectromagneticJam;
+            }
+        }
+    }
+
+    /// <summary>按定义 ID 取对抗措施配置。由 Bootstrap 装配，Combat 不读文件。</summary>
+    public interface ICountermeasureSource
+    {
+        CountermeasureDefinition[] All { get; }
+        bool TryGet(string definitionId, out CountermeasureDefinition definition);
+    }
+
     /// <summary>按定义 ID 取技能单位小队配置。由 Bootstrap 装配，Combat 不读文件。</summary>
     public interface ISkillUnitSource
     {
@@ -732,6 +775,12 @@ namespace StarPawn.Combat.Contracts
     /// AreaSpread：一次释放若干独立单位，分别飞向目标区域内均匀分布的巡逻点。
     /// </summary>
     public enum SkillUnitDeployment { Squad = 0, AreaSpread = 1 }
+
+    /// <summary>对抗措施种类。热诱弹作用于未来制导弹的寻的，不进入视野；电磁干扰作用于自身电磁暴露。</summary>
+    public enum CountermeasureKind { None = 0, HeatFlare = 1, ElectromagneticJam = 2 }
+
+    /// <summary>传感器模式。Normal 是现有配置基线；Active 提高电磁探测，同时提高自身电磁暴露。</summary>
+    public enum SensorMode { Normal = 0, Active = 1 }
 
     /// <summary>技能单位小队阶段。</summary>
     public enum SkillUnitPhase
@@ -983,6 +1032,21 @@ namespace StarPawn.Combat.Contracts
     }
 
     /// <summary>
+    /// 释放对抗措施。热诱弹生成独立诱饵实体；电磁干扰修改本舰运行时电磁暴露倍率。
+    /// 定义 ID 对应 content/countermeasures/*.json。
+    /// </summary>
+    public sealed class ActivateCountermeasureCommand : CombatCommand
+    {
+        public string DefinitionId;
+    }
+
+    /// <summary>切换传感器模式。Active 提升电磁探测并同步提高本舰电磁暴露。</summary>
+    public sealed class SetSensorModeCommand : CombatCommand
+    {
+        public SensorMode Mode;
+    }
+
+    /// <summary>
     /// 分队导航命令：把一支分队送到目标点。**寻址单位是分队，执行者是该分队的主舰**——
     /// 主舰跑完整的到达链（转向/航行/制动），副舰由编队保持跟随（见 NavigationSystem）。
     ///
@@ -1021,6 +1085,31 @@ namespace StarPawn.Combat.Contracts
         public float TransitionSeconds;
     }
 
+    /// <summary>单舰对抗措施快照。表现层只显示状态，不自行判断成功与否。</summary>
+    public sealed class CountermeasureSnapshot
+    {
+        public EntityId ShipId;
+        public string DefinitionId;
+        public CountermeasureKind Kind;
+        public bool Active;
+        /// <summary>剩余寿命 0..1；不在激活期为 0。</summary>
+        public float Remaining01;
+        /// <summary>冷却完成度 0..1，1 表示可再次释放。</summary>
+        public float Cooldown01;
+    }
+
+    /// <summary>热诱弹诱饵快照。当前只用于表现层显示与调试，不进入视野 / 接触记录。</summary>
+    public sealed class HeatFlareSnapshot
+    {
+        public EntityId Id;
+        public EntityId OwnerId;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Strength;
+        public float Lifetime01;
+    }
+
     /// <summary>技能单位小队快照。表现层用它画队形、CD 与寿命，不改规则。</summary>
     public sealed class SkillUnitSnapshot
     {
@@ -1048,6 +1137,9 @@ namespace StarPawn.Combat.Contracts
         public ObstacleSnapshot[] Obstacles;
         /// <summary>当前存在的技能单位小队。常规舰队不在这里。</summary>
         public SkillUnitSnapshot[] SkillUnits;
+        public CountermeasureSnapshot[] Countermeasures;
+        /// <summary>热诱弹诱饵。它们不是舰船，不进入视野 / 接触记录。</summary>
+        public HeatFlareSnapshot[] HeatFlares;
         public BattlePhase Phase;
     }
 
@@ -1072,6 +1164,8 @@ namespace StarPawn.Combat.Contracts
         public bool PlayerControlled;
         /// <summary>是否由编队槽位直接驱动位置 / 姿态（技能单位跟随成员为 true）。</summary>
         public bool FormationKinematic;
+        /// <summary>传感器模式。Active 会增强电磁探测并提高自身电磁暴露。</summary>
+        public SensorMode SensorMode = SensorMode.Normal;
         /// <summary>所属分队（0..MaxSquads-1）。表现层用它做分队选择与高亮。</summary>
         public int SquadIndex;
         public float X;
@@ -1244,12 +1338,38 @@ namespace StarPawn.Combat.Contracts
     {
         /// <summary>缺省恒星光照强度；只作用于光暴露。</summary>
         public const float DefaultStarlight01 = 0.6f;
+        /// <summary>
+        /// 开局初始接触半径。Seed 只在该范围内注入接触，避免远距目标凭空全知；
+        /// 范围外目标仍由第一帧真实探测决定是否出现。
+        /// </summary>
+        public const float InitialContactRadiusKm = 1200f;
         /// <summary>无恒星光照时仍保留的光暴露比例。</summary>
         public const float OpticalExposureFloor = 0.6f;
         /// <summary>恒星光照从 0 到 1 时额外叠加的光暴露比例。</summary>
         public const float OpticalExposureStarlightGain = 0.4f;
         /// <summary>护航舰跟随主舰暴露时的倍率；1 表示完全继承主舰暴露。</summary>
         public const float EscortExposureFollowFactor = 1f;
+
+        /// <summary>遮挡软边缘内圈系数：脱靶距离 ≤ 半径 × 该值时视为完全遮挡。</summary>
+        public const float OcclusionInnerRadiusFactor = 0.85f;
+        /// <summary>遮挡软边缘外圈系数：脱靶距离 ≥ 半径 × 该值 + 余量时无遮挡。</summary>
+        public const float OcclusionOuterRadiusFactor = 1.15f;
+        /// <summary>遮挡软边缘额外余量（km），避免贴边时结果抖动。</summary>
+        public const float OcclusionMarginKm = 2f;
+        /// <summary>实体遮挡对光通道的最大削弱比例。</summary>
+        public const float OpticalBlockStrength = 1f;
+        /// <summary>实体遮挡对热通道的最大削弱比例。</summary>
+        public const float ThermalBlockStrength = 1f;
+        /// <summary>实体遮挡对电磁通道的最大削弱比例；电磁允许部分绕射。</summary>
+        public const float ElectromagneticBlockStrength = 0.65f;
+        /// <summary>电磁通道即使被岩石连续遮挡，也保留的最低传输比例。</summary>
+        public const float ElectromagneticTransmissionFloor = 0.35f;
+        /// <summary>主动探测对观察者电磁传感器能力的倍率。</summary>
+        public const float ActiveSensorGain = 1.5f;
+        /// <summary>主动探测对本舰电磁暴露的倍率：开着主动雷达会更容易被电磁发现。</summary>
+        public const float ActiveSensorExposureGain = 1.6f;
+        /// <summary>热诱弹释放后的缓慢径向漂移速度（km/s）。</summary>
+        public const float HeatFlareDriftKps = 0.05f;
 
         /// <summary>玩家最多指挥四个分队，对应原型的四个槽位。</summary>
         public const int MaxSquads = 4;
@@ -1305,6 +1425,19 @@ namespace StarPawn.Combat.Contracts
                         return CommandResult.Fail("BAD_SKILL_UNIT", "技能单位配置非法：" + (def == null ? "null" : def.Id));
                     if (!skillIds.Add(def.Id))
                         return CommandResult.Fail("BAD_SKILL_UNIT", "技能单位 ID 重复: " + def.Id);
+                }
+            }
+            if (spec.Countermeasures != null)
+            {
+                var counterIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < spec.Countermeasures.Length; i++)
+                {
+                    var def = spec.Countermeasures[i];
+                    if (def == null || !def.IsValid)
+                        return CommandResult.Fail("BAD_COUNTERMEASURE",
+                            "对抗措施配置非法：" + (def == null ? "null" : def.Id));
+                    if (!counterIds.Add(def.Id))
+                        return CommandResult.Fail("BAD_COUNTERMEASURE", "对抗措施 ID 重复: " + def.Id);
                 }
             }
             return CommandResult.Ok();

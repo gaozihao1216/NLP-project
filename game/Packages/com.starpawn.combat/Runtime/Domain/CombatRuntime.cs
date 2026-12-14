@@ -204,6 +204,21 @@ namespace StarPawn.Combat.Domain
                     float.IsNaN(slotCmd.OffsetZ) || float.IsInfinity(slotCmd.OffsetZ))
                     return CommandResult.Fail("BAD_SLOT_OFFSET", "护航舰槽位坐标必须是有限值");
             }
+            else if (command is ActivateCountermeasureCommand counter)
+            {
+                CountermeasureDefinition ignored;
+                var check = CountermeasureSystem.ValidateActivate(_w, counter.ShipId,
+                    counter.DefinitionId, out ignored);
+                if (!check.Success) return check;
+            }
+            else if (command is SetSensorModeCommand sensor)
+            {
+                var ship = _w.FindShip(sensor.ShipId);
+                if (ship == null) return CommandResult.Fail("NO_SUCH_SHIP", "没有该舰: " + sensor.ShipId);
+                if (!ship.IsAlive) return CommandResult.Fail("SHIP_DEAD", "舰船已被击沉: " + sensor.ShipId);
+                if (sensor.Mode != SensorMode.Normal && sensor.Mode != SensorMode.Active)
+                    return CommandResult.Fail("BAD_SENSOR_MODE", "未知传感器模式: " + (int)sensor.Mode);
+            }
             else if (command is AssistCommand assist)
             {
                 // 飞行辅助命令。检查顺序与其它命令一致：先认船，再看船还能不能接受命令，
@@ -263,6 +278,8 @@ namespace StarPawn.Combat.Domain
             //    真实输入。排到能源之后，AI 的三轴操舵会在能源眼里恒为零（主动转向不扣电），
             //    推力则按上一帧档位计费——玩家和 AI 受的约束就不一样了。
             ApplyPendingCommands();
+            // 对抗措施：推进诱饵寿命；电磁干扰状态由 DetectSystem 在同 tick 直接读取。
+            CountermeasureSystem.Step(_w, dt);
             // 技能单位小队：先处理寿命 / 释放舰死亡回收，再让领头舰写导航意图。
             SkillUnitSystem.Step(_w, dt);
             SimpleEnemyController.Step(_w);
@@ -403,6 +420,23 @@ namespace StarPawn.Combat.Domain
 
                 var ship = _w.FindShip(cmd.ShipId);
                 if (ship == null || !ship.IsAlive) continue;
+
+                if (cmd is ActivateCountermeasureCommand counter)
+                {
+                    CountermeasureDefinition definition;
+                    var check = CountermeasureSystem.ValidateActivate(_w, counter.ShipId,
+                        counter.DefinitionId, out definition);
+                    if (check.Success)
+                        CountermeasureSystem.Activate(_w, ship, definition);
+                    continue;
+                }
+                if (cmd is SetSensorModeCommand sensor)
+                {
+                    ship.SensorMode = sensor.Mode;
+                    _w.Emit("SensorModeChanged", ship.Id, default(EntityId),
+                        sensor.Mode == SensorMode.Active ? "主动探测开启" : "主动探测关闭");
+                    continue;
+                }
 
                 if (cmd is HelmCommand helm)
                 {
@@ -556,6 +590,7 @@ namespace StarPawn.Combat.Domain
                     SkillIsLeader = s.SkillIsLeader,
                     PlayerControlled = s.PlayerControlled,
                     FormationKinematic = s.FormationKinematic,
+                    SensorMode = s.SensorMode,
                     SquadIndex = s.SquadIndex,
                     X = s.Pos.X, Y = s.Pos.Y, Z = s.Pos.Z,
                     Yaw = yaw, Pitch = pitch, Roll = roll,
@@ -649,6 +684,8 @@ namespace StarPawn.Combat.Domain
                 Projectiles = shells,
                 Obstacles = rocks,
                 SkillUnits = SkillUnitSystem.BuildSnapshots(_w),
+                Countermeasures = CountermeasureSystem.BuildSnapshots(_w),
+                HeatFlares = CountermeasureSystem.BuildFlareSnapshots(_w),
                 Phase = _w.Phase
             };
         }

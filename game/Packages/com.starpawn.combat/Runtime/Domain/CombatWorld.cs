@@ -23,6 +23,8 @@ namespace StarPawn.Combat.Domain
         public readonly List<CombatShip> Ships = new List<CombatShip>();
         public readonly List<Projectile> Shells = new List<Projectile>();
         public readonly List<Obstacle> Rocks = new List<Obstacle>();
+        /// <summary>热诱弹诱饵。它们是独立实体，不是舰船，不进入视野与战损。</summary>
+        public readonly List<HeatFlareDecoy> HeatFlares = new List<HeatFlareDecoy>();
         /// <summary>
         /// 技能单位小队。过期 / 被击毁后保留记录只为 CD 判定和快照历史，Active=false。
         /// </summary>
@@ -50,12 +52,14 @@ namespace StarPawn.Combat.Domain
         private int _nextShellSerial;
         private int _nextObstacleSerial;
         private int _nextSkillGroupSerial;
+        private int _nextHeatFlareSerial;
 
         public float Dt => Spec != null ? Spec.FixedStep : 0f;
 
         public string NextShellId() => "shell." + (_nextShellSerial++);
         public string NextObstacleId() => Spec.BattleId + ".rock." + (_nextObstacleSerial++);
         public string NextSkillGroupId() => Spec.BattleId + ".skill." + (_nextSkillGroupSerial++);
+        public string NextHeatFlareId() => Spec.BattleId + ".flare." + (_nextHeatFlareSerial++);
 
         public CombatShip FindShip(EntityId id)
         {

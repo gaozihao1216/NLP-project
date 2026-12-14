@@ -12,6 +12,7 @@
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/ShipConfigParser.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/ShipCatalog.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/SkillUnitCatalog.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.combat/Runtime/Content/CountermeasureCatalog.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Combat_Contracts.csproj" />

@@ -35,6 +35,8 @@ namespace StarPawn.Application
         public IShipStatsSource Ships;
         /// <summary>技能单位小队配置源。由 Bootstrap 装配，测试可注入内置表。</summary>
         public ISkillUnitSource SkillUnits;
+        /// <summary>对抗措施配置源。由 Bootstrap 装配，测试可注入内置表。</summary>
+        public ICountermeasureSource Countermeasures;
         public IStrategicAdvisor Advisor;
         public ITacticalHintProvider TacticalHints;
         /// <summary>任务奖励来源。为空时用代码里的安全默认值。</summary>
@@ -233,6 +235,7 @@ namespace StarPawn.Application
                 BattlefieldCenterKm = new Vec3(0f, 0f, 1300f),
                 BattlefieldRadiusKm = 3500f,
                 SkillUnits = _s.SkillUnits != null ? _s.SkillUnits.All : null,
+                Countermeasures = _s.Countermeasures != null ? _s.Countermeasures.All : null,
                 Objective = new BattleObjective { Kind = "DestroyAll", TimeLimitSeconds = 300f },
                 RandomSeed = 20261122, FixedStep = 1f / 30f
             };

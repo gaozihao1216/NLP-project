@@ -662,6 +662,7 @@ internal static class Program
         TestVisibility();
         TestSkillUnitSquads();
         TestRemainingCombatRules();
+        TestCountermeasuresAndSensors();
 
         Console.WriteLine($"\n=== 结果：{_passed} 通过，{_failed} 失败 ===");
         Environment.Exit(_failed == 0 ? 0 : 1);
@@ -4956,6 +4957,165 @@ internal static class Program
         Check("视野：任意友军发现后全队共享状态", sharedRecord != null &&
             sharedRecord.State == VisibilityState.Detected && sharedRecord.CanLockThisTick);
 
+        // 视线遮挡：陨石正挡在中间时，光 / 热归零，电磁仅保留接触级信号。
+        CombatWorld RockWorld(float lateralKm, bool alive, int count, out CombatShip rockTarget)
+        {
+            var w = At(1000f, out _, out rockTarget);
+            for (int i = 0; i < count; i++)
+            {
+                float z = count == 1 ? 500f : 300f + i * 400f;
+                float hull = Obstacle.HullForRadius(50f);
+                w.Rocks.Add(new Obstacle
+                {
+                    Id = new EntityId("vis.rock." + i),
+                    Pos = new Vec3(lateralKm, 0f, z),
+                    RadiusKm = 50f,
+                    Hull = alive ? hull : 0f,
+                    InitialHull = hull
+                });
+            }
+            return w;
+        }
+
+        var blocked = RockWorld(0f, true, 1, out var blockedTarget);
+        DetectionSystem.Step(blocked);
+        var blockedRecord = DetectionSystem.TryGetRecord(blocked, blockedTarget.Id, true);
+        Check("视野：陨石遮挡后仅电磁保留接触，火控锁定被拒绝",
+            blockedRecord != null && blockedRecord.State == VisibilityState.Detected &&
+            !blockedRecord.CanLockThisTick &&
+            blockedRecord.DetectedBy == DetectionChannel.Electromagnetic,
+            blockedRecord == null ? "no record" : blockedRecord.State + "/" + blockedRecord.DetectedBy);
+
+        var offLine = RockWorld(200f, true, 1, out var offLineTarget);
+        DetectionSystem.Step(offLine);
+        var offLineRecord = DetectionSystem.TryGetRecord(offLine, offLineTarget.Id, true);
+        Check("视野：陨石偏离视线后恢复火控锁定",
+            offLineRecord != null && offLineRecord.State == VisibilityState.Detected &&
+            offLineRecord.CanLockThisTick);
+
+        var destroyedRock = RockWorld(0f, false, 1, out var destroyedTarget);
+        DetectionSystem.Step(destroyedRock);
+        var destroyedRecord = DetectionSystem.TryGetRecord(destroyedRock, destroyedTarget.Id, true);
+        Check("视野：遮挡陨石被击毁后恢复火控锁定",
+            destroyedRecord != null && destroyedRecord.State == VisibilityState.Detected &&
+            destroyedRecord.CanLockThisTick);
+
+        var multiRock = RockWorld(0f, true, 2, out var multiTarget);
+        DetectionSystem.Step(multiRock);
+        var multiRecord = DetectionSystem.TryGetRecord(multiRock, multiTarget.Id, true);
+        Check("视野：多块陨石遮挡仍保留电磁最低传输，但不能锁定",
+            multiRecord != null && multiRecord.State == VisibilityState.Detected &&
+            !multiRecord.CanLockThisTick);
+
+        // 某条视线被挡不影响另一名友军的清晰接触：共享记录仍可进入火控。
+        var sharedBlocked = RockWorld(0f, true, 1, out var sharedBlockedTarget);
+        var clearObserver = new CombatShip
+        {
+            Id = new EntityId("vis.clear.observer"), IsAlly = true,
+            Stats = stats, Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, 800f)
+        };
+        sharedBlocked.Ships.Add(clearObserver);
+        DetectionSystem.Step(sharedBlocked);
+        var sharedBlockedRecord = DetectionSystem.TryGetRecord(sharedBlocked, sharedBlockedTarget.Id, true);
+        Check("视野：一名观察者被挡不影响友军清晰视线共享",
+            sharedBlockedRecord != null && sharedBlockedRecord.State == VisibilityState.Detected &&
+            sharedBlockedRecord.CanLockThisTick);
+
+        // 开局接触只在有限范围内注入；远距目标留给真实探测决定。
+        var seedWorld = new CombatWorld
+        {
+            Spec = new BattleStartSpec { FixedStep = 1f / 30f, Starlight01 = 0.6f },
+            Clock = new SimClock(0, 1f / 30f)
+        };
+        var seedObserver = new CombatShip
+        {
+            Id = new EntityId("seed.observer"), IsAlly = true,
+            Stats = stats, Hull = stats.MaxHull, Pos = Vec3.Zero
+        };
+        var seedNear = new CombatShip
+        {
+            Id = new EntityId("seed.near"), IsAlly = false,
+            Stats = stats, Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, 500f)
+        };
+        var seedFar = new CombatShip
+        {
+            Id = new EntityId("seed.far"), IsAlly = false,
+            Stats = stats, Hull = stats.MaxHull,
+            Pos = new Vec3(0f, 0f, BattleRules.InitialContactRadiusKm + 100f)
+        };
+        seedWorld.Ships.Add(seedObserver);
+        seedWorld.Ships.Add(seedNear);
+        seedWorld.Ships.Add(seedFar);
+        DetectionSystem.Seed(seedWorld);
+        Check("视野：开局接触只在有限范围内注入",
+            DetectionSystem.TryGetRecord(seedWorld, seedNear.Id, true) != null &&
+            DetectionSystem.TryGetRecord(seedWorld, seedFar.Id, true) == null);
+
+        // 敌舰 AI 不再全知：无 EnemyVisibility 时不写瞄准与开火意图。
+        CombatWorld EnemyAiWorld(out CombatShip enemy)
+        {
+            var w = new CombatWorld
+            {
+                Spec = new BattleStartSpec { FixedStep = 1f / 30f, Starlight01 = 0.6f },
+                Clock = new SimClock(1, 1f / 30f)
+            };
+            var aiStats = ShipCatalog.Builtin.Get("ship.a_patrol");
+            enemy = new CombatShip
+            {
+                Id = new EntityId("ai.enemy"), IsAlly = false,
+                UnitKind = UnitKind.Core, LockPermission = LockPermission.RegularLockable,
+                Role = CombatSquadRole.Flagship, SquadIndex = 0,
+                Stats = aiStats, Hull = aiStats.MaxHull, Energy = aiStats.Power.Capacity,
+                Pos = Vec3.Zero
+            };
+            enemy.ResetTurrets();
+            w.Ships.Add(enemy);
+            return w;
+        }
+
+        var blindWorld = EnemyAiWorld(out var blindEnemy);
+        blindWorld.Ships.Add(new CombatShip
+        {
+            Id = new EntityId("ai.blind.target"), IsAlly = true,
+            UnitKind = UnitKind.Core, LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = stats, Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, 100f)
+        });
+        SimpleEnemyController.Step(blindWorld);
+        Check("视野：敌舰无接触时不瞄准 / 不开火 / 不推进",
+            !blindEnemy.HasAim && !blindEnemy.FireRequested &&
+            Math.Abs(blindEnemy.ThrustSetpoint) < 1e-6f);
+
+        // 有共享接触时，敌舰按 EnemyVisibility 接战，而不是按真实位置全知选最近目标。
+        var aiWorld = EnemyAiWorld(out var aiEnemy);
+        var hiddenTarget = new CombatShip
+        {
+            Id = new EntityId("ai.hidden"), IsAlly = true,
+            UnitKind = UnitKind.Core, LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = stats, Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, 100f)
+        };
+        var visibleTarget = new CombatShip
+        {
+            Id = new EntityId("ai.visible"), IsAlly = true,
+            UnitKind = UnitKind.Core, LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = stats, Hull = stats.MaxHull, Pos = new Vec3(0f, 0f, 500f)
+        };
+        aiWorld.Ships.Add(hiddenTarget);
+        aiWorld.Ships.Add(visibleTarget);
+        aiWorld.EnemyVisibility[visibleTarget.Id] = new VisibilityRecord
+        {
+            State = VisibilityState.Detected,
+            CanLockThisTick = true,
+            LastKnownPosition = visibleTarget.Pos
+        };
+        SimpleEnemyController.Step(aiWorld);
+        Check("视野：敌舰只攻击 EnemyVisibility 中的火控目标",
+            aiEnemy.HasAim && aiEnemy.FireRequested &&
+            Vec3.Distance(aiEnemy.AimPoint, visibleTarget.Pos) < 1f,
+            "aim=" + aiEnemy.AimPoint.ToString());
+
         // LastKnown 在战术地图是残影，且没有血量信息。
         var ghostSnap = new BattleSnapshot
         {
@@ -5471,6 +5631,147 @@ internal static class Program
         Check("武器：未实现的 WeaponKind 被配置层拒绝",
             !badWeaponParsed && string.Join(" ", weaponErrors).Contains("尚未实现"),
             string.Join(" ", weaponErrors));
+    }
+
+
+    // === 12. 对抗措施：热诱弹状态、电磁干扰与主动探测 ===
+    private static void TestCountermeasuresAndSensors()
+    {
+        string dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../content/countermeasures"));
+        var catalog = CountermeasureCatalog.LoadDirectory(dir, out var errors);
+        Check("对抗措施：配置全部可解析",
+            errors.Length == 0 && catalog.All.Length == 2, string.Join("; ", errors));
+        catalog.TryGet("cm.heat_flare", out var flareDef);
+        catalog.TryGet("cm.electromagnetic_jam", out var jamDef);
+        Check("对抗措施：热诱弹与电磁干扰参数正确",
+            flareDef != null && flareDef.Kind == CountermeasureKind.HeatFlare &&
+            flareDef.HeatFlareCount == 6 &&
+            jamDef != null && jamDef.Kind == CountermeasureKind.ElectromagneticJam &&
+            Math.Abs(jamDef.ElectromagneticExposureMultiplier - 0.35f) < 1e-6f);
+
+        var ownerId = new EntityId("cm.owner");
+        var enemyId = new EntityId("cm.enemy");
+
+        // 热诱弹只生成诱饵实体，不进入 Ships / 视野，不影响命中率（制导弹尚未实现）。
+        var flareSpec = AssistSpec("cm.flare", ownerId, enemyId, 600f, "Survive");
+        flareSpec.Countermeasures = CountermeasureCatalog.Builtin.All;
+        var flareRt = new CombatRuntime();
+        flareRt.Initialize(flareSpec);
+        var activateFlare = flareRt.Submit(new ActivateCountermeasureCommand
+        {
+            ShipId = ownerId, DefinitionId = "cm.heat_flare"
+        });
+        flareRt.Step();
+        var flareSnap = flareRt.ReadSnapshot();
+        bool flareLeakedIntoShips = false;
+        for (int i = 0; i < flareSnap.Ships.Length; i++)
+            if (flareSnap.Ships[i].ShipId.ToString().Contains(".flare.")) flareLeakedIntoShips = true;
+        bool activeFlare = false;
+        for (int i = 0; i < flareSnap.Countermeasures.Length; i++)
+            if (flareSnap.Countermeasures[i].ShipId == ownerId &&
+                flareSnap.Countermeasures[i].Kind == CountermeasureKind.HeatFlare &&
+                flareSnap.Countermeasures[i].Active) activeFlare = true;
+        Check("热诱弹：生成独立诱饵且不进入舰船 / 视野",
+            activateFlare.Success && flareSnap.HeatFlares.Length == flareDef.HeatFlareCount &&
+            activeFlare && !flareLeakedIntoShips,
+            "flares=" + flareSnap.HeatFlares.Length + " active=" + activeFlare);
+        var flareAgain = flareRt.Submit(new ActivateCountermeasureCommand
+        {
+            ShipId = ownerId, DefinitionId = "cm.heat_flare"
+        });
+        Check("热诱弹：冷却期间不能重复释放",
+            !flareAgain.Success && flareAgain.Error.Code == "COUNTERMEASURE_COOLDOWN",
+            flareAgain.Error.Code);
+
+        // 电磁干扰降低自身电磁暴露：影响敌方视角对本舰的接触，而不是玩家视角里的敌舰。
+        var jamSpec = AssistSpec("cm.jam", ownerId, enemyId, 600f, "Survive");
+        jamSpec.Enemies[0].Role = CombatSquadRole.Flagship;
+        jamSpec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 1500f, 180f, 0f, 0f);
+        jamSpec.Countermeasures = CountermeasureCatalog.Builtin.All;
+        var jamWorld = new CombatWorld { Spec = jamSpec, Clock = new SimClock(0, jamSpec.FixedStep) };
+        var jamOwner = new CombatShip
+        {
+            Id = ownerId, IsAlly = true, UnitKind = UnitKind.Core,
+            LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 0,
+            Stats = ShipCatalog.Builtin.Get("ship.d_destroyer"),
+            Hull = ShipCatalog.Builtin.Get("ship.d_destroyer").MaxHull,
+            Energy = ShipCatalog.Builtin.Get("ship.d_destroyer").Power.Capacity,
+            Pos = Vec3.Zero
+        };
+        var jamObserver = new CombatShip
+        {
+            Id = enemyId, IsAlly = false, UnitKind = UnitKind.Core,
+            LockPermission = LockPermission.RegularLockable,
+            Role = CombatSquadRole.Flagship, SquadIndex = 1,
+            Stats = ShipCatalog.Builtin.Get("ship.d_destroyer"),
+            Hull = ShipCatalog.Builtin.Get("ship.d_destroyer").MaxHull,
+            Pos = new Vec3(0f, 0f, 1500f)
+        };
+        jamWorld.Ships.Add(jamOwner);
+        jamWorld.Ships.Add(jamObserver);
+        DetectionSystem.Step(jamWorld);
+        var beforeJam = DetectionSystem.TryGetRecord(jamWorld, ownerId, false);
+        Check("电磁干扰：干扰前敌方视角可发现且可火控",
+            beforeJam != null && beforeJam.State == VisibilityState.Detected && beforeJam.CanLockThisTick,
+            beforeJam == null ? "no record" : beforeJam.State.ToString());
+
+        CountermeasureSystem.Activate(jamWorld, jamOwner, jamDef);
+        jamWorld.Clock = new SimClock(1, jamSpec.FixedStep);
+        DetectionSystem.Step(jamWorld);
+        var afterJam = DetectionSystem.TryGetRecord(jamWorld, ownerId, false);
+        Check("电磁干扰：激活后自身电磁暴露降低且敌方接触衰减",
+            afterJam != null && afterJam.State != VisibilityState.Detected && !afterJam.CanLockThisTick,
+            afterJam == null ? "unknown" : afterJam.State.ToString());
+
+        var jamRt = new CombatRuntime();
+        jamRt.Initialize(jamSpec);
+        var activateJam = jamRt.Submit(new ActivateCountermeasureCommand
+        {
+            ShipId = ownerId, DefinitionId = "cm.electromagnetic_jam"
+        });
+        jamRt.Step();
+        var jamSnap = jamRt.ReadSnapshot();
+        bool jamActive = false;
+        for (int i = 0; i < jamSnap.Countermeasures.Length; i++)
+            if (jamSnap.Countermeasures[i].ShipId == ownerId &&
+                jamSnap.Countermeasures[i].Kind == CountermeasureKind.ElectromagneticJam &&
+                jamSnap.Countermeasures[i].Active) jamActive = true;
+        Check("电磁干扰：命令激活并写入快照",
+            activateJam.Success && jamActive);
+
+        // 主动探测提升观察者电磁传感器，同时也提高本舰作为目标时的电磁暴露。
+        var sensorSpec = AssistSpec("cm.sensor", ownerId, enemyId, 600f, "Survive");
+        sensorSpec.Enemies[0].Role = CombatSquadRole.Flagship;
+        sensorSpec.Enemies[0].Spawn = new SpawnPoint(0f, 0f, 2700f, 180f, 0f, 0f);
+        var sensorRt = new CombatRuntime();
+        sensorRt.Initialize(sensorSpec);
+        sensorRt.Step();
+        var beforeSensor = sensorRt.ReadSnapshot();
+        ShipSnapshot sensorTargetBefore = null;
+        for (int i = 0; i < beforeSensor.Ships.Length; i++)
+            if (beforeSensor.Ships[i].ShipId == enemyId) sensorTargetBefore = beforeSensor.Ships[i];
+        Check("主动探测：默认仅接触不可火控",
+            sensorTargetBefore != null && sensorTargetBefore.Visibility == VisibilityState.Detected &&
+            !sensorTargetBefore.CanLock,
+            sensorTargetBefore == null ? "no target" : sensorTargetBefore.CanLock.ToString());
+
+        var setActive = sensorRt.Submit(new SetSensorModeCommand
+        {
+            ShipId = ownerId, Mode = SensorMode.Active
+        });
+        sensorRt.Step();
+        var afterSensor = sensorRt.ReadSnapshot();
+        ShipSnapshot sensorOwnerAfter = null, sensorTargetAfter = null;
+        for (int i = 0; i < afterSensor.Ships.Length; i++)
+        {
+            if (afterSensor.Ships[i].ShipId == ownerId) sensorOwnerAfter = afterSensor.Ships[i];
+            if (afterSensor.Ships[i].ShipId == enemyId) sensorTargetAfter = afterSensor.Ships[i];
+        }
+        Check("主动探测：开启后达到火控阈值，快照标记 Active",
+            setActive.Success && sensorOwnerAfter != null &&
+            sensorOwnerAfter.SensorMode == SensorMode.Active &&
+            sensorTargetAfter != null && sensorTargetAfter.CanLock);
     }
 
 }

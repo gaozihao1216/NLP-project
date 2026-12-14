@@ -176,6 +176,33 @@ namespace StarPawn.Presentation
             if (Input.GetKeyDown(KeyCode.F3)) SendPower(PowerPreset.Engagement);
             // C：护航距离三档循环（2.5 / 5 / 12 km），只改编队槽位，不占核心五键。
             if (Input.GetKeyDown(KeyCode.C) && _facade != null) _facade.CycleEscortDistance();
+            // 对抗措施：B 热诱弹，N 电磁干扰，T 主动探测开关。
+            if (Input.GetKeyDown(KeyCode.B)) ActivateCountermeasure("cm.heat_flare");
+            if (Input.GetKeyDown(KeyCode.N)) ActivateCountermeasure("cm.electromagnetic_jam");
+            if (Input.GetKeyDown(KeyCode.T)) ToggleActiveSensor();
+        }
+
+        private void ActivateCountermeasure(string definitionId)
+        {
+            if (!HasPlayer || _facade == null) return;
+            Submit(new ActivateCountermeasureCommand
+            {
+                ShipId = PlayerShipId,
+                DefinitionId = definitionId
+            });
+        }
+
+        private void ToggleActiveSensor()
+        {
+            if (!HasPlayer || _facade == null) return;
+            SensorMode next = _player != null && _player.SensorMode == SensorMode.Active
+                ? SensorMode.Normal
+                : SensorMode.Active;
+            Submit(new SetSensorModeCommand
+            {
+                ShipId = PlayerShipId,
+                Mode = next
+            });
         }
 
         /// <summary>

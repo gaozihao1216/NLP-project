@@ -1,0 +1,72 @@
+{
+  "id": "equipment.upgrades",
+  "name": "舰体改装目录",
+  "dimensions": [
+    {
+      "id": "hull",
+      "name": "装甲强化",
+      "description": "每级提升舰体生命值 8%。",
+      "maxLevel": 5,
+      "percentPerLevel": 0.08,
+      "costs": [
+        { "alloy": 40, "credits": 80 },
+        { "alloy": 60, "credits": 120 },
+        { "alloy": 80, "credits": 160 },
+        { "alloy": 100, "credits": 200 },
+        { "alloy": 120, "credits": 240 }
+      ]
+    },
+    {
+      "id": "mainGun",
+      "name": "主炮校准",
+      "description": "每级提升主炮伤害 6%。",
+      "maxLevel": 5,
+      "percentPerLevel": 0.06,
+      "costs": [
+        { "alloy": 50, "credits": 100 },
+        { "alloy": 75, "credits": 150 },
+        { "alloy": 100, "credits": 200 },
+        { "alloy": 125, "credits": 250 },
+        { "alloy": 150, "credits": 300 }
+      ]
+    },
+    {
+      "id": "shield",
+      "name": "护盾增幅",
+      "description": "每级提升护盾容量 7%。",
+      "maxLevel": 4,
+      "percentPerLevel": 0.07,
+      "costs": [
+        { "alloy": 45, "credits": 90 },
+        { "alloy": 65, "credits": 130 },
+        { "alloy": 90, "credits": 180 },
+        { "alloy": 115, "credits": 230 }
+      ]
+    },
+    {
+      "id": "engine",
+      "name": "推进改造",
+      "description": "每级提升巡航速度 5%。",
+      "maxLevel": 4,
+      "percentPerLevel": 0.05,
+      "costs": [
+        { "alloy": 35, "credits": 70 },
+        { "alloy": 55, "credits": 110 },
+        { "alloy": 75, "credits": 150 },
+        { "alloy": 95, "credits": 190 }
+      ]
+    },
+    {
+      "id": "sensor",
+      "name": "传感器升级",
+      "description": "每级提升光学探测系数 6%。",
+      "maxLevel": 3,
+      "percentPerLevel": 0.06,
+      "costs": [
+        { "alloy": 60, "credits": 120 },
+        { "alloy": 85, "credits": 170 },
+        { "alloy": 110, "credits": 220 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+﻿file,view,width,height,sha256_head,note
+front.png,front,1024,1024,7b57f91b07283442,正前视图（从舰首看），左右对称
+back.png,back,1024,1024,0b271a9f3aad2bee,正后视图（从舰尾看），引擎双主喷口可见
+left.png,left,1024,1024,354c32168cedbbac,左视图，舰首朝左；参考图中该视图已朝左，未翻转
+right.png,right,1024,1024,d4ba430e16d8df37,右视图，舰首朝右；参考图 03 的 RIGHT 被画成与 LEFT 同向，本文件已水平镜像以保持几何一致
+top.png,top,1024,1024,de78521d376e4a30,顶视图，舰首朝右
+bottom.png,bottom,1024,1024,71b2cd330b3d4cf1,底视图，舰首朝右

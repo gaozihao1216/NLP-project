@@ -1,0 +1,43 @@
+{
+  "id": "scenario.border_recon",
+  "title": "边境侦察",
+  "missionId": "mission.first_contact",
+  "battlefieldId": "battlefield.border_recon",
+  "seed": 20261122,
+  "objective": "DestroyAll",
+  "timeLimitSeconds": 300,
+  "scanAtStart": true,
+  "allies": [
+    {
+      "id": "ship.flag.001",
+      "ship": "ship.g_cruiser",
+      "squad": 0,
+      "role": "Flagship",
+      "spawn": "flagship"
+    },
+    {
+      "id": "ship.flag.recon",
+      "ship": "ship.d_destroyer",
+      "squad": 1,
+      "role": "Flagship",
+      "spawn": "flank"
+    }
+  ],
+  "enemies": [
+    {
+      "id": "enemy.patrol.01",
+      "ship": "ship.a_patrol",
+      "squad": 0,
+      "role": "Flagship",
+      "spawn": "near-patrol"
+    },
+    {
+      "id": "enemy.patrol.02",
+      "ship": "ship.a_patrol",
+      "squad": 1,
+      "role": "Flagship",
+      "spawn": "far-patrol"
+    }
+  ],
+  "systemId": "sys.kaila"
+}

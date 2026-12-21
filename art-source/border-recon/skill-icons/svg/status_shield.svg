@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 护盾状态徽标：盾牌 + 中心能量芯（镂空） -->
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M32 5 L53 13 V30 C53 44 43 54 32 59 C21 54 11 44 11 30 V13 Z M32 15 L42 19 V30 C42 38 38 45 32 49 C26 45 22 38 22 30 V19 Z" fill="#FFFFFF"/>
+  <path d="M32 21 L38 32 L32 43 L26 32 Z" fill="#FFFFFF"/>
+</svg>

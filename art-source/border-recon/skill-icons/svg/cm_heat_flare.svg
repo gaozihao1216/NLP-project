@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 中心热源 + 四周散开的热点 -->
+  <path d="M32 20 L36.5 27.5 L44 32 L36.5 36.5 L32 44 L27.5 36.5 L20 32 L27.5 27.5 Z" fill="#FFFFFF"/>
+  <circle cx="13" cy="13" r="3.2" fill="#FFFFFF"/>
+  <circle cx="51" cy="13" r="3.2" fill="#FFFFFF"/>
+  <circle cx="13" cy="51" r="3.2" fill="#FFFFFF"/>
+  <circle cx="51" cy="51" r="3.2" fill="#FFFFFF"/>
+  <circle cx="32" cy="9" r="2.4" fill="#FFFFFF"/>
+  <circle cx="32" cy="55" r="2.4" fill="#FFFFFF"/>
+  <circle cx="9" cy="32" r="2.4" fill="#FFFFFF"/>
+  <circle cx="55" cy="32" r="2.4" fill="#FFFFFF"/>
+</svg>

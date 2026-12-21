@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 通用舰体填充遮罩：整块实心舰体，用于按结构比例裁剪连续填充 -->
+  <path d="M32 4 L41 16 L44 32 L51 46 L42 44 L39 56 L32 52 L25 56 L22 44 L13 46 L20 32 L23 16 Z" fill="#FFFFFF"/>
+</svg>

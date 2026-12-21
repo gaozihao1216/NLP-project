@@ -1,0 +1,56 @@
+{
+  "id": "equipment.upgrades",
+  "name": "舰体改装目录",
+  "dimensions": [
+    {
+      "id": "hull",
+      "name": "装备强化",
+      "description": "每级提升舰体生命值上限 8%，已损失的生命不会恢复。",
+      "maxLevel": 3,
+      "percentPerLevel": 0.08,
+      "costs": [
+        { "alloy": 20, "credits": 40 },
+        { "alloy": 30, "credits": 60 },
+        { "alloy": 40, "credits": 80 }
+      ]
+    },
+    {
+      "id": "mainGun",
+      "name": "主炮强化",
+      "description": "每级提升主炮伤害 6%。",
+      "maxLevel": 3,
+      "percentPerLevel": 0.06,
+      "costs": [
+        { "alloy": 25, "credits": 50 },
+        { "alloy": 35, "credits": 70 },
+        { "alloy": 50, "credits": 100 }
+      ]
+    },
+    {
+      "id": "engine",
+      "name": "动力系统改造",
+      "description": "每级提升最大速度 5%（仅主舰）。",
+      "maxLevel": 3,
+      "percentPerLevel": 0.05,
+      "flagshipOnly": true,
+      "costs": [
+        { "alloy": 15, "credits": 30 },
+        { "alloy": 25, "credits": 50 },
+        { "alloy": 35, "credits": 70 }
+      ]
+    },
+    {
+      "id": "control",
+      "name": "控制系统升级",
+      "description": "每级降低技能冷却 8%（仅主舰）。",
+      "maxLevel": 3,
+      "percentPerLevel": 0.08,
+      "flagshipOnly": true,
+      "costs": [
+        { "alloy": 30, "credits": 60 },
+        { "alloy": 45, "credits": 90 },
+        { "alloy": 60, "credits": 120 }
+      ]
+    }
+  ]
+}

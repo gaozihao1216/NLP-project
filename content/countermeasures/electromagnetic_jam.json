@@ -1,0 +1,11 @@
+{
+  "id": "cm.electromagnetic_jam",
+  "kind": "ElectromagneticJam",
+  "cooldownSeconds": 30,
+  "durationSeconds": 10,
+  "energyCost": 12,
+  "heatFlareCount": 0,
+  "heatFlareSpreadKm": 0,
+  "heatFlareStrength": 0,
+  "electromagneticExposureMultiplier": 0.35
+}

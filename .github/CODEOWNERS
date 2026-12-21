@@ -1,0 +1,55 @@
+# 边境侦察任务书的分工边界（00/01..05 号）映射到 GitHub 所有权。
+# 当前仓库只有一个 GitHub 账号 gaozihao1216；多智能体/多人接入时把对应行换成各自 handle。
+# 带 [共享写入点] 的文件是交接枢纽：任何改动都要在 PR 里说明并让另一路复核，不要并发直推。
+
+# ---- 共享写入点（冻结契约 / 门面 / 基础原语）[共享写入点] ----
+/game/Packages/com.starpawn.combat/Runtime/Contracts/CombatContracts.cs  @gaozihao1216  # 01号：冻结契约，双方共同决定
+/game/Packages/com.starpawn.application/Runtime/CampaignFacade.cs        @gaozihao1216  # 门面：战斗结果与结算交界
+/game/Packages/com.starpawn.foundation/Runtime/Foundation.cs             @gaozihao1216  # EntityId/CommandResult 等跨包原语
+/game/Assets/Game/Bootstrap/GameBootstrap.cs                             @gaozihao1216  # 总装配入口
+/tools/SmokeTests/Program.cs                                             @gaozihao1216  # 共享断言，追加不改既有
+
+# ---- 01 号 · 架构与战斗集成 ----
+/game/Packages/com.starpawn.combat/                    @gaozihao1216
+/game/Packages/com.starpawn.application/               @gaozihao1216
+/game/Assets/Game/Bootstrap/                           @gaozihao1216
+/tools/CombatSimCli/Program.cs                         @gaozihao1216
+/content/battles/                                       @gaozihao1216
+
+# ---- 02 号 · 战斗数值与试玩对照 ----
+/content/ships/                                        @gaozihao1216
+/tools/CombatSimCli/BattleMetrics.cs                   @gaozihao1216
+/tools/CombatSimCli/BattleBalanceRunner.cs             @gaozihao1216
+/docs/战斗层/边境侦察数值记录.md                       @gaozihao1216
+
+# ---- 03 号 · 战场编辑与战术地图 ----
+/content/battlefields/                                  @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/TacticalMapData.cs  @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/TacticalMapView.cs  @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/TacticalMapSelection.cs @gaozihao1216
+
+# ---- 04 号 · 舰船建模与战场美术 ----
+/art-source/border-recon/models/                       @gaozihao1216
+/game/Assets/Game/Art/                                 @gaozihao1216
+/game/Assets/Game/Prefabs/                             @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/ShipView.cs          @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/BattleViewRegistry.cs @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/BattleFx.cs          @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/ObstacleView.cs      @gaozihao1216
+
+# ---- 05 号 · 技能图标与状态栏 ----
+/art-source/border-recon/skill-icons/                  @gaozihao1216
+/game/Assets/Game/Art/UI/Skills/                       @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/BattleHud.cs        @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/BattleSkillBar.cs   @gaozihao1216
+/game/Packages/com.starpawn.presentation/Runtime/Battle/BattleHudData.cs    @gaozihao1216
+
+# ---- 战略各包（B 侧工作范围，彼此独立）----
+/game/Packages/com.starpawn.navigation/                @gaozihao1216
+/game/Packages/com.starpawn.fleet/                     @gaozihao1216
+/game/Packages/com.starpawn.economy/                   @gaozihao1216
+/game/Packages/com.starpawn.progression/               @gaozihao1216
+/game/Packages/com.starpawn.relations/                 @gaozihao1216
+/game/Packages/com.starpawn.narrative/                 @gaozihao1216
+/game/Packages/com.starpawn.officer/                   @gaozihao1216
+/game/Packages/com.starpawn.infrastructure/            @gaozihao1216

@@ -1,0 +1,120 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cd5fbc9c66df432d8271283218223141, type: 3}
+  m_Name: IconAssets
+  m_EditorClassIdentifier: 
+  Icons:
+  - Id: cm.heat_flare
+    Solid: {fileID: 2800000, guid: ca0f50fbf35045a5b3d2025d183c104a, type: 3}
+    Outline: {fileID: 2800000, guid: ca0f50fbf35045a5b3d2025d183c104a, type: 3}
+    Ghost: {fileID: 2800000, guid: ca0f50fbf35045a5b3d2025d183c104a, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: cm.electromagnetic_jam
+    Solid: {fileID: 2800000, guid: ccf08042923947b5939bffec630dba23, type: 3}
+    Outline: {fileID: 2800000, guid: ccf08042923947b5939bffec630dba23, type: 3}
+    Ghost: {fileID: 2800000, guid: ccf08042923947b5939bffec630dba23, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: sensor.active
+    Solid: {fileID: 2800000, guid: 0ca04239ac4849868c3f3fc44af7de20, type: 3}
+    Outline: {fileID: 2800000, guid: 0ca04239ac4849868c3f3fc44af7de20, type: 3}
+    Ghost: {fileID: 2800000, guid: 0ca04239ac4849868c3f3fc44af7de20, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: skill.wingman
+    Solid: {fileID: 2800000, guid: 8a1cfde82ca74e1bb436bbfa00b077fc, type: 3}
+    Outline: {fileID: 2800000, guid: 8a1cfde82ca74e1bb436bbfa00b077fc, type: 3}
+    Ghost: {fileID: 2800000, guid: 8a1cfde82ca74e1bb436bbfa00b077fc, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: skill.guidance_wingman
+    Solid: {fileID: 2800000, guid: 2d2a0c9f6aea4e4180afeed97ca36014, type: 3}
+    Outline: {fileID: 2800000, guid: 2d2a0c9f6aea4e4180afeed97ca36014, type: 3}
+    Ghost: {fileID: 2800000, guid: 2d2a0c9f6aea4e4180afeed97ca36014, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: skill.marker_wingman
+    Solid: {fileID: 2800000, guid: 3db0bf1678eb4971bd4bff7d8da09ba9, type: 3}
+    Outline: {fileID: 2800000, guid: 3db0bf1678eb4971bd4bff7d8da09ba9, type: 3}
+    Ghost: {fileID: 2800000, guid: 3db0bf1678eb4971bd4bff7d8da09ba9, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: weapon.cannon
+    Solid: {fileID: 2800000, guid: 62737c70e5de45fb93fa479ee680db98, type: 3}
+    Outline: {fileID: 2800000, guid: 62737c70e5de45fb93fa479ee680db98, type: 3}
+    Ghost: {fileID: 2800000, guid: 62737c70e5de45fb93fa479ee680db98, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: weapon.beam
+    Solid: {fileID: 2800000, guid: d5c88a289ccb4ef29034188469848415, type: 3}
+    Outline: {fileID: 2800000, guid: d5c88a289ccb4ef29034188469848415, type: 3}
+    Ghost: {fileID: 2800000, guid: d5c88a289ccb4ef29034188469848415, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: weapon.secondary
+    Solid: {fileID: 2800000, guid: e275b56d588e46dc89f44f60a31657c7, type: 3}
+    Outline: {fileID: 2800000, guid: e275b56d588e46dc89f44f60a31657c7, type: 3}
+    Ghost: {fileID: 2800000, guid: e275b56d588e46dc89f44f60a31657c7, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.battleship
+    Solid: {fileID: 2800000, guid: 9e2c5e805560423cb61c0ad9e5fbcf2a, type: 3}
+    Outline: {fileID: 2800000, guid: 9e2c5e805560423cb61c0ad9e5fbcf2a, type: 3}
+    Ghost: {fileID: 2800000, guid: 9e2c5e805560423cb61c0ad9e5fbcf2a, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.cruiser
+    Solid: {fileID: 2800000, guid: 637fcb08cb7548ac96b60851f045c101, type: 3}
+    Outline: {fileID: 2800000, guid: 637fcb08cb7548ac96b60851f045c101, type: 3}
+    Ghost: {fileID: 2800000, guid: 637fcb08cb7548ac96b60851f045c101, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.destroyer
+    Solid: {fileID: 2800000, guid: 1dc81f6ab4ff4ab9bf09cfee24fe0684, type: 3}
+    Outline: {fileID: 2800000, guid: 1dc81f6ab4ff4ab9bf09cfee24fe0684, type: 3}
+    Ghost: {fileID: 2800000, guid: 1dc81f6ab4ff4ab9bf09cfee24fe0684, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.patrol
+    Solid: {fileID: 2800000, guid: 27ae6a0b8dc64f7fbc769904bf1af50c, type: 3}
+    Outline: {fileID: 2800000, guid: 27ae6a0b8dc64f7fbc769904bf1af50c, type: 3}
+    Ghost: {fileID: 2800000, guid: 27ae6a0b8dc64f7fbc769904bf1af50c, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.wingman
+    Solid: {fileID: 2800000, guid: 967e30dcb8744d0f91a287a1c336729c, type: 3}
+    Outline: {fileID: 2800000, guid: 967e30dcb8744d0f91a287a1c336729c, type: 3}
+    Ghost: {fileID: 2800000, guid: 967e30dcb8744d0f91a287a1c336729c, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: contact.generic
+    Solid: {fileID: 2800000, guid: 4ae58763ca284f58a48e2340c9581888, type: 3}
+    Outline: {fileID: 2800000, guid: 4ae58763ca284f58a48e2340c9581888, type: 3}
+    Ghost: {fileID: 2800000, guid: 4ae58763ca284f58a48e2340c9581888, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: signal.optical
+    Solid: {fileID: 2800000, guid: 2bdbee2a6dce49df91353262e45eb2be, type: 3}
+    Outline: {fileID: 2800000, guid: 2bdbee2a6dce49df91353262e45eb2be, type: 3}
+    Ghost: {fileID: 2800000, guid: 2bdbee2a6dce49df91353262e45eb2be, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: signal.thermal
+    Solid: {fileID: 2800000, guid: 1fc098cb3b56402183d81eccbdafce72, type: 3}
+    Outline: {fileID: 2800000, guid: 1fc098cb3b56402183d81eccbdafce72, type: 3}
+    Ghost: {fileID: 2800000, guid: 1fc098cb3b56402183d81eccbdafce72, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: signal.electromagnetic
+    Solid: {fileID: 2800000, guid: 8be98b7bd24841559ebced88dbcd1c8f, type: 3}
+    Outline: {fileID: 2800000, guid: 8be98b7bd24841559ebced88dbcd1c8f, type: 3}
+    Ghost: {fileID: 2800000, guid: 8be98b7bd24841559ebced88dbcd1c8f, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: ship.hull_fill_mask
+    Solid: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+    Outline: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+    Ghost: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: status.shield
+    Solid: {fileID: 2800000, guid: 913a3c6715534626a2e3bcf5ea7a9880, type: 3}
+    Outline: {fileID: 2800000, guid: 913a3c6715534626a2e3bcf5ea7a9880, type: 3}
+    Ghost: {fileID: 2800000, guid: 913a3c6715534626a2e3bcf5ea7a9880, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}
+  - Id: status.propulsion
+    Solid: {fileID: 2800000, guid: c3aa8d59322040b8820680f09eb7bf6d, type: 3}
+    Outline: {fileID: 2800000, guid: c3aa8d59322040b8820680f09eb7bf6d, type: 3}
+    Ghost: {fileID: 2800000, guid: c3aa8d59322040b8820680f09eb7bf6d, type: 3}
+    FillMask: {fileID: 2800000, guid: 5ec5ecb3e95f4d198e830a36921c27f8, type: 3}

@@ -1,0 +1,64 @@
+fileFormatVersion: 2
+guid: 89e14277c5d44a92aa728219a163e975
+ModelImporter:
+  serializedVersion: 22200
+  internalIDToNameTable: []
+  externalObjects: {}
+  materialImportMode: 0
+  materialName: 0
+  materialSearchLocation: 1
+  isReadable: 0
+  meshCompression: 0
+  addCollider: 0
+  importVisibility: 0
+  importBlendShapes: 1
+  importCameras: 0
+  importLights: 0
+  fileScaleUsed: 1
+  morphNormalThreshold: 0
+  importAnimation: 0
+  copyAvatar: 0
+  humanoidSlaveAvatar: {fileID: 0}
+  globalScale: 1
+  useFileScale: 1
+  bakeAxisConversion: 0
+  preserveHierarchy: 0
+  sortHierarchyByName: 1
+  importAnimatedCustomProperties: 0
+  importConstraints: 0
+  animationType: 2
+  motionNodeName:
+  resampleCurves: 1
+  sniffHierarchy: 0
+  animationCompression: 1
+  animationRotationError: 0.5
+  animationPositionError: 0.5
+  animationScaleError: 0.5
+  animationWrapMode: 0
+  extraExposedTransformPaths: []
+  extraUserProperties: []
+  clipAnimations: []
+  meshes:
+    lODScreenPercentages: []
+    globalScale: 1
+    meshCompression: 0
+    addCollider: 0
+    addVertexColor: 0
+    importBlendShapes: 1
+    preserveHierarchy: 0
+    sortHierarchyByName: 1
+    importNormals: 1
+    importNormalsAndTangents: 1
+    importTangents: 1
+    weldVertices: 1
+    minBoneWeight: 0.001
+    manualWrapping: 0
+  tangentSpace:
+    tangentImportMode: 3
+    normalImportMode: 1
+    normalCalculationMode: 1
+  materialDescription:
+    materialImportMode: 0
+  userData:
+  assetBundleName:
+  assetBundleVariant:

@@ -1,0 +1,26 @@
+{
+  "source_model": "wingman_hy31.glb",
+  "output_model": "wingman_norm.glb",
+  "job_id": "1526094438421512192",
+  "operation": "axis-remap X(wingspan)->X, Z(up)->Y, -Y(bow)->Z, non-uniform scale to 4.0x0.7x3.2, centered",
+  "pre_extents_xyz": [
+    1.1732,
+    0.9379,
+    0.1668
+  ],
+  "post_extents_xyz": [
+    4.0,
+    0.7,
+    3.2
+  ],
+  "scale_factors": {
+    "wingspan_X": 3.409406,
+    "up_Z_to_Y": 4.195814,
+    "bow_Y_to_Z": 3.412034
+  },
+  "vertices": 301015,
+  "triangles": 500000,
+  "materials": 1,
+  "signed_volume": 1.0013,
+  "note": "Unity runtime scale 0.2 (scout/carrier) -> 0.8x0.14x0.64, half-span 0.4 = hullRadiusKm."
+}

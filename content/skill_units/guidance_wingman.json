@@ -1,0 +1,23 @@
+{
+  "id": "skill.guidance_wingman",
+  "kind": "Wingman",
+  "shipDefinitionId": "ship.u_guidance_wingman",
+  "cooldownSeconds": 20,
+  "lifetimeSeconds": 30,
+  "maxActiveGroups": 1,
+  "membersPerGroup": 3,
+  "deploymentMode": "Squad",
+  "spawnOffsetLocalKm": {
+    "x": -5,
+    "y": 0,
+    "z": -1
+  },
+  "formationSpacingKm": 4,
+  "patrolRadiusKm": 0,
+  "leaderOnlyControl": true,
+  "unarmed": false,
+  "lockPermission": "NotLockable",
+  "role": "Guidance",
+  "name": "制导僚机小队",
+  "ownerShipDefinitionId": "ship.d_destroyer"
+}

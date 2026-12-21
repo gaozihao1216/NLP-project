@@ -1,0 +1,7 @@
+﻿file,view,width,height,sha256_head,note
+front.png,front,1024,1024,e917db2fd4939fd4,正前视图（从舰首看），双尖臂+中间梯形凹口
+back.png,back,1024,1024,eeb746968fb93bfc,正后视图，三个圆形主喷口
+left.png,left,1024,1024,5156c8edc4e0cf85,左视图，舰首朝右；宝塔舰桥偏左，腹部吊舱
+right.png,right,1024,1024,860ded9a66a6134d,右视图，舰首朝左；与 LEFT 方向正确镜像
+top.png,top,1024,1024,d6dc574027363b43,顶视图，舰首朝右；双尖臂+梯形凹口，后段宽前段收
+bottom.png,bottom,1024,1024,986cb8e160d20d04,底视图，舰首朝右

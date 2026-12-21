@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 单装重炮塔：粗炮管 + 炮座 -->
+  <rect x="21" y="23" width="35" height="9" rx="2" fill="#FFFFFF"/>
+  <rect x="46" y="18" width="9" height="19" rx="2" fill="#FFFFFF"/>
+  <path d="M6 48 V30 L15 17 H30 V48 Z" fill="#FFFFFF"/>
+  <rect x="4" y="48" width="31" height="5" rx="2.5" fill="#FFFFFF"/>
+</svg>

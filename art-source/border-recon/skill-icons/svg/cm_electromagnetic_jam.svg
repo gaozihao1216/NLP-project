@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 上下两段被撕裂的电磁波 + 中央干扰折线 -->
+  <path d="M7 20 C12 11 18 11 23 20" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M41 20 C46 11 52 11 57 20" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M7 44 C12 35 18 35 23 44" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M41 44 C46 35 52 35 57 44" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M35 9 L26 27 L37 31 L28 55" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

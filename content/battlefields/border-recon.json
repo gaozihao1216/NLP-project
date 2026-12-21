@@ -1,0 +1,18 @@
+{
+  "id": "battlefield.border_recon",
+  "centerKm": [0, 0, 300],
+  "radiusKm": 390,
+  "spawns": {
+    "flagship": [0, 0, 0, 0, 0, 0],
+    "flank": [18, 0, 0, 55, 0, 0],
+    "near-patrol": [0, 0, 88, 180, 0, 0],
+    "far-patrol": [8, 0, 610, 180, 0, 0]
+  },
+  "obstacles": [
+    { "id": "rock.screen", "positionKm": [9, 0, 44], "radiusKm": 12 },
+    { "id": "rock.landmark", "positionKm": [-32, 8, 66], "radiusKm": 8 }
+  ],
+  "waypoints": [
+    { "id": "flank", "label": "侧翼航点", "positionKm": [48, 0, 25] }
+  ]
+}

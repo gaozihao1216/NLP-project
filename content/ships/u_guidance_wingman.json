@@ -1,0 +1,99 @@
+{
+  "id": "ship.u_guidance_wingman",
+  "name": "制导僚机",
+  "source": "自查清单：制导类型僚机，可装配一枚制导炮台，按预射方向飞行、150km 内自锁且不受热诱弹影响",
+  "base": {
+    "crew": 8,
+    "mainGun": 10,
+    "subGun": 10,
+    "defense": 5
+  },
+  "combat": {
+    "maxSpeed": 7.5,
+    "turnRate": 14,
+    "hullRadiusKm": 0.4,
+    "shieldRadiusKm": 0.4,
+    "maneuver": {
+      "maxThrustKmS2": 1.4,
+      "yawRateDps": 14,
+      "pitchRateDps": 10,
+      "rollRateDps": 20,
+      "yawAccelDps2": 56,
+      "pitchAccelDps2": 40,
+      "rollAccelDps2": 80
+    },
+    "maxSpreadDeg": 1,
+    "power": {
+      "capacity": 100,
+      "regenPerSecond": 4,
+      "propulsionDrainPerSecond": 0,
+      "turnDrainPerSecond": 0,
+      "weaponDrainPerShot": 0.6,
+      "restartFraction": 0.2
+    },
+    "gunRange": 1800,
+    "shellVelocity": 800,
+    "reloadSeconds": 2.2,
+    "gunDamage": 10,
+    "accuracy": 0.9,
+    "turrets": [
+      {
+        "id": "bow",
+        "mount": {
+          "right": 0,
+          "up": 0.1,
+          "forward": 0.4
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 120,
+        "damage": 18,
+        "weaponKind": "Missile",
+        "platform": "GuidanceTurret",
+        "mountPort": "Bow",
+        "shellVelocity": 700,
+        "range": 1800,
+        "reloadSeconds": 6,
+        "homingRangeKm": 150,
+        "guidedFlightKm": 0
+      }
+    ],
+    "armor": {
+      "beamDr": 0.15,
+      "kineticDr": 0.25
+    },
+    "shield": {
+      "frontDr": 0,
+      "sideDr": 0,
+      "rearDr": 0,
+      "turnLossFactor": 0,
+      "regenDelaySeconds": 0,
+      "bufferRegenPerSecond": 0,
+      "drainPerDamage": 0,
+      "recoverFraction": 0.3
+    },
+    "overload": {
+      "threshold": 22,
+      "windowSeconds": 1.5,
+      "bufferCapacity": 22,
+      "breakSeconds": 6
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1,
+        "thermal": 1,
+        "electromagnetic": 1
+      },
+      "exposure": {
+        "optical": 0.45,
+        "thermal": 0.5,
+        "electromagnetic": 0.55
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
+    },
+    "hp": 120
+  }
+}

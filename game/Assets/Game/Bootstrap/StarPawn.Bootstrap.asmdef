@@ -1,0 +1,31 @@
+{
+  "name": "StarPawn.Bootstrap",
+  "rootNamespace": "StarPawn.Bootstrap",
+  "references": [
+    "StarPawn.Application",
+    "StarPawn.Combat.Contracts",
+    "StarPawn.Combat.Content",
+    "StarPawn.Combat.Domain",
+    "StarPawn.Economy.Contracts",
+    "StarPawn.Economy.Domain",
+    "StarPawn.Fleet.Contracts",
+    "StarPawn.Fleet.Domain",
+    "StarPawn.Foundation",
+    "StarPawn.Infrastructure",
+    "StarPawn.Narrative.Contracts",
+    "StarPawn.Narrative.Domain",
+    "StarPawn.Navigation.Contracts",
+    "StarPawn.Navigation.Domain",
+    "StarPawn.Officer.Contracts",
+    "StarPawn.Officer.Domain",
+    "StarPawn.Presentation",
+    "StarPawn.Progression.Contracts",
+    "StarPawn.Progression.Domain",
+    "StarPawn.Relations.Contracts",
+    "StarPawn.Relations.Domain"
+  ],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

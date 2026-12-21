@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 双机编队：长机在左前，僚机在右后 -->
+  <path d="M21 6 L34 27 L27 27 L27 39 L21 34 L15 39 L15 27 L8 27 Z" fill="#FFFFFF"/>
+  <path d="M46 25 L55 38 L50.5 38 L50.5 46 L46 43 L41.5 46 L41.5 38 L37 38 Z" fill="#FFFFFF"/>
+</svg>

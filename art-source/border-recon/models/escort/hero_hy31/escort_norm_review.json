@@ -1,0 +1,26 @@
+{
+  "source_model": "escort_hy31.glb",
+  "output_model": "escort_norm.glb",
+  "job_id": "1526114223301476352",
+  "operation": "axis-remap only (NO size change): wingspan X->-X, up Z->Y, bow +Y->Z, centered",
+  "pre_extents_xyz": [
+    0.8775,
+    1.1948,
+    0.25
+  ],
+  "post_extents_xyz": [
+    0.8775,
+    0.25,
+    1.1948
+  ],
+  "scale_factors": {
+    "wingspan_X": 1.0,
+    "up_Z_to_Y": 1.0,
+    "bow_Y_to_Z": 1.0
+  },
+  "vertices": 316558,
+  "triangles": 500210,
+  "materials": 1,
+  "signed_volume": 0.0408,
+  "note": "Size unchanged per user request. Remapped bbox 0.8775x0.25x1.1948, half-length 0.6 = ship.a_patrol hullRadiusKm 0.6."
+}

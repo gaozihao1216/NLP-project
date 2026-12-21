@@ -1,0 +1,137 @@
+{
+  "id": "ship.g_cruiser",
+  "name": "G级巡洋舰",
+  "source": "小说第34章舰船数值表",
+  "base": {
+    "crew": 1200,
+    "mainGun": 100,
+    "subGun": 60,
+    "defense": 100
+  },
+  "combat": {
+    "maxSpeed": 2,
+    "turnRate": 2,
+    "hullRadiusKm": 1.11,
+    "shieldRadiusKm": 1.8,
+    "maneuver": {
+      "maxThrustKmS2": 0.25,
+      "yawRateDps": 2,
+      "pitchRateDps": 1.2,
+      "rollRateDps": 3.6,
+      "yawAccelDps2": 8,
+      "pitchAccelDps2": 4.8,
+      "rollAccelDps2": 14.4
+    },
+    "maxSpreadDeg": 1,
+    "power": {
+      "capacity": 120,
+      "regenPerSecond": 3.2,
+      "propulsionDrainPerSecond": 4.4,
+      "turnDrainPerSecond": 0.9,
+      "weaponDrainPerShot": 1.75,
+      "restartFraction": 0.18
+    },
+    "gunRange": 3200,
+    "shellVelocity": 900,
+    "reloadSeconds": 6,
+    "gunDamage": 100,
+    "accuracy": 0.92,
+    "turrets": [
+      {
+        "id": "bow.l",
+        "mount": {
+          "right": 0.39,
+          "up": 0.15,
+          "forward": 0.81
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6,
+        "damage": 25,
+        "platform": "KineticTurret",
+        "mountPort": "Bow"
+      },
+      {
+        "id": "bow.r",
+        "mount": {
+          "right": -0.39,
+          "up": 0.15,
+          "forward": 0.81
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6,
+        "damage": 25,
+        "platform": "KineticTurret",
+        "mountPort": "Bow"
+      },
+      {
+        "id": "stern.l",
+        "mount": {
+          "right": 0.33,
+          "up": 0.09,
+          "forward": -0.81
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6,
+        "damage": 25,
+        "platform": "KineticTurret",
+        "mountPort": "Stern"
+      },
+      {
+        "id": "stern.r",
+        "mount": {
+          "right": -0.33,
+          "up": 0.09,
+          "forward": -0.81
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 140,
+        "reloadSeconds": 6,
+        "damage": 25,
+        "platform": "KineticTurret",
+        "mountPort": "Stern"
+      }
+    ],
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
+    "shield": {
+      "frontDr": 0.85,
+      "sideDr": 0.55,
+      "rearDr": 0.15,
+      "turnLossFactor": 0.25,
+      "regenDelaySeconds": 4,
+      "bufferRegenPerSecond": 8,
+      "drainPerDamage": 0.12,
+      "recoverFraction": 0.3
+    },
+    "overload": {
+      "threshold": 120,
+      "windowSeconds": 1.5,
+      "bufferCapacity": 300,
+      "breakSeconds": 6
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.1,
+        "thermal": 0.7,
+        "electromagnetic": 1.4
+      },
+      "exposure": {
+        "optical": 0.45,
+        "thermal": 0.35,
+        "electromagnetic": 0.75
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
+    },
+    "hp": 800
+  },
+  "note": "航行与装甲参数小说未给出，需原型阶段按手感调平衡"
+}

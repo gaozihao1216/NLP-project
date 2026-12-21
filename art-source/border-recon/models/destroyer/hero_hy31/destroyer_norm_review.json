@@ -1,0 +1,38 @@
+{
+  "source_model": "destroyer.glb",
+  "output_model": "destroyer_norm.glb",
+  "job_id": "1525891646893211648",
+  "operation": "axis-remap X(length)->Z, Z(width)->X, Y(height)->Y, non-uniform scale to 1.0x1.5x4.5, centered, normals flipped outward",
+  "pre_extents_xyz": [
+    1.1881,
+    0.5644,
+    0.2015
+  ],
+  "post_extents_xyz": [
+    1.0,
+    1.5,
+    4.5
+  ],
+  "scale_factors": {
+    "length_X_to_Z": 3.787455,
+    "height_Y": 2.657722,
+    "width_Z_to_X": 4.962483
+  },
+  "vertices": 44484,
+  "triangles": 60004,
+  "materials": 1,
+  "signed_volume": 1.2653,
+  "nozzle_fix": {
+    "ramp_z": [
+      -1.7,
+      -2.2
+    ],
+    "x_scale": 0.806,
+    "center_x": -0.11538461538461536,
+    "radius": [
+      0.2153846153846154,
+      0.4230769230769231
+    ]
+  },
+  "note": "Hero image-to-3D single view. Bounding box exact; detail proportions may deviate from reference."
+}

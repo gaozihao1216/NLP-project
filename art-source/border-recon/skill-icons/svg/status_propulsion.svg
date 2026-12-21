@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 推进状态徽标：喷口 + 尾焰 -->
+  <path d="M20 7 H44 L51 23 H13 Z" fill="#FFFFFF"/>
+  <path d="M21 27 C18 37 15 41 22 45 C25 49 29 53 32 57 C35 53 39 49 42 45 C49 41 46 37 43 27 Z" fill="#FFFFFF" fill-opacity="0.42"/>
+  <path d="M26 27 C25 35 24 39 32 49 C40 39 39 35 38 27 Z" fill="#FFFFFF"/>
+</svg>

@@ -1,0 +1,7 @@
+﻿file,view,width,height,sha256_head,note
+front.png,front,1024,1024,2266250380d61eff,正前视，双尖臂+梯形凹口
+back.png,back,1024,1024,ef82ba66e156a414,正后视，三圆喷口（两青一灰）
+left.png,left,1024,1024,33929de559ff5f86,左视，舰首朝右，塔桥偏左
+right.png,right,1024,1024,09dfdeb1dede16aa,右视，舰首朝左
+top.png,top,1024,1024,9398d73a6b173841,顶视，舰首朝右，双尖臂+梯形凹口
+bottom.png,bottom,1024,1024,131cdaeeb76ba807,底视，舰首朝右

@@ -1,0 +1,127 @@
+{
+  "id": "ship.d_destroyer",
+  "name": "D级驱逐舰",
+  "source": "小说第34章舰船数值表",
+  "base": {
+    "crew": 200,
+    "mainGun": 40,
+    "subGun": 20,
+    "defense": 40
+  },
+  "combat": {
+    "maxSpeed": 2.8,
+    "turnRate": 3.2,
+    "hullRadiusKm": 0.81,
+    "shieldRadiusKm": 1.8,
+    "maneuver": {
+      "maxThrustKmS2": 0.35,
+      "yawRateDps": 3.2,
+      "pitchRateDps": 1.9,
+      "rollRateDps": 5.8,
+      "yawAccelDps2": 12.8,
+      "pitchAccelDps2": 7.6,
+      "rollAccelDps2": 23
+    },
+    "maxSpreadDeg": 1,
+    "power": {
+      "capacity": 140,
+      "regenPerSecond": 3.6,
+      "propulsionDrainPerSecond": 4.4,
+      "turnDrainPerSecond": 0.7,
+      "weaponDrainPerShot": 1.5,
+      "restartFraction": 0.2
+    },
+    "gunRange": 2400,
+    "shellVelocity": 780,
+    "reloadSeconds": 4.5,
+    "gunDamage": 40,
+    "accuracy": 0.88,
+    "turrets": [
+      {
+        "id": "bow.l",
+        "mount": {
+          "right": 0.27,
+          "up": 0.12,
+          "forward": 0.6
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 130,
+        "reloadSeconds": 4.5,
+        "damage": 13,
+        "platform": "KineticTurret",
+        "mountPort": "Bow"
+      },
+      {
+        "id": "bow.r",
+        "mount": {
+          "right": -0.27,
+          "up": 0.12,
+          "forward": 0.6
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 100,
+        "reloadSeconds": 3,
+        "damage": 16,
+        "range": 450,
+        "weaponKind": "Beam",
+        "channel": "beam",
+        "chargeSeconds": 1.5,
+        "platform": "LaserEmitter",
+        "mountPort": "Bow"
+      },
+      {
+        "id": "stern",
+        "mount": {
+          "right": 0,
+          "up": 0.09,
+          "forward": -0.6
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 130,
+        "reloadSeconds": 4.5,
+        "damage": 13,
+        "platform": "KineticTurret",
+        "mountPort": "Stern"
+      }
+    ],
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
+    "shield": {
+      "frontDr": 0.85,
+      "sideDr": 0.55,
+      "rearDr": 0.15,
+      "turnLossFactor": 0.25,
+      "regenDelaySeconds": 4,
+      "bufferRegenPerSecond": 5,
+      "drainPerDamage": 0.12,
+      "recoverFraction": 0.3
+    },
+    "overload": {
+      "threshold": 64,
+      "windowSeconds": 1.5,
+      "bufferCapacity": 160,
+      "breakSeconds": 6
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1,
+        "thermal": 0.85,
+        "electromagnetic": 1.2
+      },
+      "exposure": {
+        "optical": 0.4,
+        "thermal": 0.3,
+        "electromagnetic": 0.6
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
+    },
+    "hp": 300
+  },
+  "note": "航行与装甲参数小说未给出，原型阶段按手感调平衡"
+}

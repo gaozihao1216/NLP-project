@@ -1,0 +1,25 @@
+{
+  "source_model": "cruiser_hero.glb",
+  "output_model": "cruiser_hero_norm.glb",
+  "job_id": "1525417963271815168",
+  "operation": "axis-remap Y(length)->Z, Z(height)->Y, non-uniform scale to 1.55x1.75x6.0, centered",
+  "pre_extents_xyz": [
+    0.3869,
+    1.1692,
+    0.396
+  ],
+  "post_extents_xyz": [
+    1.55,
+    1.75,
+    6.0
+  ],
+  "scale_factors": {
+    "width_X": 4.006265,
+    "length_Y_to_Z": 5.131801,
+    "height_Z_to_Y": 4.419716
+  },
+  "vertices": 41159,
+  "triangles": 60000,
+  "materials": 1,
+  "note": "Hero image-to-3D single view. Bounding box exact; detail proportions may deviate from the 09 six-view blueprint."
+}

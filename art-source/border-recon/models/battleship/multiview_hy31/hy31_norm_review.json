@@ -1,0 +1,31 @@
+{
+  "source_model": "battleship_hy31.glb",
+  "output_model": "battleship_hy31_norm.glb",
+  "job_id": "1525387785036251136",
+  "operation": "non-uniform bounding-box normalization to 1.6 x 8.1 x 1.8 (X x Y x Z), centered at origin",
+  "pre_extents_xyz": [
+    0.6706,
+    1.1594,
+    0.5433
+  ],
+  "target_extents_xyz": [
+    1.6,
+    8.1,
+    1.8
+  ],
+  "post_extents_xyz": [
+    1.6,
+    8.1,
+    1.8
+  ],
+  "axis_scale_factors": [
+    2.38593,
+    6.986258,
+    3.313001
+  ],
+  "vertices": 45532,
+  "polygons": 59858,
+  "triangles": 59858,
+  "materials": 1,
+  "note": "Non-uniform scale: length detail stretched ~6.99x, width ~2.39x, height ~3.31x. Bounding box exact; silhouette detail deformed."
+}

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- 光束：聚焦星辉 + 光柱 + 发射镜头 -->
+  <path d="M48 3 L51.5 11 L59 14 L51.5 17 L48 25 L44.5 17 L37 14 L44.5 11 Z" fill="#FFFFFF"/>
+  <path d="M17 47 L45 18" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.4"/>
+  <path d="M17 47 L45 18" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="16" cy="48" r="9" stroke="#FFFFFF" stroke-width="4" fill="none"/>
+  <circle cx="16" cy="48" r="2.8" fill="#FFFFFF"/>
+</svg>

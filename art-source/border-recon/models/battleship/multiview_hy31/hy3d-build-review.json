@@ -1,0 +1,65 @@
+{
+  "job_id": "1525387785036251136",
+  "status": "DONE",
+  "model": "HY-3D-3.1 (via built-in multimodal 3D endpoint, multi-view mode)",
+  "request_id": "31c43e9a-dc41-4268-8706-9d58b9a929d2",
+  "credits_consumed": 50,
+  "credit_detail": {
+    "FaceCount": 10,
+    "GenerateType-Normal": 20,
+    "MultiViewImages": 10,
+    "Pbr": 10
+  },
+  "inputs": [
+    {
+      "file": "front.png",
+      "view_type": "right_front",
+      "media_id": "a714938c-f7ba-40b9-a5f5-0c275f62bf88"
+    },
+    {
+      "file": "back.png",
+      "view_type": "back",
+      "media_id": "6c0fccac-e7e6-42c2-b8e3-47406715c244"
+    },
+    {
+      "file": "left.png",
+      "view_type": "left",
+      "media_id": "afa08971-1e6d-4dbb-aa70-c4f30692f5a3"
+    },
+    {
+      "file": "right.png",
+      "view_type": "right",
+      "media_id": "ab1fedfc-3b2a-45e7-abb1-92674ee6dc10"
+    },
+    {
+      "file": "top.png",
+      "view_type": "top",
+      "media_id": "3c008bfd-f988-4ca3-8c83-5f8cdf86cb77"
+    },
+    {
+      "file": "bottom.png",
+      "view_type": "bottom",
+      "media_id": "b76cf86c-eb57-4e53-a01d-1d3aef7cd7c3"
+    }
+  ],
+  "outputs": [
+    "battleship_hy31.glb",
+    "battleship_hy31_src.zip",
+    "battleship_hy31_preview.png"
+  ],
+  "verification": {
+    "viewer": "Blender 3.6.1 import + Cycles orthographic renders",
+    "mesh_objects": 1,
+    "vertices": 45532,
+    "polygons": 59858,
+    "triangles": 59858,
+    "bounds_blender_xyz": [
+      0.6706,
+      0.5433,
+      1.1594
+    ],
+    "render_dir": "generated-images\\hy31_renders",
+    "note": "六视图正交渲染已生成；AI 多视图重建的包围盒比例仍与 03 标注尺寸不同，按图像轮廓重建。"
+  },
+  "ai_hive_mcp_note": "AI-HIVE MCP catalog currently exposes no 3D model entry; model generation executed through built-in HY-3D-3.1 multi-view endpoint after uploading the six images to AI-HIVE media storage."
+}

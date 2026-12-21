@@ -1,0 +1,79 @@
+{
+  "id": "ship.u_patrol_craft",
+  "name": "临时巡逻舰",
+  "source": "横向对比表：纯视野节点，无武器，不耗推进电",
+  "base": {
+    "crew": 12,
+    "mainGun": 0,
+    "subGun": 0,
+    "defense": 6
+  },
+  "combat": {
+    "maxSpeed": 5.5,
+    "turnRate": 8.0,
+    "hullRadiusKm": 0.45,
+    "shieldRadiusKm": 0.45,
+    "maneuver": {
+      "maxThrustKmS2": 0.9,
+      "yawRateDps": 8.0,
+      "pitchRateDps": 5.0,
+      "rollRateDps": 12.0,
+      "yawAccelDps2": 32.0,
+      "pitchAccelDps2": 20.0,
+      "rollAccelDps2": 48.0
+    },
+    "maxSpreadDeg": 1.0,
+    "power": {
+      "capacity": 80,
+      "regenPerSecond": 4.0,
+      "propulsionDrainPerSecond": 0,
+      "turnDrainPerSecond": 0,
+      "weaponDrainPerShot": 0,
+      "restartFraction": 0.2
+    },
+    "gunRange": 1400,
+    "shellVelocity": 700,
+    "reloadSeconds": 3.0,
+    "gunDamage": 0,
+    "accuracy": 0.6,
+    "turrets": [],
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.3
+    },
+    "shield": {
+      "frontDr": 0,
+      "sideDr": 0,
+      "rearDr": 0,
+      "turnLossFactor": 0,
+      "regenDelaySeconds": 0,
+      "bufferRegenPerSecond": 0,
+      "drainPerDamage": 0,
+      "recoverFraction": 0.3
+    },
+    "overload": {
+      "threshold": 20,
+      "windowSeconds": 1.5,
+      "bufferCapacity": 20,
+      "breakSeconds": 6.0
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.6,
+        "thermal": 0.7,
+        "electromagnetic": 1.8
+      },
+      "exposure": {
+        "optical": 0.25,
+        "thermal": 0.2,
+        "electromagnetic": 0.35
+      },
+      "falloffKm": {
+        "optical": 1200,
+        "thermal": 300,
+        "electromagnetic": 3000
+      }
+    },
+    "hp": 90
+  }
+}

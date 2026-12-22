@@ -365,6 +365,10 @@ namespace StarPawn.Combat.Contracts
         public float BattlefieldRadiusKm = BattleRules.MaxNavTargetRadiusKm;
         /// <summary>陨石布局的目标数量，受安全约束可少生成，0 表示关闭。</summary>
         public int AsteroidCount = 40;
+        /// <summary>己方最多携带的舰船（武器库装备）数量；0 表示沿用旧行为不限制。</summary>
+        public int MaxAllyShips;
+        /// <summary>己方最多携带的主舰数量；0 表示不单独限制主舰数。</summary>
+        public int MaxAllyFlagships;
         /// <summary>恒星光照强度 0..1，只作用于光暴露；缺省取中等光照。</summary>
         public float Starlight01 = BattleRules.DefaultStarlight01;
         /// <summary>技能单位小队定义。空数组表示本场没有可部署的巡逻舰 / 僚机。</summary>
@@ -413,6 +417,25 @@ namespace StarPawn.Combat.Contracts
             Label = label;
             PositionKm = positionKm;
         }
+    }
+
+    /// <summary>固定副本地图快照：中心、半径、障碍与航点。由内容层加载，应用层按目标星系注入战斗。</summary>
+    public sealed class BattlefieldLayoutDefinition
+    {
+        public string Id;
+        public string Name;
+        public Vec3 CenterKm;
+        public float RadiusKm;
+        public int Seed;
+        public BattlefieldObstacle[] Obstacles = new BattlefieldObstacle[0];
+        public BattlefieldWaypoint[] Waypoints = new BattlefieldWaypoint[0];
+    }
+
+    /// <summary>固定战场布局来源。星图节点和星图任务通过 battlefieldId 引用它。</summary>
+    public interface IBattlefieldSource
+    {
+        BattlefieldLayoutDefinition[] All { get; }
+        bool TryGet(string battlefieldId, out BattlefieldLayoutDefinition layout);
     }
 
     /// <summary>
@@ -1802,6 +1825,22 @@ namespace StarPawn.Combat.Contracts
             if (!allyCheck.Success) return allyCheck;
             var enemyCheck = ValidateFleetEntries(spec.Enemies, seen, squads, enemyIds);
             if (!enemyCheck.Success) return enemyCheck;
+            if (spec.MaxAllyShips < 0 || spec.MaxAllyFlagships < 0)
+                return CommandResult.Fail("BAD_ALLY_LIMIT", "己方携带上限不能为负");
+            int allyCount = 0, allyFlagships = 0;
+            for (int i = 0; i < spec.Allies.Length; i++)
+            {
+                var ally = spec.Allies[i];
+                if (ally == null || !ally.IsLaunchable) continue;
+                allyCount++;
+                if (ally.Role == SquadRole.Flagship) allyFlagships++;
+            }
+            if (spec.MaxAllyShips > 0 && allyCount > spec.MaxAllyShips)
+                return CommandResult.Fail("TOO_MANY_ALLY_SHIPS",
+                    "己方出战舰船数超过上限: " + allyCount + " > " + spec.MaxAllyShips);
+            if (spec.MaxAllyFlagships > 0 && allyFlagships > spec.MaxAllyFlagships)
+                return CommandResult.Fail("TOO_MANY_ALLY_FLAGSHIPS",
+                    "己方主舰数超过上限: " + allyFlagships + " > " + spec.MaxAllyFlagships);
             if (squads.Count > MaxSquads)
                 return CommandResult.Fail("TOO_MANY_SQUADS", "分队数超过 " + MaxSquads);
             if (spec.Obstacles != null)

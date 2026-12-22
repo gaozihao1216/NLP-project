@@ -3,6 +3,8 @@
   "title": "边境星区 · 第七巡逻区",
   "subtitle": "凯拉星系 / 中州星门 / 陨石带",
   "hubNodeId": "ch1.hub",
+  "worldSeed": 20261222,
+  "worldStarCount": 1600,
   "nodes": [
     {
       "id": "sys.kaila",
@@ -10,14 +12,19 @@
       "kind": "home",
       "description": "联邦边境舰队的母港。造船厂、军部办事处与你的整备泊位都在这里。",
       "threat": "安全",
+      "worldX": -4.0,
+      "worldY": 2.5,
+      "worldZ": 6.0,
       "x": 0.46,
       "y": 0.54,
+      "starClass": "G2V",
       "neighbors": [
         "sys.zhongzhou",
         "sys.huiyu",
         "sys.luoxia"
       ],
-      "starlight01": 0.75
+      "starlight01": 0.75,
+      "battlefieldId": "battlefield.kaila_orbit"
     },
     {
       "id": "sys.zhongzhou",
@@ -25,13 +32,18 @@
       "kind": "frontier",
       "description": "边境前哨与星门交汇点。运输舰在这里排队过关，也是敌方巡逻最密集的区域。",
       "threat": "低",
+      "worldX": 34.0,
+      "worldY": -3.0,
+      "worldZ": -14.0,
       "x": 0.7,
       "y": 0.36,
+      "starClass": "K1III",
       "neighbors": [
         "sys.kaila",
         "sys.luanliu"
       ],
-      "starlight01": 0.3
+      "starlight01": 0.3,
+      "battlefieldId": "battlefield.zhongzhou_gate"
     },
     {
       "id": "sys.luoxia",
@@ -39,13 +51,18 @@
       "kind": "colony",
       "description": "以稀有合金闻名的殖民星。地表矿区灯火通明，轨道上却几乎没有守备力量。",
       "threat": "低",
+      "worldX": -38.0,
+      "worldY": 4.0,
+      "worldZ": -18.0,
       "x": 0.28,
       "y": 0.32,
+      "starClass": "F5V",
       "neighbors": [
         "sys.kaila",
         "sys.luanliu"
       ],
-      "starlight01": 0.5
+      "starlight01": 0.5,
+      "battlefieldId": "battlefield.luoxia_mine"
     },
     {
       "id": "sys.huiyu",
@@ -53,13 +70,18 @@
       "kind": "outpost",
       "description": "接近无乱星系的废弃哨站。据说被调离前线的人最后都会被送到这里。",
       "threat": "中",
+      "worldX": -42.0,
+      "worldY": -6.0,
+      "worldZ": 30.0,
       "x": 0.24,
       "y": 0.74,
+      "starClass": "M3V",
       "neighbors": [
         "sys.kaila",
         "sys.beicang"
       ],
-      "starlight01": 0.5
+      "starlight01": 0.5,
+      "battlefieldId": "battlefield.huiyu_outpost"
     },
     {
       "id": "sys.beicang",
@@ -67,13 +89,18 @@
       "kind": "fortress",
       "description": "北境舰队的考核基地。要塞主炮常年对着星门，考官席就在主炮下方。",
       "threat": "中",
+      "worldX": 30.0,
+      "worldY": 5.0,
+      "worldZ": 34.0,
       "x": 0.7,
       "y": 0.76,
+      "starClass": "B7IV",
       "neighbors": [
         "sys.huiyu",
         "sys.kaila"
       ],
-      "starlight01": 0.5
+      "starlight01": 0.5,
+      "battlefieldId": "battlefield.beicang_fort"
     },
     {
       "id": "sys.luanliu",
@@ -81,13 +108,18 @@
       "kind": "hazard",
       "description": "陨石与离子风暴交织的航道。雷达在这里几乎失效，老练的舰长也只敢贴着边缘走。",
       "threat": "高",
+      "worldX": 2.0,
+      "worldY": -1.5,
+      "worldZ": -42.0,
       "x": 0.5,
       "y": 0.16,
+      "starClass": "A2V",
       "neighbors": [
         "sys.zhongzhou",
         "sys.luoxia"
       ],
-      "starlight01": 0.5
+      "starlight01": 0.5,
+      "battlefieldId": "battlefield.luanliu_turbulence"
     }
   ],
   "missions": [
@@ -102,6 +134,7 @@
       "missionId": "mission.first_contact",
       "startChoiceId": "sortie_patrol",
       "targetSystemId": "sys.kaila",
+      "battlefieldId": "battlefield.kaila_orbit",
       "requiredCounterId": "",
       "requiredCounterValue": 0,
       "requiredMerit": 0,
@@ -117,10 +150,11 @@
       "difficulty": "中",
       "summary": "护送运输舰穿过中州星门附近的陨石带。敌人会抢先占据射击阵位，别只顾追击。",
       "objective": "保护运输舰抵达星门",
-      "rewardHint": "信用点 +300 / 声望提升",
+      "rewardHint": "信用点 +300",
       "missionId": "mission.first_contact",
       "startChoiceId": "sortie_convoy",
       "targetSystemId": "sys.zhongzhou",
+      "battlefieldId": "battlefield.zhongzhou_gate",
       "requiredCounterId": "battlesWon",
       "requiredCounterValue": 1,
       "requiredMerit": 0,
@@ -140,6 +174,7 @@
       "missionId": "mission.first_contact",
       "startChoiceId": "seek_promotion",
       "targetSystemId": "sys.beicang",
+      "battlefieldId": "battlefield.beicang_fort",
       "requiredCounterId": "battlesWon",
       "requiredCounterValue": 3,
       "requiredMerit": 100,
@@ -158,6 +193,7 @@
       "rewardHint": "另一条人生路线",
       "startChoiceId": "request_transfer",
       "targetSystemId": "sys.huiyu",
+      "battlefieldId": "battlefield.huiyu_outpost",
       "requiredCounterId": "battlesLost",
       "requiredCounterValue": 2,
       "requiredMerit": 0,

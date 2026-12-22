@@ -20,8 +20,8 @@ namespace StarPawn.Fleet.Domain
         }
 
         /// <summary>
-        /// 装备页视图：主舰各自一个升级对象；同分队全部护航舰合并为一个护航舰组升级对象。
-        /// 护航舰组只显示非旗舰专属的升级项。
+        /// 武器库视图：每艘舰船（主舰、护航舰）各自一个独立升级对象。
+        /// 画面按角色隐藏主舰专属升级项；已击毁/不在编舰船的升级项直接标为不可升级。
         /// </summary>
         public EquipmentUpgradeView Read(FleetSnapshot fleet, int credits, int alloy)
         {
@@ -34,47 +34,37 @@ namespace StarPawn.Fleet.Domain
             if (fleet == null || fleet.Ships == null) return view;
 
             var ships = new List<ShipUpgradeView>();
-            var escortGroups = new Dictionary<int, List<OwnedShipState>>();
             foreach (var ship in fleet.Ships)
             {
                 if (ship == null) continue;
-                if (ship.AssignedRole == SquadRole.Flagship)
+                string definitionId = ship.DefinitionId.ToString();
+                bool destroyed = ship.Readiness == ShipReadiness.Destroyed;
+                var rows = BuildRows(ship.ShipId, ship.AssignedRole == SquadRole.Flagship);
+                if (destroyed || !ship.IsInFleet)
                 {
-                    ships.Add(new ShipUpgradeView
+                    string reason = destroyed ? "已击毁，无法升级" : "不在舰队中，无法升级";
+                    foreach (var row in rows)
                     {
-                        ShipId = ship.ShipId,
-                        ShipName = ship.Name,
-                        DefinitionId = ship.DefinitionId.ToString(),
-                        AssignedRole = ship.AssignedRole,
-                        SquadIndex = ship.SquadIndex,
-                        IsGroup = false,
-                        MemberCount = 1,
-                        Upgrades = BuildRows(ship.ShipId, true)
-                    });
-                    continue;
+                        if (row == null) continue;
+                        row.CanUpgrade = false;
+                        row.Reason = reason;
+                    }
                 }
-                List<OwnedShipState> members;
-                if (!escortGroups.TryGetValue(ship.SquadIndex, out members))
-                {
-                    members = new List<OwnedShipState>();
-                    escortGroups[ship.SquadIndex] = members;
-                }
-                members.Add(ship);
-            }
-
-            foreach (var pair in escortGroups)
-            {
-                EntityId groupId = EquipmentUpgradeTargets.EscortGroupId(pair.Key);
                 ships.Add(new ShipUpgradeView
                 {
-                    ShipId = groupId,
-                    ShipName = "护航舰组",
-                    DefinitionId = string.Empty,
-                    AssignedRole = SquadRole.Escort,
-                    SquadIndex = pair.Key,
-                    IsGroup = true,
-                    MemberCount = pair.Value.Count,
-                    Upgrades = BuildRows(groupId, false)
+                    ShipId = ship.ShipId,
+                    ShipName = ship.Name,
+                    DefinitionId = definitionId,
+                    ShipClass = ShipClassNames.Label(definitionId),
+                    AssignedRole = ship.AssignedRole,
+                    SquadIndex = ship.SquadIndex,
+                    IsGroup = false,
+                    MemberCount = 1,
+                    IsDestroyed = destroyed,
+                    IsInFleet = ship.IsInFleet,
+                    HullIntegrity01 = ship.HullIntegrity01,
+                    Readiness = ship.Readiness,
+                    Upgrades = rows
                 });
             }
 
@@ -92,18 +82,16 @@ namespace StarPawn.Fleet.Domain
 
         public UpgradeLevelView[] ReadLevels(EntityId shipId)
         {
-            int squadIndex;
-            bool escortGroup = EquipmentUpgradeTargets.TryParseEscortGroup(shipId, out squadIndex);
-            return BuildRows(shipId, !escortGroup);
+            return BuildRows(shipId, true);
         }
 
         public UpgradeLevelView[] ReadLevels(EntityId shipId, SquadRole role, int squadIndex)
         {
-            if (role == SquadRole.Flagship) return BuildRows(shipId, true);
-            return BuildRows(EquipmentUpgradeTargets.EscortGroupId(squadIndex), false);
+            return BuildRows(shipId, role == SquadRole.Flagship);
         }
 
-        public CommandResult CanUpgrade(EntityId shipId, string dimensionId, out UpgradeCost cost, out string reason)
+        public CommandResult CanUpgrade(EntityId shipId, SquadRole role, string dimensionId,
+            out UpgradeCost cost, out string reason)
         {
             cost = null;
             reason = null;
@@ -113,9 +101,7 @@ namespace StarPawn.Fleet.Domain
                 reason = "未知升级维度: " + (dimensionId ?? "(空)");
                 return CommandResult.Fail("UPGRADE_DIMENSION_UNKNOWN", reason);
             }
-            int ignoredSquad;
-            bool escortGroup = EquipmentUpgradeTargets.TryParseEscortGroup(shipId, out ignoredSquad);
-            if (escortGroup && dim.FlagshipOnly)
+            if (dim.FlagshipOnly && role != SquadRole.Flagship)
             {
                 reason = "该升级项仅主舰可用";
                 return CommandResult.Fail("UPGRADE_FLAGSHIP_ONLY", reason);
@@ -135,10 +121,11 @@ namespace StarPawn.Fleet.Domain
             return CommandResult.Ok();
         }
 
-        public CommandResult ApplyUpgrade(EntityId shipId, string dimensionId, out UpgradeCost cost)
+        public CommandResult ApplyUpgrade(EntityId shipId, SquadRole role, string dimensionId,
+            out UpgradeCost cost)
         {
             string reason;
-            var check = CanUpgrade(shipId, dimensionId, out cost, out reason);
+            var check = CanUpgrade(shipId, role, dimensionId, out cost, out reason);
             if (!check.Success) return check;
 
             Dictionary<string, int> levels;
@@ -198,6 +185,9 @@ namespace StarPawn.Fleet.Domain
                     DimensionId = dim.Id,
                     Name = dim.Name,
                     Description = dim.Description,
+                    Effect = string.IsNullOrEmpty(dim.Effect) ? dim.Id : dim.Effect,
+                    IconId = dim.IconId,
+                    FlagshipOnly = dim.FlagshipOnly,
                     Level = level,
                     MaxLevel = dim.MaxLevel,
                     PercentPerLevel = dim.PercentPerLevel,
@@ -222,6 +212,169 @@ namespace StarPawn.Fleet.Domain
             Dictionary<string, int> levels;
             int value;
             return _levels.TryGetValue(shipId, out levels) && levels.TryGetValue(dimensionId, out value) ? value : 0;
+        }
+    }
+
+    /// <summary>技能树内存实现：只记录节点等级；技能点扣除由应用层在事务内完成。</summary>
+    public sealed class FakeSkillTreeService : ISkillTreeService
+    {
+        private readonly SkillTreeDefinition _definition;
+        private readonly Dictionary<string, int> _levels = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        public FakeSkillTreeService(SkillTreeDefinition definition)
+        {
+            if (definition == null) throw new ArgumentNullException("definition");
+            if (definition.Nodes == null) definition.Nodes = new SkillNodeDefinition[0];
+            _definition = definition;
+        }
+
+        public SkillTreeView Read(int skillPoints)
+        {
+            var nodes = new List<SkillNodeView>();
+            foreach (var def in _definition.Nodes)
+            {
+                if (def == null) continue;
+                int level = LevelOf(def.Id);
+                bool unlocked = string.IsNullOrEmpty(def.ParentId) || LevelOf(def.ParentId) > 0;
+                int cost = 0;
+                bool hasCost = level < def.MaxLevel && def.Costs != null && level < def.Costs.Length;
+                if (hasCost) cost = def.Costs[level];
+                bool can = unlocked && hasCost && skillPoints >= cost;
+                string reason = null;
+                if (!unlocked) reason = "需要先点亮前置技能";
+                else if (level >= def.MaxLevel) reason = "已达最高等级";
+                else if (!hasCost) reason = "缺少下一级成本配置";
+                else if (skillPoints < cost) reason = "技能点不足（需要 " + cost + "）";
+                nodes.Add(new SkillNodeView
+                {
+                    Id = def.Id, Name = def.Name, Description = def.Description,
+                    IconId = string.IsNullOrEmpty(def.IconId) ? "skill.wingman" : def.IconId,
+                    Branch = def.Branch, ParentId = def.ParentId ?? string.Empty,
+                    Depth = def.Depth, Level = level, MaxLevel = def.MaxLevel,
+                    PercentPerLevel = def.PercentPerLevel, Effect = def.Effect,
+                    NextCost = hasCost ? cost : 0,
+                    Unlocked = unlocked, CanUpgrade = can, Reason = reason,
+                    EffectText = EffectText(def, level)
+                });
+            }
+            return new SkillTreeView
+            {
+                Id = _definition.Id, Name = _definition.Name,
+                SkillPoints = skillPoints, Nodes = nodes.ToArray()
+            };
+        }
+
+        public SkillTreeBonus ReadBonuses()
+        {
+            var bonus = new SkillTreeBonus();
+            foreach (var def in _definition.Nodes)
+            {
+                if (def == null) continue;
+                int level = LevelOf(def.Id);
+                if (level <= 0) continue;
+                float value = def.PercentPerLevel * level;
+                switch (def.Effect)
+                {
+                    case "damage": bonus.DamageMultiplier *= 1f + value; break;
+                    case "reload": bonus.ReloadMultiplier *= Math.Max(0.2f, 1f - value); break;
+                    case "range": bonus.RangeMultiplier *= 1f + value; break;
+                    case "hull": bonus.HullMultiplier *= 1f + value; break;
+                    case "speed": bonus.SpeedMultiplier *= 1f + value; break;
+                    case "cooldown": bonus.CooldownMultiplier *= Math.Max(0.25f, 1f - value); break;
+                    case "accuracy": bonus.AccuracyAdd += value; break;
+                    case "armor": bonus.ArmorAdd += value; break;
+                    case "shield": bonus.ShieldAdd += value; break;
+                }
+            }
+            return bonus;
+        }
+
+        public CommandResult CanUpgradeNode(string nodeId, int skillPoints, out int cost, out string reason)
+        {
+            cost = 0;
+            reason = null;
+            var def = Find(nodeId);
+            if (def == null)
+            {
+                reason = "未知技能节点: " + (nodeId ?? "(空)");
+                return CommandResult.Fail("SKILL_NODE_UNKNOWN", reason);
+            }
+            if (!string.IsNullOrEmpty(def.ParentId) && LevelOf(def.ParentId) <= 0)
+            {
+                reason = "需要先点亮前置技能";
+                return CommandResult.Fail("SKILL_NODE_LOCKED", reason);
+            }
+            int level = LevelOf(def.Id);
+            if (level >= def.MaxLevel)
+            {
+                reason = "已达最高等级";
+                return CommandResult.Fail("SKILL_NODE_MAX_LEVEL", reason);
+            }
+            if (def.Costs == null || level >= def.Costs.Length)
+            {
+                reason = "缺少下一级成本配置";
+                return CommandResult.Fail("SKILL_COST_INVALID", reason);
+            }
+            cost = def.Costs[level];
+            if (skillPoints < cost)
+            {
+                reason = "技能点不足（需要 " + cost + "）";
+                return CommandResult.Fail("SKILL_POINTS_INSUFFICIENT", reason);
+            }
+            return CommandResult.Ok();
+        }
+
+        public CommandResult ApplyUpgradeNode(string nodeId, out int cost)
+        {
+            string reason;
+            var check = CanUpgradeNode(nodeId, int.MaxValue, out cost, out reason);
+            if (!check.Success) return check;
+            _levels[nodeId] = LevelOf(nodeId) + 1;
+            return CommandResult.Ok();
+        }
+
+        public object CaptureState() => new Dictionary<string, int>(_levels, StringComparer.Ordinal);
+
+        public void RestoreState(object state)
+        {
+            var snapshot = state as Dictionary<string, int>;
+            _levels.Clear();
+            if (snapshot == null) return;
+            foreach (var pair in snapshot) _levels[pair.Key] = pair.Value;
+        }
+
+        private SkillNodeDefinition Find(string nodeId)
+        {
+            if (string.IsNullOrEmpty(nodeId)) return null;
+            foreach (var def in _definition.Nodes)
+                if (def != null && def.Id == nodeId) return def;
+            return null;
+        }
+
+        private int LevelOf(string nodeId)
+        {
+            int value;
+            return !string.IsNullOrEmpty(nodeId) && _levels.TryGetValue(nodeId, out value) ? value : 0;
+        }
+
+        private static string EffectText(SkillNodeDefinition def, int level)
+        {
+            bool singleUse = def.MaxLevel <= 1;
+            string suffix = singleUse ? "" : " / 级";
+            string percent = (def.PercentPerLevel * 100f).ToString("0.#") + "%";
+            switch (def.Effect)
+            {
+                case "damage": return "全舰队炮伤 +" + percent + suffix;
+                case "reload": return "全舰队装填 -" + percent + suffix;
+                case "range": return "全舰队射程 +" + percent + suffix;
+                case "hull": return "全舰队血量 +" + percent + suffix;
+                case "speed": return "全舰队速度 +" + percent + suffix;
+                case "cooldown": return "全舰队技能冷却 -" + percent + suffix;
+                case "accuracy": return "全舰队精度 +" + def.PercentPerLevel.ToString("0.00") + suffix;
+                case "armor": return "全舰队装甲减伤 +" + percent + suffix;
+                case "shield": return "全舰队护盾减伤 +" + percent + suffix;
+                default: return def.Description ?? string.Empty;
+            }
         }
     }
 }

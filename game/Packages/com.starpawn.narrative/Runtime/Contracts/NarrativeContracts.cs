@@ -11,6 +11,7 @@ namespace StarPawn.Narrative.Contracts
         public EntityId CurrentSystemId;
         public string RankId;
         public int Credits;
+        public int Alloy;
         public int Merit;
         public string ActiveMissionId;
         public bool[] MissionCompleted;
@@ -36,10 +37,12 @@ namespace StarPawn.Narrative.Contracts
     /// <summary>剧情请求的效果。应用层交给对应模块校验执行，剧情无权自己改。</summary>
     public sealed class StoryEffect
     {
-        // "GrantMerit" / "GrantResource" / "AdjustRelation" / "IncrementCounter" / "Unlock"
+        // "GrantMerit" / "GrantResource" / "AdjustRelation" / "IncrementCounter"
         public string Kind;
         public string TargetId;
         public int Amount;
+        /// <summary>GrantResource 的资源类别，如 "Credits" / "Alloy"；为空时按 Credits 处理。</summary>
+        public string ResourceKind;
         /// <summary>AdjustRelation 的关系类别，如 "Loyalty" / "Suspicion"。</summary>
         public string RelationKind;
     }
@@ -63,6 +66,9 @@ namespace StarPawn.Narrative.Contracts
         public string MissionId;
         public string OnVictory;
         public string OnDefeat;
+        /// <summary>本场战斗最多可携带的出战舰船数与主舰数。</summary>
+        public int MaxAllyShips;
+        public int MaxAllyFlagships;
     }
 
     public sealed class StoryChoiceView
@@ -153,13 +159,17 @@ namespace StarPawn.Narrative.Contracts
         public string MissionId;
         public string OnVictory;
         public string OnDefeat;
+        /// <summary>每场战斗数据必须声明最多可携带舰船数；0 表示未配置（仅兼容旧内存定义）。</summary>
+        public int MaxAllyShips;
+        /// <summary>最多可携带主舰数；0 表示不单独限制。</summary>
+        public int MaxAllyFlagships;
         public StoryEffect[] OnVictoryEffects = new StoryEffect[0];
         public StoryEffect[] OnDefeatEffects = new StoryEffect[0];
     }
 
     /// <summary>
     /// 条件支持三种写法：命名条件、单条计数比较、all 数组组合。
-    /// 计数取自剧情占位计数器或精选事实（merit/credits/胜败场数）。
+    /// 计数取自剧情占位计数器或精选事实（merit/credits/alloy/胜败场数）。
     /// </summary>
     public sealed class StoryConditionDefinition
     {

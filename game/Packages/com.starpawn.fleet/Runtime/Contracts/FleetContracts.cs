@@ -472,6 +472,7 @@ namespace StarPawn.Fleet.Contracts
         public EntityId ShipId;
         public string Name;
         public string DefinitionId;
+        public string ShipClass;
         public SquadRole AssignedRole;
         public int SquadIndex;
         public bool IsInFleet;

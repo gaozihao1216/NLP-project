@@ -4,7 +4,7 @@ using StarPawn.Foundation;
 
 namespace StarPawn.Economy.Contracts
 {
-    public enum ResourceKind { Credits, Alloy, Energy, RareMetal }
+    public enum ResourceKind { Credits, Alloy, Energy, RareMetal, SkillPoints }
 
     public sealed class ResourceAmount
     {

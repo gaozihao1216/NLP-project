@@ -41,8 +41,12 @@ namespace StarPawn.Fleet.Domain
             {
                 for (int squad = 1; squad < 4; squad++)
                 {
+                    string flagshipDef = squad == 1 ? "ship.d_destroyer"
+                        : squad == 2 ? "ship.a_patrol" : "ship.g_cruiser";
+                    string flagshipName = squad == 1 ? "驱逐领舰·疾风"
+                        : squad == 2 ? "巡逻指挥舰·哨兵" : "巡洋舰·镇岳";
                     _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.flag.demo." + squad),
-                        DefinitionId = new ContentId("ship.g_cruiser"), Name = "分队主舰 " + (squad + 1),
+                        DefinitionId = new ContentId(flagshipDef), Name = flagshipName,
                         HullIntegrity01 = 1f, IsInFleet = true, SquadIndex = squad,
                         AssignedRole = SquadRole.Flagship, Readiness = ShipReadiness.Ready });
                     _ships.Add(new OwnedShipState { ShipId = new EntityId("ship.esc.demo." + squad),

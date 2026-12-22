@@ -151,6 +151,11 @@ namespace StarPawn.Infrastructure
                 var root = pair.Value;
                 if (pair.Key == "battles")
                 {
+                    ContentJsonValue limitValue;
+                    bool hasLimit = root.TryGetProperty("maxAllyShips", out limitValue) &&
+                        limitValue.ValueKind == ContentJsonKind.Number && limitValue.GetInt32() > 0;
+                    if (!hasLimit)
+                        errors.Add($"关卡 {GetString(root, "id")} 缺少正整数字段 maxAllyShips");
                     var fid = GetString(root, "battlefieldId");
                     if (!string.IsNullOrEmpty(fid) && !battlefieldIds.Contains(fid))
                         errors.Add($"关卡 {GetString(root, "id")} 引用不存在的战场: {fid}");
@@ -178,6 +183,24 @@ namespace StarPawn.Infrastructure
                     var owner = GetString(root, "ownerShipDefinitionId");
                     if (!string.IsNullOrEmpty(owner) && !shipIds.Contains(owner))
                         errors.Add($"技能单位 {id} 引用不存在的绑定舰体: {owner}");
+                }
+                if (pair.Key == "star-maps")
+                {
+                    var mapId = GetString(root, "id");
+                    if (root.TryGetProperty("nodes", out var mapNodes) && mapNodes.ValueKind == ContentJsonKind.Array)
+                        foreach (var node in mapNodes.EnumerateArray())
+                        {
+                            var battlefield = GetString(node, "battlefieldId");
+                            if (!string.IsNullOrEmpty(battlefield) && !battlefieldIds.Contains(battlefield))
+                                errors.Add($"星图 {mapId} 节点 {GetString(node, "id")} 引用不存在的战场: {battlefield}");
+                        }
+                    if (root.TryGetProperty("missions", out var mapMissions) && mapMissions.ValueKind == ContentJsonKind.Array)
+                        foreach (var mission in mapMissions.EnumerateArray())
+                        {
+                            var battlefield = GetString(mission, "battlefieldId");
+                            if (!string.IsNullOrEmpty(battlefield) && !battlefieldIds.Contains(battlefield))
+                                errors.Add($"星图 {mapId} 任务 {GetString(mission, "key")} 引用不存在的战场: {battlefield}");
+                        }
                 }
             }
 
@@ -233,6 +256,18 @@ namespace StarPawn.Infrastructure
             // 代码里写死引用的内容 ID：这些如果没配置，运行时会拿到空定义。
             foreach (var required in new[] { "ship.g_cruiser", "ship.d_destroyer", "ship.a_patrol" })
                 if (!allIds.Contains(required)) errors.Add($"代码引用的舰船配置缺失: {required}");
+
+            // 装备升级/技能树配置按真实解析器校验字段、成本与父子引用。
+            if (File.Exists(Path.Combine(contentRoot, "equipment", "upgrades.json")))
+            {
+                try { new JsonEquipmentUpgradeSource(contentRoot).Get(); }
+                catch (Exception ex) { errors.Add("装备升级配置校验失败: " + ex.Message); }
+            }
+            if (File.Exists(Path.Combine(contentRoot, "equipment", "skill-tree.json")))
+            {
+                try { new JsonSkillTreeSource(contentRoot).Get(); }
+                catch (Exception ex) { errors.Add("技能树配置校验失败: " + ex.Message); }
+            }
 
             return errors.ToArray();
         }
@@ -406,8 +441,14 @@ namespace StarPawn.Infrastructure
             {
                 MissionId = RequireString(obj, "missionId", where),
                 OnVictory = RequireString(obj, "onVictory", where),
-                OnDefeat = RequireString(obj, "onDefeat", where)
+                OnDefeat = RequireString(obj, "onDefeat", where),
+                MaxAllyShips = RequireInt(obj, "maxAllyShips", where),
+                MaxAllyFlagships = TryGetInt(obj, "maxAllyFlagships", out var maxFlagships) ? maxFlagships : 0
             };
+            if (battle.MaxAllyShips <= 0)
+                throw new FormatException(where + ": maxAllyShips 必须为正整数");
+            if (battle.MaxAllyFlagships < 0)
+                throw new FormatException(where + ": maxAllyFlagships 不能为负");
             if (obj.TryGetProperty("onVictoryEffects", out var win))
                 battle.OnVictoryEffects = ParseEffects(win, where + ".onVictoryEffects");
             if (obj.TryGetProperty("onDefeatEffects", out var loss))
@@ -453,6 +494,7 @@ namespace StarPawn.Infrastructure
                     Kind = RequireString(entry, "kind", where),
                     TargetId = GetString(entry, "targetId"),
                     Amount = TryGetInt(entry, "amount", out var amount) ? amount : 0,
+                    ResourceKind = GetString(entry, "resourceKind"),
                     RelationKind = GetString(entry, "relationKind")
                 });
             }

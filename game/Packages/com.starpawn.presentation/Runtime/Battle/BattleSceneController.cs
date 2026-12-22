@@ -49,9 +49,19 @@ namespace StarPawn.Presentation
         public string CollectMessage { get; private set; }
         public StarPawn.Fleet.Contracts.FleetRepairView Repair { get; private set; }
         public string RepairMessage { get; private set; }
+        public StarPawn.Fleet.Contracts.SkillTreeView SkillTree { get; private set; }
+        public string SkillMessage { get; private set; }
+        /// <summary>战前选舰视图：每场战斗从武器库中挑选不超过携带上限的出战舰船。</summary>
+        public StarPawn.Fleet.Contracts.PreBattleView PreBattle { get; private set; }
+        public bool PreBattleVisible { get; private set; }
+        public string PreBattleMessage { get; private set; }
 
         private CampaignFacade _facade;
         private Func<CampaignFacade> _facadeFactory;
+        private readonly List<EntityId> _preBattleSelected = new List<EntityId>();
+        private EntityId[] _pendingAllyShipIds;
+        private int _pendingMaxAllyShips;
+        private int _pendingMaxAllyFlagships;
         private bool _battleRunning;
         private bool _storyFlow;
         public bool CanReturnToStory => _storyFlow;
@@ -181,6 +191,12 @@ namespace StarPawn.Presentation
             Story = _facade.ReadStory();
             ResultShown = false;
             StarMap = _facade.ReadStarMap();
+            PreBattleVisible = false;
+            PreBattleMessage = null;
+            PreBattle = null;
+            _pendingAllyShipIds = null;
+            _pendingMaxAllyShips = 0;
+            _pendingMaxAllyFlagships = 0;
             RefreshStrategicViews();
             if (StarMap != null && Story != null && Story.NodeId == StarMap.HubNodeId)
             {
@@ -198,6 +214,8 @@ namespace StarPawn.Presentation
         {
             StoryVisible = false;
             StarMapVisible = true;
+            PreBattleVisible = false;
+            PreBattleMessage = null;
             ResultShown = false;
             StarMapMessage = null;
             SetMapOpen(false, false);
@@ -245,9 +263,12 @@ namespace StarPawn.Presentation
         {
             if (_facade == null) return;
             Equipment = _facade.ReadEquipment();
+            SkillTree = _facade.ReadSkillTree();
+            PreBattle = _facade.ReadPreBattleView();
             Collection = _facade.ReadCollection();
             Repair = _facade.ReadRepairView();
             UpgradeMessage = null;
+            SkillMessage = null;
             CollectMessage = null;
             RepairMessage = null;
         }
@@ -257,7 +278,17 @@ namespace StarPawn.Presentation
             if (_facade == null || !StarMapVisible) return;
             var result = _facade.UpgradeEquipment(shipId, dimensionId);
             RefreshStrategicViews();
+            StarMap = _facade.ReadStarMap();
             UpgradeMessage = result.Success ? "升级完成" : "升级失败：" + result.Error;
+        }
+
+        public void UpgradeSkillNode(string nodeId)
+        {
+            if (_facade == null || !StarMapVisible) return;
+            var result = _facade.UpgradeSkillNode(nodeId);
+            RefreshStrategicViews();
+            StarMap = _facade.ReadStarMap();
+            SkillMessage = result.Success ? "技能升级完成" : "技能升级失败：" + result.Error;
         }
 
         /// <summary>星图战舰维修页：扣合金并修满一艘受损舰，随后刷新余额与舰队视图。</summary>
@@ -266,6 +297,7 @@ namespace StarPawn.Presentation
             if (_facade == null || !StarMapVisible) return;
             var result = _facade.RepairShip(shipId);
             RefreshStrategicViews();
+            StarMap = _facade.ReadStarMap();
             RepairMessage = result.Success ? "维修完成" : "维修失败：" + result.Error;
         }
 
@@ -304,7 +336,14 @@ namespace StarPawn.Presentation
             StoryMessage = result.Success ? null : "选择失败：" + result.Error;
         }
 
+        /// <summary>剧情战斗入口：先打开战前选舰界面，确认后才真正进入战斗。</summary>
         public void BeginStoryBattle()
+        {
+            OpenPreBattleSelection();
+        }
+
+        /// <summary>打开战前选舰界面并读取本场携带上限，默认预选先主舰后护航舰。</summary>
+        public void OpenPreBattleSelection()
         {
             if (_facade == null || Story == null || Story.Battle == null) return;
             var prepared = _facade.PrepareStoryBattle();
@@ -314,13 +353,181 @@ namespace StarPawn.Presentation
                 return;
             }
             StoryMessage = null;
+            _pendingAllyShipIds = null;
+            _pendingMaxAllyShips = 0;
+            _pendingMaxAllyFlagships = 0;
+            PreBattle = _facade.ReadPreBattleView();
+            _preBattleSelected.Clear();
+            if (PreBattle != null && PreBattle.Ships != null)
+            {
+                foreach (var option in PreBattle.Ships)
+                    if (option != null && option.Selected) _preBattleSelected.Add(option.ShipId);
+            }
+            PreBattleMessage = null;
+            PreBattleVisible = PreBattle != null;
+        }
+
+        /// <summary>战前选舰：勾选/取消一艘舰船，护航舰必须跟随所属分队主舰。</summary>
+        public void TogglePreBattleShip(EntityId shipId)
+        {
+            if (!PreBattleVisible || PreBattle == null || _facade == null) return;
+            var option = FindPreBattleOption(PreBattle, shipId);
+            if (option == null) return;
+            if (_preBattleSelected.Contains(shipId))
+            {
+                _preBattleSelected.Remove(shipId);
+                int removedEscorts = 0;
+                if (option.IsFlagship)
+                {
+                    // 取消主舰时同步取消该分队全部护航舰，避免出现没有主舰的护航舰。
+                    var remove = new List<EntityId>();
+                    foreach (var id in _preBattleSelected)
+                    {
+                        var candidate = FindPreBattleOption(PreBattle, id);
+                        if (candidate != null && !candidate.IsFlagship &&
+                            candidate.SquadIndex == option.SquadIndex) remove.Add(id);
+                    }
+                    foreach (var id in remove)
+                    {
+                        _preBattleSelected.Remove(id);
+                        removedEscorts++;
+                    }
+                }
+                PreBattleMessage = removedEscorts > 0
+                    ? "已同时取消该主舰所属的 " + removedEscorts + " 艘护航舰" : null;
+            }
+            else
+            {
+                if (!option.CanDeploy)
+                {
+                    PreBattleMessage = string.IsNullOrEmpty(option.Reason) ? "该舰当前不可出击" : option.Reason;
+                    return;
+                }
+                if (!option.IsFlagship)
+                {
+                    bool flagshipSelected = false;
+                    foreach (var id in _preBattleSelected)
+                    {
+                        var candidate = FindPreBattleOption(PreBattle, id);
+                        if (candidate != null && candidate.IsFlagship &&
+                            candidate.SquadIndex == option.SquadIndex) { flagshipSelected = true; break; }
+                    }
+                    if (!flagshipSelected)
+                    {
+                        PreBattleMessage = "必须先选择该分队的主舰，才能选择护航舰";
+                        return;
+                    }
+                }
+                if (PreBattle.MaxShips > 0 && _preBattleSelected.Count >= PreBattle.MaxShips)
+                {
+                    PreBattleMessage = "携带上限为 " + PreBattle.MaxShips + " 艘，请先取消一艘";
+                    return;
+                }
+                if (option.IsFlagship && PreBattle.MaxFlagships > 0)
+                {
+                    int flagships = 0;
+                    foreach (var id in _preBattleSelected)
+                    {
+                        var candidate = FindPreBattleOption(PreBattle, id);
+                        if (candidate != null && candidate.IsFlagship) flagships++;
+                    }
+                    if (flagships >= PreBattle.MaxFlagships)
+                    {
+                        PreBattleMessage = "主舰携带上限为 " + PreBattle.MaxFlagships + " 艘";
+                        return;
+                    }
+                }
+                _preBattleSelected.Add(shipId);
+                PreBattleMessage = null;
+            }
+            PreBattle = _facade.ReadPreBattleView(_preBattleSelected.ToArray());
+        }
+
+        private static StarPawn.Fleet.Contracts.PreBattleShipOption FindPreBattleOption(
+            StarPawn.Fleet.Contracts.PreBattleView view, EntityId shipId)
+        {
+            if (view == null || view.Ships == null) return null;
+            foreach (var candidate in view.Ships)
+                if (candidate != null && candidate.ShipId.Equals(shipId)) return candidate;
+            return null;
+        }
+
+        /// <summary>确认战前选舰：校验选择后带着本次出战舰船与携带上限开始战斗。</summary>
+        public bool ConfirmPreBattle()
+        {
+            if (!PreBattleVisible || _facade == null) return false;
+            var view = _facade.ReadPreBattleView(_preBattleSelected.ToArray());
+            PreBattle = view;
+            if (view == null)
+            {
+                PreBattleMessage = "战前选舰数据不可用";
+                return false;
+            }
+            var selected = new List<StarPawn.Fleet.Contracts.PreBattleShipOption>();
+            if (view.Ships != null)
+                foreach (var option in view.Ships)
+                    if (option != null && option.Selected && option.CanDeploy) selected.Add(option);
+            if (selected.Count == 0)
+            {
+                PreBattleMessage = "至少选择 1 艘可出击主舰";
+                return false;
+            }
+            if (view.MaxShips > 0 && selected.Count > view.MaxShips)
+            {
+                PreBattleMessage = "已选 " + selected.Count + " 艘，超过携带上限 " + view.MaxShips;
+                return false;
+            }
+            int flagships = 0;
+            foreach (var option in selected)
+            {
+                if (option.IsFlagship) { flagships++; continue; }
+                bool hasFlagship = false;
+                foreach (var flagship in selected)
+                    if (flagship.IsFlagship && flagship.SquadIndex == option.SquadIndex)
+                    { hasFlagship = true; break; }
+                if (!hasFlagship)
+                {
+                    PreBattleMessage = "护航舰必须跟随已选择的主舰";
+                    return false;
+                }
+            }
+            if (flagships == 0)
+            {
+                PreBattleMessage = "必须至少选择 1 艘主舰";
+                return false;
+            }
+            if (view.MaxFlagships > 0 && flagships > view.MaxFlagships)
+            {
+                PreBattleMessage = "已选主舰 " + flagships + " 艘，超过上限 " + view.MaxFlagships;
+                return false;
+            }
+            var ids = new EntityId[selected.Count];
+            for (int i = 0; i < selected.Count; i++) ids[i] = selected[i].ShipId;
+            _pendingAllyShipIds = ids;
+            _pendingMaxAllyShips = view.MaxShips;
+            _pendingMaxAllyFlagships = view.MaxFlagships;
+            PreBattleVisible = false;
+            PreBattleMessage = null;
             StartBattle(true);
+            return true;
+        }
+
+        /// <summary>关闭战前选舰界面并返回当前剧情节点。</summary>
+        public void CancelPreBattle()
+        {
+            PreBattleVisible = false;
+            PreBattleMessage = null;
         }
 
         public void RestartCampaign()
         {
             if (_facadeFactory != null) _facade = _facadeFactory();
             _battleRunning = false;
+            PreBattleVisible = false;
+            PreBattleMessage = null;
+            _pendingAllyShipIds = null;
+            _pendingMaxAllyShips = 0;
+            _pendingMaxAllyFlagships = 0;
             StartCampaignFlow();
             StoryMessage = "新兵篇重新开始";
         }
@@ -330,6 +537,8 @@ namespace StarPawn.Presentation
         private void StartBattle(bool useStoryLaunch)
         {
             _storyFlow = useStoryLaunch;
+            PreBattleVisible = false;
+            PreBattleMessage = null;
             if (StarMapVisible) CloseStarMap();
             StoryVisible = false;
             StoryMessage = null;
@@ -347,15 +556,28 @@ namespace StarPawn.Presentation
 
             if (useStoryLaunch)
             {
+                if (_pendingMaxAllyShips <= 0 && _pendingMaxAllyFlagships <= 0)
+                {
+                    var limits = _facade.ReadPreBattleView();
+                    if (limits != null)
+                    {
+                        _pendingMaxAllyShips = limits.MaxShips;
+                        _pendingMaxAllyFlagships = limits.MaxFlagships;
+                    }
+                }
                 BattleSpec = _facade.LaunchBattle(new BattleLaunchRequest
                 {
                     EnemyShipIds = new[]
                     {
                         new EntityId("enemy.0"), new EntityId("enemy.1"), new EntityId("enemy.2")
                     },
+                    AllyShipIds = _pendingAllyShipIds,
+                    MaxAllyShips = _pendingMaxAllyShips,
+                    MaxAllyFlagships = _pendingMaxAllyFlagships,
                     Mode = BattleMode.DestroyAll,
                     TimeLimitSeconds = 300f
                 });
+                _pendingAllyShipIds = null;
             }
             else BattleSpec = _facade.LaunchDemoBattle();
             Snapshot = _facade.ReadBattleSnapshot();
@@ -438,6 +660,11 @@ namespace StarPawn.Presentation
             _battleRunning = false;
             Result = null;
             ResultShown = false;
+            PreBattleVisible = false;
+            PreBattleMessage = null;
+            _pendingAllyShipIds = null;
+            _pendingMaxAllyShips = 0;
+            _pendingMaxAllyFlagships = 0;
             RefreshStory();
         }
 

@@ -1,0 +1,132 @@
+{
+  "id": "battlefield.luanliu_turbulence",
+  "name": "乱流碎片场",
+  "centerKm": [
+    0.0,
+    0.0,
+    300.0
+  ],
+  "radiusKm": 440.0,
+  "seed": 2026122206,
+  "obstacles": [
+    {
+      "id": "rock.luanliu.01",
+      "positionKm": [
+        -215.0,
+        71.3,
+        194.0
+      ],
+      "radiusKm": 11.1
+    },
+    {
+      "id": "rock.luanliu.02",
+      "positionKm": [
+        5.1,
+        81.6,
+        488.4
+      ],
+      "radiusKm": 5.5
+    },
+    {
+      "id": "rock.luanliu.03",
+      "positionKm": [
+        196.1,
+        73.5,
+        440.0
+      ],
+      "radiusKm": 14.6
+    },
+    {
+      "id": "rock.luanliu.04",
+      "positionKm": [
+        152.7,
+        19.8,
+        270.1
+      ],
+      "radiusKm": 12.0
+    },
+    {
+      "id": "rock.luanliu.05",
+      "positionKm": [
+        43.6,
+        -78.9,
+        456.6
+      ],
+      "radiusKm": 9.5
+    },
+    {
+      "id": "rock.luanliu.06",
+      "positionKm": [
+        135.6,
+        66.1,
+        240.4
+      ],
+      "radiusKm": 14.5
+    },
+    {
+      "id": "rock.luanliu.07",
+      "positionKm": [
+        125.2,
+        -22.2,
+        436.3
+      ],
+      "radiusKm": 6.4
+    },
+    {
+      "id": "rock.luanliu.08",
+      "positionKm": [
+        30.8,
+        -34.6,
+        469.3
+      ],
+      "radiusKm": 15.0
+    },
+    {
+      "id": "rock.luanliu.09",
+      "positionKm": [
+        -209.4,
+        3.9,
+        387.7
+      ],
+      "radiusKm": 12.3
+    },
+    {
+      "id": "rock.luanliu.10",
+      "positionKm": [
+        -43.2,
+        -82.1,
+        395.3
+      ],
+      "radiusKm": 7.4
+    },
+    {
+      "id": "rock.luanliu.11",
+      "positionKm": [
+        60.3,
+        4.9,
+        398.8
+      ],
+      "radiusKm": 8.1
+    },
+    {
+      "id": "rock.luanliu.12",
+      "positionKm": [
+        34.7,
+        -4.4,
+        248.3
+      ],
+      "radiusKm": 10.6
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "wp.luanliu.flank",
+      "label": "乱流缺口",
+      "positionKm": [
+        -101.6,
+        44.4,
+        550.3
+      ]
+    }
+  ]
+}

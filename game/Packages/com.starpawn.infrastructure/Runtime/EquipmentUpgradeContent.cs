@@ -55,8 +55,12 @@ namespace StarPawn.Infrastructure
                     Description = GetString(dimValue, "description", path),
                     MaxLevel = RequireInt(dimValue, "maxLevel", path),
                     PercentPerLevel = GetFloat(dimValue, "percentPerLevel", path),
+                    Effect = GetString(dimValue, "effect", path),
+                    IconId = GetString(dimValue, "iconId", path),
                     FlagshipOnly = GetBool(dimValue, "flagshipOnly", path)
                 };
+                if (string.IsNullOrEmpty(dim.Effect)) dim.Effect = dim.Id;
+                if (string.IsNullOrEmpty(dim.IconId)) dim.IconId = "weapon.cannon";
                 if (dim.MaxLevel < 1)
                     throw new FormatException(path + ": " + dim.Id + ".maxLevel 必须 ≥ 1");
 
@@ -147,13 +151,23 @@ namespace StarPawn.Infrastructure
                 Name = "舰体改装目录",
                 Dimensions = new[]
                 {
-                    Dim("hull", "装备强化", "每级提升舰体生命值上限 8%，已损失的生命不会恢复。", 3, 0.08f,
+                    Dim("hull", "装甲强化", "每级提升舰体生命值上限 8%，已损失的生命不会恢复。", "hull", "status.shield", 3, 0.08f,
                         false, C(20, 40), C(30, 60), C(40, 80)),
-                    Dim("mainGun", "主炮强化", "每级提升主炮伤害 6%。", 3, 0.06f,
+                    Dim("mainGun", "主炮校准", "每级提升舰上全部炮座伤害 6%。", "damage", "weapon.cannon", 3, 0.06f,
                         false, C(25, 50), C(35, 70), C(50, 100)),
-                    Dim("engine", "动力系统改造", "每级提升最大速度 5%（仅主舰）。", 3, 0.05f,
+                    Dim("reload", "自动装填", "每级缩短全部炮座装填时间 5%。", "reload", "weapon.secondary", 3, 0.05f,
+                        false, C(20, 45), C(30, 65), C(40, 90)),
+                    Dim("range", "火控射程", "每级提升全部炮座射程与火控锁定距离 5%。", "range", "weapon.beam", 3, 0.05f,
+                        false, C(25, 55), C(35, 80), C(50, 110)),
+                    Dim("accuracy", "弹道校准", "每级提升射击精度 0.02（降低散布）。", "accuracy", "sensor.active", 3, 0.02f,
+                        false, C(20, 40), C(30, 60), C(40, 80)),
+                    Dim("armor", "复合装甲", "每级提升光束与动能装甲减伤 3%。", "armor", "status.shield", 3, 0.03f,
+                        false, C(20, 45), C(30, 65), C(45, 90)),
+                    Dim("shield", "护盾电容", "每级提升护盾三面减伤 3%。", "shield", "status.shield", 3, 0.03f,
+                        false, C(25, 55), C(35, 80), C(50, 110)),
+                    Dim("engine", "动力系统改造", "每级提升最大速度 5%（仅主舰）。", "speed", "status.propulsion", 3, 0.05f,
                         true, C(15, 30), C(25, 50), C(35, 70)),
-                    Dim("control", "控制系统升级", "每级降低技能冷却 8%（仅主舰）。", 3, 0.08f,
+                    Dim("control", "战术链路", "每级降低技能与对抗措施冷却 8%（仅主舰）。", "cooldown", "skill.wingman", 3, 0.08f,
                         true, C(30, 60), C(45, 90), C(60, 120))
                 }
             };
@@ -162,17 +176,168 @@ namespace StarPawn.Infrastructure
         private static UpgradeCost C(int alloy, int credits) => new UpgradeCost { Alloy = alloy, Credits = credits };
 
         private static UpgradeDimensionDefinition Dim(string id, string name, string description,
-            int maxLevel, float percent, bool flagshipOnly, params UpgradeCost[] costs)
+            string effect, string iconId, int maxLevel, float percent, bool flagshipOnly, params UpgradeCost[] costs)
         {
             return new UpgradeDimensionDefinition
             {
                 Id = id,
                 Name = name,
                 Description = description,
+                Effect = effect,
+                IconId = iconId,
                 MaxLevel = maxLevel,
                 PercentPerLevel = percent,
                 FlagshipOnly = flagshipOnly,
                 Costs = costs
+            };
+        }
+    }
+
+    /// <summary>技能树配置读取：content/equipment/skill-tree.json 为唯一真源。</summary>
+    public sealed class JsonSkillTreeSource : ISkillTreeSource
+    {
+        private readonly SkillTreeDefinition _definition;
+
+        public JsonSkillTreeSource(string contentRoot)
+        {
+            if (string.IsNullOrEmpty(contentRoot)) throw new ArgumentNullException("contentRoot");
+            string path = Path.Combine(contentRoot, "equipment", "skill-tree.json");
+            if (!File.Exists(path))
+                throw new FileNotFoundException("找不到技能树配置: " + path, path);
+            ContentJsonValue root;
+            try { root = ContentJsonValue.Parse(File.ReadAllText(path)); }
+            catch (Exception ex) { throw new InvalidOperationException("技能树配置解析失败: " + path + " — " + ex.Message, ex); }
+            _definition = Parse(root, path);
+        }
+
+        public SkillTreeDefinition Get() => _definition;
+
+        private static SkillTreeDefinition Parse(ContentJsonValue root, string path)
+        {
+            if (root.ValueKind != ContentJsonKind.Object) throw new FormatException(path + ": 根节点必须是对象");
+            var def = new SkillTreeDefinition
+            {
+                Id = RequireStr(root, "id", path),
+                Name = GetStr(root, "name", path)
+            };
+            ContentJsonValue nodes;
+            if (!root.TryGetProperty("nodes", out nodes) || nodes.ValueKind != ContentJsonKind.Array)
+                throw new FormatException(path + ": 缺少 nodes 数组");
+            var list = new List<SkillNodeDefinition>();
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var node in nodes.EnumerateArray())
+            {
+                var n = new SkillNodeDefinition
+                {
+                    Id = RequireStr(node, "id", path + ".nodes"),
+                    Name = GetStr(node, "name", path),
+                    Description = GetStr(node, "description", path),
+                    IconId = GetStr(node, "iconId", path),
+                    Branch = GetStr(node, "branch", path),
+                    ParentId = GetStr(node, "parentId", path) ?? string.Empty,
+                    Depth = GetInt(node, "depth", path),
+                    MaxLevel = GetInt(node, "maxLevel", path),
+                    PercentPerLevel = GetFloat(node, "percentPerLevel", path),
+                    Effect = RequireStr(node, "effect", path + ".nodes")
+                };
+                if (!ids.Add(n.Id)) throw new FormatException(path + ": 技能节点 id 重复: " + n.Id);
+                if (n.MaxLevel < 1) throw new FormatException(path + ": " + n.Id + ".maxLevel 必须 ≥ 1");
+                if (string.IsNullOrEmpty(n.IconId)) n.IconId = "skill.wingman";
+                ContentJsonValue costs;
+                if (!node.TryGetProperty("costs", out costs) || costs.ValueKind != ContentJsonKind.Array)
+                    throw new FormatException(path + ": " + n.Id + " 缺少 costs 数组");
+                var listCosts = new List<int>();
+                foreach (var c in costs.EnumerateArray())
+                {
+                    if (c.ValueKind != ContentJsonKind.Number) throw new FormatException(path + ": costs 必须是整数");
+                    listCosts.Add(c.GetInt32());
+                }
+                if (listCosts.Count < n.MaxLevel)
+                    throw new FormatException(path + ": " + n.Id + " 的 costs 数量必须 ≥ maxLevel");
+                n.Costs = listCosts.GetRange(0, n.MaxLevel).ToArray();
+                list.Add(n);
+            }
+            foreach (var n in list)
+                if (!string.IsNullOrEmpty(n.ParentId) && !ids.Contains(n.ParentId))
+                    throw new FormatException(path + ": " + n.Id + " 的前置节点不存在: " + n.ParentId);
+            def.Nodes = list.ToArray();
+            return def;
+        }
+
+        private static string GetStr(ContentJsonValue obj, string key, string where)
+        {
+            ContentJsonValue v;
+            if (!obj.TryGetProperty(key, out v)) return null;
+            if (v.ValueKind != ContentJsonKind.String) throw new FormatException(where + ": " + key + " 必须是字符串");
+            return v.GetString();
+        }
+
+        private static string RequireStr(ContentJsonValue obj, string key, string where)
+        {
+            string value = GetStr(obj, key, where);
+            if (string.IsNullOrWhiteSpace(value)) throw new FormatException(where + ": 缺少字符串字段 " + key);
+            return value;
+        }
+
+        private static int GetInt(ContentJsonValue obj, string key, string where)
+        {
+            ContentJsonValue v;
+            if (!obj.TryGetProperty(key, out v) || v.ValueKind != ContentJsonKind.Number)
+                throw new FormatException(where + ": 缺少整数字段 " + key);
+            return v.GetInt32();
+        }
+
+        private static float GetFloat(ContentJsonValue obj, string key, string where)
+        {
+            ContentJsonValue v;
+            if (!obj.TryGetProperty(key, out v)) return 0f;
+            if (v.ValueKind != ContentJsonKind.Number) throw new FormatException(where + ": " + key + " 必须是数字");
+            return v.GetSingle();
+        }
+    }
+
+    /// <summary>无 content 时的技能树内置镜像，数值与 content/equipment/skill-tree.json 一致。</summary>
+    public sealed class BuiltinSkillTreeSource : ISkillTreeSource
+    {
+        private static readonly SkillTreeDefinition Tree = Build();
+        public SkillTreeDefinition Get() => Tree;
+
+        private static SkillTreeDefinition Build()
+        {
+            return new SkillTreeDefinition
+            {
+                Id = "equipment.skill_tree",
+                Name = "舰队技能树",
+                Nodes = new[]
+                {
+                    Node("tree.command_core", "联合作战核心", "建立全舰队战术链路，学习后解锁火力、防护、机动三条分支。", "skill.wingman", "核心", "", 0, 1, 0.05f, "damage", 1),
+                    Node("tree.firepower", "炮术校准", "统一各舰火控解算，提升全舰队炮座伤害。", "weapon.cannon", "火力", "tree.command_core", 1, 1, 0.08f, "damage", 2),
+                    Node("tree.hull", "强化结构", "优化舰体承力框架，提升全舰队生命上限。", "ship.hull_fill_mask", "防护", "tree.command_core", 1, 1, 0.08f, "hull", 2),
+                    Node("tree.speed", "推进改良", "重调推进器工况，提升全舰队最大速度。", "status.propulsion", "机动", "tree.command_core", 1, 1, 0.08f, "speed", 2),
+                    Node("tree.reload", "速射供弹", "改进供弹机构，缩短全舰队炮座装填时间。", "weapon.secondary", "火力", "tree.firepower", 2, 1, 0.08f, "reload", 3),
+                    Node("tree.range", "远程火控", "延展火控锁定与炮座射程，提升全舰队射程。", "weapon.beam", "火力", "tree.firepower", 2, 1, 0.08f, "range", 3),
+                    Node("tree.armor", "复合装甲", "铺设复合装甲层，提升全舰队装甲减伤。", "signal.optical", "防护", "tree.hull", 2, 1, 0.05f, "armor", 3),
+                    Node("tree.shield", "护盾矩阵", "重排护盾发生器，提升全舰队护盾三面减伤。", "status.shield", "防护", "tree.hull", 2, 1, 0.05f, "shield", 3),
+                    Node("tree.accuracy", "弹道解算", "共享弹道预测数据，提升全舰队射击精度。", "sensor.active", "机动", "tree.speed", 2, 1, 0.03f, "accuracy", 3),
+                    Node("tree.cooldown", "战术循环", "压缩指令循环，缩短全舰队技能与对抗措施冷却。", "skill.wingman", "机动", "tree.speed", 2, 1, 0.08f, "cooldown", 3),
+                    Node("tree.overcharge", "主炮超载", "解除炮座安全限制，大幅提升全舰队炮座伤害。", "weapon.cannon", "火力", "tree.reload", 3, 1, 0.12f, "damage", 4),
+                    Node("tree.precision", "精确测绘", "整合远程观测数据，大幅提升全舰队炮座射程。", "weapon.beam", "火力", "tree.range", 3, 1, 0.12f, "range", 4),
+                    Node("tree.reactive", "反应装甲", "加装反应防护层，进一步提升全舰队装甲减伤。", "signal.optical", "防护", "tree.armor", 3, 1, 0.06f, "armor", 4),
+                    Node("tree.aegis", "神盾力场", "重构护盾力场，进一步提升全舰队护盾三面减伤。", "status.shield", "防护", "tree.shield", 3, 1, 0.06f, "shield", 4),
+                    Node("tree.firecontrol", "火控预测", "接入预测算法，进一步提升全舰队射击精度。", "sensor.active", "机动", "tree.accuracy", 3, 1, 0.04f, "accuracy", 4),
+                    Node("tree.overclock", "能量超频", "放宽能源阀值，进一步缩短全舰队技能与对抗措施冷却。", "skill.guidance_wingman", "机动", "tree.cooldown", 3, 1, 0.10f, "cooldown", 4)
+                }
+            };
+        }
+
+        private static SkillNodeDefinition Node(string id, string name, string description, string iconId,
+            string branch, string parent, int depth, int maxLevel, float percent, string effect, params int[] costs)
+        {
+            return new SkillNodeDefinition
+            {
+                Id = id, Name = name, Description = description, IconId = iconId,
+                Branch = branch, ParentId = parent, Depth = depth, MaxLevel = maxLevel,
+                PercentPerLevel = percent, Effect = effect, Costs = costs
             };
         }
     }

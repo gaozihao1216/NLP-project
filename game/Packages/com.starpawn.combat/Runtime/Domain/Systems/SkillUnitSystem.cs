@@ -140,13 +140,11 @@ namespace StarPawn.Combat.Domain.Systems
             CombatShip leader = null;
             for (int i = 0; i < def.MembersPerGroup; i++)
             {
-                float side = (i - (def.MembersPerGroup - 1) * 0.5f) * def.FormationSpacingKm;
-                float back = i == 0 ? 0f : -Math.Abs(side) * 0.35f;
-                Vec3 relative = new Vec3(side, 0f, back);
-
                 if (areaSpread)
                 {
                     // 每艘巡逻舰都是独立单位：从主舰附近发射，各自飞向区域内一个均匀巡逻点。
+                    float side = (i - (def.MembersPerGroup - 1) * 0.5f) * def.FormationSpacingKm;
+                    float back = i == 0 ? 0f : -Math.Abs(side) * 0.35f;
                     float angle = i * GoldenAngleRad;
                     float radius = def.PatrolRadiusKm *
                         (float)Math.Sqrt((i + 0.5f) / def.MembersPerGroup);
@@ -161,6 +159,8 @@ namespace StarPawn.Combat.Domain.Systems
                 }
 
                 bool isLeader = i == 0;
+                // 领头机居中（偏移为 0）；成员一左一右、略向后错开，避免与领头机重叠或队形偏到一侧。
+                Vec3 relative = isLeader ? Vec3.Zero : SquadMemberOffset(i, def.FormationSpacingKm);
                 Vec3 spawnPos = isLeader
                     ? owner.Pos + baseOffset
                     : (leader != null ? leader.Pos + leader.Attitude.Rotate(relative) : owner.Pos + baseOffset);
@@ -294,6 +294,15 @@ namespace StarPawn.Combat.Domain.Systems
                 };
             }
             return arr;
+        }
+
+        /// <summary>僚机小队队形偏移：领头机居中，其余成员按编号一左一右向外展开并略向后错开。</summary>
+        private static Vec3 SquadMemberOffset(int index, float spacing)
+        {
+            if (index <= 0 || spacing <= 0f) return Vec3.Zero;
+            int rank = (index + 1) / 2;
+            float side = (index % 2 == 1 ? 1f : -1f) * spacing * rank;
+            return new Vec3(side, 0f, -Math.Abs(side) * 0.35f);
         }
 
         private static CombatShip MakeShip(SkillUnitGroup group, SkillUnitDefinition def,

@@ -119,17 +119,26 @@ namespace StarPawn.Combat.Domain.Systems
 
         private static void Engage(CombatWorld w, SkillUnitGroup g, CombatShip leader, CombatShip target)
         {
-            float dist = Vec3.Distance(leader.Pos, target.Pos);
-            float preferred = PreferredEngageRange(g.Definition.Role, leader.Stats.GunRangeKm);
-
-            // 远了追，进到有效射程就停船瞄准；目标跑了下一 tick 会再追。
-            if (dist > preferred)
+            if (g.HasWaypoint && !g.WaypointReached)
             {
-                StartNav(leader, target.Pos);
+                // 刚部署：先飞向玩家在战术地图选择的部署航点，途中仍可锁定/开火。
+                // 若直接按接战距离处理，已发现目标往往一出生就在“有效射程”内，会立刻 EndNav 原地不动。
+                NavigateToHold(g, leader, g.TargetKm);
             }
-            else if (leader.NavActive)
+            else
             {
-                leader.EndNav(NavEndReason.Arrived);
+                float dist = Vec3.Distance(leader.Pos, target.Pos);
+                float preferred = PreferredEngageRange(g.Definition.Role, leader.Stats.GunRangeKm);
+
+                // 远了追，进到有效射程就停船瞄准；目标跑了下一 tick 会再追。
+                if (dist > preferred)
+                {
+                    StartNav(leader, target.Pos);
+                }
+                else if (leader.NavActive)
+                {
+                    leader.EndNav(NavEndReason.Arrived);
+                }
             }
 
             for (int i = 0; i < g.Members.Count; i++)
@@ -175,22 +184,8 @@ namespace StarPawn.Combat.Domain.Systems
             leader.FireRequested = false;
 
             // 玩家在地图上选的航点就是僚机无目标时的自主巡航点；没有航点时才退回释放舰周围。
-            Vec3 hold = g.HasWaypoint
-                ? g.TargetKm
-                : owner.Pos + owner.Attitude.Rotate(new Vec3(
-                    SkillUnitRules.WingmanHoldOffsetRightKm,
-                    0f,
-                    SkillUnitRules.WingmanHoldOffsetForwardKm));
-            float dist = Vec3.Distance(leader.Pos, hold);
-            if (dist > SkillUnitRules.WingmanHoldTolKm ||
-                leader.Velocity.Length > SkillUnitRules.WingmanHoldSpeedKps)
-            {
-                StartNav(leader, hold);
-            }
-            else if (leader.NavActive)
-            {
-                leader.EndNav(NavEndReason.Arrived);
-            }
+            Vec3 hold = HoldPoint(g, owner);
+            NavigateToHold(g, leader, hold);
 
             for (int i = 0; i < g.Members.Count; i++)
             {
@@ -198,6 +193,37 @@ namespace StarPawn.Combat.Domain.Systems
                 if (!member.IsAlive) continue;
                 member.LockedTargetId = default(EntityId);
                 member.FireRequested = false;
+            }
+        }
+
+        private static Vec3 HoldPoint(SkillUnitGroup g, CombatShip owner)
+            => g.HasWaypoint
+                ? g.TargetKm
+                : owner.Pos + owner.Attitude.Rotate(new Vec3(
+                    SkillUnitRules.WingmanHoldOffsetRightKm,
+                    0f,
+                    SkillUnitRules.WingmanHoldOffsetForwardKm));
+
+        /// <summary>
+        /// 飞向地图航点 / 归队点：已在朝该点导航时不要每 tick 重发 StartNav（会不断重置阶段与结果版本）；
+        /// 抵达保持容差且足够慢后结束导航并标记首次部署航点已完成。
+        /// </summary>
+        private static void NavigateToHold(SkillUnitGroup g, CombatShip leader, Vec3 hold)
+        {
+            float dist = Vec3.Distance(leader.Pos, hold);
+            // 进入保持容差即视为完成首次部署（即使速度还高）；随后由正常接战逻辑决定停船/追击。
+            if (g.HasWaypoint && dist <= SkillUnitRules.WingmanHoldTolKm) g.WaypointReached = true;
+            bool headingToHold = leader.NavActive &&
+                Vec3.Distance(leader.NavTargetKm, hold) <= 1e-3f;
+            bool outsideHold = dist > SkillUnitRules.WingmanHoldTolKm ||
+                leader.Velocity.Length > SkillUnitRules.WingmanHoldSpeedKps;
+            if (outsideHold)
+            {
+                if (!headingToHold) StartNav(leader, hold);
+            }
+            else if (leader.NavActive)
+            {
+                leader.EndNav(NavEndReason.Arrived);
             }
         }
     }

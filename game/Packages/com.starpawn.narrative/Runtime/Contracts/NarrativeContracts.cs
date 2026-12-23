@@ -64,6 +64,8 @@ namespace StarPawn.Narrative.Contracts
     public sealed class StoryBattleView
     {
         public string MissionId;
+        /// <summary>可选：指定战斗关卡（content/battles），为空时沿用旧默认战斗启动。</summary>
+        public string ScenarioId;
         public string OnVictory;
         public string OnDefeat;
         /// <summary>本场战斗最多可携带的出战舰船数与主舰数。</summary>
@@ -157,6 +159,8 @@ namespace StarPawn.Narrative.Contracts
     public sealed class StoryBattleDefinition
     {
         public string MissionId;
+        /// <summary>可选：指定战斗关卡 ID（scenario.*）；未配置时沿用旧默认战斗启动。</summary>
+        public string ScenarioId;
         public string OnVictory;
         public string OnDefeat;
         /// <summary>每场战斗数据必须声明最多可携带舰船数；0 表示未配置（仅兼容旧内存定义）。</summary>

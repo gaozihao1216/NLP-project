@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using StarPawn.Combat.Contracts;
+using StarPawn.Combat.Domain.Systems;
 using StarPawn.Foundation;
 
 namespace StarPawn.Combat.Domain
@@ -63,6 +64,7 @@ namespace StarPawn.Combat.Domain
             var ships = new List<ShipSnapshot>();
             foreach (var e in spec.Allies) if (e.IsLaunchable) ships.Add(Make(e, true));
             foreach (var e in spec.Enemies) if (e.IsLaunchable) ships.Add(Make(e, false));
+            var convoy = MakeConvoy(spec, ships);
             _snapshot = new BattleSnapshot
             {
                 BattlefieldCenterKm = spec.BattlefieldCenterKm,
@@ -71,7 +73,47 @@ namespace StarPawn.Combat.Domain
                 Ships = ships.ToArray(),
                 Projectiles = new ProjectileSnapshot[0],
                 Obstacles = GenerateObstacles(spec),
-                Phase = BattlePhase.Running
+                Phase = BattlePhase.Running,
+                Convoy = convoy
+            };
+        }
+
+        private static ConvoySnapshot MakeConvoy(BattleStartSpec spec, List<ShipSnapshot> ships)
+        {
+            var objective = spec.Objective;
+            if (objective == null || objective.Route == null ||
+                objective.Route.Waypoints == null || objective.Route.Waypoints.Length < 2)
+                return null;
+            BattleMode mode = BattleContractRules.ResolveMode(spec);
+            if (mode != BattleMode.Escort && mode != BattleMode.Breakthrough) return null;
+            var route = objective.Route;
+            var target = Find(ships.ToArray(), objective.TargetId);
+            // 与真实运行时同口径：运输舰出生点对齐航线起点。
+            if (target != null && target.UnitKind == UnitKind.Transport)
+            {
+                target.X = route.Waypoints[0].X;
+                target.Y = route.Waypoints[0].Y;
+                target.Z = route.Waypoints[0].Z;
+            }
+            float total = 0f;
+            for (int i = 0; i < route.Waypoints.Length - 1; i++)
+                total += Vec3.Distance(route.Waypoints[i], route.Waypoints[i + 1]);
+            return new ConvoySnapshot
+            {
+                TargetId = objective.TargetId,
+                Route = new BattleRoute
+                {
+                    RouteId = route.RouteId,
+                    Waypoints = (Vec3[])route.Waypoints.Clone(),
+                    ArrivalRadiusKm = route.ArrivalRadiusKm
+                },
+                StartKm = route.Waypoints[0],
+                DestinationKm = route.Waypoints[route.Waypoints.Length - 1],
+                Progress01 = 0f,
+                NextWaypointIndex = target == null ? 0 : 1,
+                DistanceToDestinationKm = total,
+                Arrived = false,
+                TargetAlive = target != null && target.IsAlive
             };
         }
 
@@ -82,6 +124,9 @@ namespace StarPawn.Combat.Domain
             {
                 ShipId = e.ShipId, DefinitionId = e.DefinitionId, IsAlly = ally, Role = e.Role,
                 SquadIndex = e.SquadIndex,
+                UnitKind = ally && e.IsTransport ? UnitKind.Transport : (e.Role == SquadRole.Escort ? UnitKind.Escort : UnitKind.Core),
+                LockPermission = e.Role == SquadRole.Escort && !(ally && e.IsTransport)
+                    ? LockPermission.WingmanLockableOnly : LockPermission.RegularLockable,
                 X = e.Spawn.X, Y = e.Spawn.Y, Z = e.Spawn.Z,
                 Yaw = e.Spawn.Yaw, Pitch = e.Spawn.Pitch, Roll = e.Spawn.Roll,
                 Speed = 0f, Health01 = e.InheritedHull01, IsAlive = true, Reload01 = 1f,
@@ -127,6 +172,12 @@ namespace StarPawn.Combat.Domain
         public CommandResult Submit(CombatCommand command)
         {
             if (!_started) return CommandResult.Fail("NOT_INITIALIZED", "战斗未初始化");
+            if (command != null && !command.ShipId.IsEmpty)
+            {
+                var addressed = Find(_snapshot.Ships, command.ShipId);
+                if (addressed != null && addressed.UnitKind == UnitKind.Transport)
+                    return CommandResult.Fail("SHIP_NOT_COMMANDABLE", "任务运输舰不接受玩家命令: " + command.ShipId);
+            }
             if (command is HelmCommand helm)
             {
                 var check = BattleRules.ValidateHelm(helm);
@@ -214,6 +265,13 @@ namespace StarPawn.Combat.Domain
             foreach (var s in _snapshot.Ships)
                 if (s.IsAlive) s.Buffer01 = Math.Min(1f, s.Buffer01 + regen * _spec.FixedStep);
 
+            if (_snapshot.Convoy != null)
+            {
+                StepConvoy(_spec.FixedStep);
+                EvaluateConvoy();
+                return;
+            }
+
             if (_snapshot.Clock.Tick < 5) return;
 
             bool allyWin = CountAlive(true) >= CountAlive(false);
@@ -249,6 +307,141 @@ namespace StarPawn.Combat.Domain
             {
                 Kind = allyWin ? "Victory" : "Defeat",
                 At = _snapshot.Clock, Detail = allyWin ? "敌方编队被击溃" : "我方编队损失"
+            });
+        }
+
+        private void StepConvoy(float dt)
+        {
+            var convoy = _snapshot.Convoy;
+            var route = convoy.Route;
+            var target = Find(_snapshot.Ships, convoy.TargetId);
+            if (target == null || !target.IsAlive || route == null || route.Waypoints == null ||
+                route.Waypoints.Length < 2)
+                return;
+            if (convoy.Arrived) return;
+            if (target.UnitKind != UnitKind.Transport)
+            {
+                float radius = route.ArrivalRadiusKm > 0f ? route.ArrivalRadiusKm : 0f;
+                if (Vec3.Distance(new Vec3(target.X, target.Y, target.Z), convoy.DestinationKm) <= radius + 1e-3f)
+                {
+                    convoy.Arrived = true;
+                    convoy.Progress01 = 1f;
+                    convoy.DistanceToDestinationKm = 0f;
+                }
+                return;
+            }
+
+            int next = Math.Max(1, Math.Min(convoy.NextWaypointIndex, route.Waypoints.Length - 1));
+            float step = ConvoySystem.CruiseSpeedKps * dt;
+            Vec3 pos = new Vec3(target.X, target.Y, target.Z);
+            while (step > 1e-6f && next < route.Waypoints.Length)
+            {
+                Vec3 goal = route.Waypoints[next];
+                Vec3 delta = goal - pos;
+                float dist = delta.Length;
+                if (dist <= step + 1e-5f)
+                {
+                    pos = goal;
+                    step -= dist;
+                    next++;
+                }
+                else
+                {
+                    pos = pos + delta / dist * step;
+                    step = 0f;
+                }
+            }
+            int last = route.Waypoints.Length - 1;
+            float arrivalRadius = route.ArrivalRadiusKm > 0f ? route.ArrivalRadiusKm : 0f;
+            if (next >= last && Vec3.Distance(pos, convoy.DestinationKm) <= arrivalRadius + 1e-3f)
+                next = route.Waypoints.Length;
+            target.X = pos.X; target.Y = pos.Y; target.Z = pos.Z;
+            if (next >= route.Waypoints.Length)
+            {
+                convoy.NextWaypointIndex = route.Waypoints.Length;
+                convoy.Arrived = true;
+                convoy.Progress01 = 1f;
+                convoy.DistanceToDestinationKm = 0f;
+                return;
+            }
+            convoy.NextWaypointIndex = next;
+            float remaining = Vec3.Distance(pos, route.Waypoints[next]);
+            for (int i = next; i < route.Waypoints.Length - 1; i++)
+                remaining += Vec3.Distance(route.Waypoints[i], route.Waypoints[i + 1]);
+            float total = 0f;
+            for (int i = 0; i < route.Waypoints.Length - 1; i++)
+                total += Vec3.Distance(route.Waypoints[i], route.Waypoints[i + 1]);
+            convoy.DistanceToDestinationKm = remaining;
+            convoy.Progress01 = total > 1e-4f ? Math.Max(0f, Math.Min(1f, 1f - remaining / total)) : 0f;
+        }
+
+        private void EvaluateConvoy()
+        {
+            var convoy = _snapshot.Convoy;
+            var target = Find(_snapshot.Ships, convoy.TargetId);
+            convoy.TargetAlive = target != null && target.IsAlive;
+            if (!convoy.TargetAlive)
+            {
+                FinishConvoy(false, "运输舰被击沉");
+                return;
+            }
+            if (convoy.Arrived)
+            {
+                FinishConvoy(true, "运输舰抵达终点");
+                return;
+            }
+            int combatAllies = 0;
+            foreach (var s in _snapshot.Ships)
+                if (s.IsAlly && s.IsAlive && s.UnitKind != UnitKind.Transport) combatAllies++;
+            if (combatAllies == 0)
+            {
+                FinishConvoy(false, "我方编队全灭");
+                return;
+            }
+            if (_spec.Objective != null && _spec.Objective.TimeLimitSeconds > 0f &&
+                _snapshot.Clock.Seconds >= _spec.Objective.TimeLimitSeconds)
+                FinishConvoy(false, "到达时限");
+        }
+
+        private void FinishConvoy(bool victory, string detail)
+        {
+            _snapshot.Phase = victory ? BattlePhase.Victory : BattlePhase.Defeat;
+            var outcomes = new List<ShipBattleOutcome>();
+            var lostAllies = new List<EntityId>();
+            var destroyedEnemies = new List<EntityId>();
+            foreach (var s in _snapshot.Ships)
+            {
+                // 运输舰不算玩家永久舰队，不写入长期战损。
+                if (s.UnitKind == UnitKind.Transport) continue;
+                bool lost = !s.IsAlive;
+                if (lost)
+                {
+                    if (s.IsAlly) lostAllies.Add(s.ShipId);
+                    else destroyedEnemies.Add(s.ShipId);
+                }
+                outcomes.Add(new ShipBattleOutcome
+                {
+                    ShipId = s.ShipId, IsLost = lost,
+                    HullAfter01 = s.MaxHull > 0f ? Math.Max(0f, Math.Min(1f, s.Hull / s.MaxHull)) : s.Health01,
+                    AmmoRemaining = 0
+                });
+            }
+            _result = new BattleResult
+            {
+                BattleId = _spec.BattleId,
+                Victory = victory,
+                DestroyedEnemyIds = destroyedEnemies.ToArray(),
+                LostAllyIds = lostAllies.ToArray(),
+                ShipOutcomes = outcomes.ToArray(),
+                ElapsedSeconds = _snapshot.Clock.Seconds,
+                ObjectivesComplete = victory,
+                ConvoyArrived = _snapshot.Convoy.Arrived,
+                ConvoyTargetLost = !_snapshot.Convoy.TargetAlive
+            };
+            _events.Add(new BattleEvent
+            {
+                Kind = victory ? "Victory" : "Defeat",
+                At = _snapshot.Clock, Detail = detail
             });
         }
 
@@ -292,6 +485,7 @@ namespace StarPawn.Combat.Domain
                 {
                     ShipId = s.ShipId, DefinitionId = s.DefinitionId, IsAlly = s.IsAlly, Role = s.Role,
                     SquadIndex = s.SquadIndex,
+                    UnitKind = s.UnitKind, LockPermission = s.LockPermission,
                     X = s.X, Y = s.Y, Z = s.Z,
                     Yaw = s.Yaw, Pitch = s.Pitch, Roll = s.Roll,
                     Vx = s.Vx, Vy = s.Vy, Vz = s.Vz, Speed = s.Speed,
@@ -333,9 +527,29 @@ namespace StarPawn.Combat.Domain
             { BattlefieldCenterKm = _snapshot.BattlefieldCenterKm, BattlefieldRadiusKm = _snapshot.BattlefieldRadiusKm,
                 Clock = _snapshot.Clock, Ships = ships, PlayerContacts = contacts.ToArray(),
                 Projectiles = proj, Obstacles = obs, Phase = _snapshot.Phase,
+                Convoy = CloneConvoy(_snapshot.Convoy),
                 // 假实现不跑技能/对抗/视野系统，填空数组（非 null）让表现层无需判空。
                 ShipSkills = new ShipSkillSnapshot[0], SkillUnits = new SkillUnitSnapshot[0],
                 Countermeasures = new CountermeasureSnapshot[0], HeatFlares = new HeatFlareSnapshot[0] };
+        }
+
+        private static ConvoySnapshot CloneConvoy(ConvoySnapshot src)
+        {
+            if (src == null) return null;
+            return new ConvoySnapshot
+            {
+                TargetId = src.TargetId,
+                Route = src.Route == null ? null : new BattleRoute
+                {
+                    RouteId = src.Route.RouteId,
+                    Waypoints = src.Route.Waypoints == null ? new Vec3[0] : (Vec3[])src.Route.Waypoints.Clone(),
+                    ArrivalRadiusKm = src.Route.ArrivalRadiusKm
+                },
+                StartKm = src.StartKm, DestinationKm = src.DestinationKm,
+                Progress01 = src.Progress01, NextWaypointIndex = src.NextWaypointIndex,
+                DistanceToDestinationKm = src.DistanceToDestinationKm,
+                Arrived = src.Arrived, TargetAlive = src.TargetAlive
+            };
         }
 
         public BattleEvent[] DrainEvents()
@@ -365,7 +579,9 @@ namespace StarPawn.Combat.Domain
                 LostAllyIds = (EntityId[])_result.LostAllyIds.Clone(),
                 ShipOutcomes = outcomes,
                 ElapsedSeconds = _result.ElapsedSeconds,
-                ObjectivesComplete = _result.ObjectivesComplete
+                ObjectivesComplete = _result.ObjectivesComplete,
+                ConvoyArrived = _result.ConvoyArrived,
+                ConvoyTargetLost = _result.ConvoyTargetLost
             };
             return true;
         }

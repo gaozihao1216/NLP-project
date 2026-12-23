@@ -8,6 +8,7 @@
 // Presentation 不引用 Bootstrap（Bootstrap 已反向引用本包，再引会成环）。
 
 using System;
+using EscortPlan = StarPawn.Fleet.Contracts.EscortPlan;
 using System.Collections.Generic;
 using UnityEngine;
 using StarPawn.Application;
@@ -51,6 +52,8 @@ namespace StarPawn.Presentation
         public string RepairMessage { get; private set; }
         public StarPawn.Fleet.Contracts.SkillTreeView SkillTree { get; private set; }
         public string SkillMessage { get; private set; }
+        public StarPawn.Fleet.Contracts.ShopView Shop { get; private set; }
+        public string ShopMessage { get; private set; }
         /// <summary>战前选舰视图：每场战斗从武器库中挑选不超过携带上限的出战舰船。</summary>
         public StarPawn.Fleet.Contracts.PreBattleView PreBattle { get; private set; }
         public bool PreBattleVisible { get; private set; }
@@ -66,6 +69,7 @@ namespace StarPawn.Presentation
         private bool _storyFlow;
         public bool CanReturnToStory => _storyFlow;
         private BattleViewRegistry _registry;
+        private ConvoyRouteView _routeView;
         private BattleHud _hud;
         private TacticalMapView _map;
         public bool MapOpen { get; private set; }
@@ -133,6 +137,10 @@ namespace StarPawn.Presentation
             GameObject views = new GameObject("BattleViews");
             _registry = views.AddComponent<BattleViewRegistry>();
 
+            GameObject routeGo = new GameObject("ConvoyRoute");
+            routeGo.transform.SetParent(views.transform, false);
+            _routeView = routeGo.AddComponent<ConvoyRouteView>();
+
             GameObject fxGo = new GameObject("BattleFx");
             BattleFx fx = fxGo.AddComponent<BattleFx>();
             _registry.Fx = fx;
@@ -183,6 +191,7 @@ namespace StarPawn.Presentation
             StarfieldBuilder.EndLighting();
             _battleRunning = false;
             _storyFlow = true;
+            if (_routeView != null) _routeView.SetVisible(false);
             Result = null;
             ResultShown = false;
             SettleMessage = null;
@@ -269,11 +278,13 @@ namespace StarPawn.Presentation
             if (_facade == null) return;
             Equipment = _facade.ReadEquipment();
             SkillTree = _facade.ReadSkillTree();
+            Shop = _facade.ReadShop();
             PreBattle = _facade.ReadPreBattleView();
             Collection = _facade.ReadCollection();
             Repair = _facade.ReadRepairView();
             UpgradeMessage = null;
             SkillMessage = null;
+            ShopMessage = null;
             CollectMessage = null;
             RepairMessage = null;
         }
@@ -294,6 +305,16 @@ namespace StarPawn.Presentation
             RefreshStrategicViews();
             StarMap = _facade.ReadStarMap();
             SkillMessage = result.Success ? "技能升级完成" : "技能升级失败：" + result.Error;
+        }
+
+        /// <summary>舰队商店：扣款与写入仓库由门面事务完成，随后刷新余额、商店与整备视图。</summary>
+        public void BuyShopItem(string itemId)
+        {
+            if (_facade == null || !StarMapVisible) return;
+            var result = _facade.BuyShopItem(itemId);
+            RefreshStrategicViews();
+            StarMap = _facade.ReadStarMap();
+            ShopMessage = result.Success ? "购买完成，护航舰已入库" : "购买失败：" + result.Error;
         }
 
         /// <summary>星图战舰维修页：扣合金并修满一艘受损舰，随后刷新余额与舰队视图。</summary>
@@ -370,91 +391,75 @@ namespace StarPawn.Presentation
             }
             PreBattleMessage = null;
             PreBattleVisible = PreBattle != null;
+            _initialFormation.Clear();
+            _initialSelection = _preBattleSelected.ToArray();
+            if (PreBattle != null)
+                foreach (var ship in PreBattle.Ships)
+                    if (ship.IsInFleet && !ship.IsDestroyed) _initialFormation[ship.ShipId] = ship.SquadIndex;
         }
 
-        /// <summary>战前选舰：勾选/取消一艘舰船，护航舰必须跟随所属分队主舰。</summary>
+        private readonly Dictionary<EntityId, int> _initialFormation = new Dictionary<EntityId, int>();
+        private EntityId[] _initialSelection;
+
+        private void RefreshSelection(EntityId[] ids, string message)
+        {
+            PreBattle = _facade.ReadPreBattleView(ids);
+            _preBattleSelected.Clear();
+            foreach (var ship in PreBattle.Ships)
+                if (ship.Selected && ship.CanDeploy) _preBattleSelected.Add(ship.ShipId);
+            PreBattleMessage = message;
+        }
+
+        private void RefreshDeployment(string message)
+        {
+            var flags = new List<EntityId>();
+            foreach (var ship in PreBattle.Ships)
+                if (ship.IsFlagship && _preBattleSelected.Contains(ship.ShipId)) flags.Add(ship.ShipId);
+            var current = new EscortPlan(_facade.ReadPreBattleView(flags.ToArray()));
+            RefreshSelection(current.Deployment(flags), message);
+        }
+
+        public void AssignPreBattleSquad(EntityId shipId, int squadIndex)
+        {
+            if (!PreBattleVisible) return;
+            var result = _facade.AssignShipSquad(shipId, squadIndex);
+            if (!result.Success) { PreBattleMessage = result.Error.ToString(); return; }
+            RefreshDeployment("已编入舰队 " + (squadIndex + 1));
+        }
+
+        public void SetEscortCounts(int[] counts)
+        {
+            if (!PreBattleVisible) return;
+            var assignments = new EscortPlan(PreBattle).Allocate(counts);
+            if (assignments == null) { PreBattleMessage = "储备不足，请先从其他舰队调回护航舰"; return; }
+            var result = _facade.ApplyFormation(assignments);
+            if (!result.Success) { PreBattleMessage = result.Error.ToString(); return; }
+            RefreshDeployment("护航编成已更新");
+        }
+
+        public void RestoreFormation()
+        {
+            if (!PreBattleVisible) return;
+            var result = _facade.ApplyFormation(_initialFormation);
+            if (!result.Success) { PreBattleMessage = result.Error.ToString(); return; }
+            RefreshSelection(_initialSelection, "已恢复进入本页时的舰队与出战名单");
+        }
+
         public void TogglePreBattleShip(EntityId shipId)
         {
-            if (!PreBattleVisible || PreBattle == null || _facade == null) return;
-            var option = FindPreBattleOption(PreBattle, shipId);
-            if (option == null) return;
-            if (_preBattleSelected.Contains(shipId))
+            if (!PreBattleVisible) return;
+            var ship = Array.Find(PreBattle.Ships, o => o.ShipId == shipId);
+            if (ship == null || !ship.CanDeploy || !ship.IsFlagship) return;
+            if (!_preBattleSelected.Remove(shipId))
             {
-                _preBattleSelected.Remove(shipId);
-                int removedEscorts = 0;
-                if (option.IsFlagship)
+                if (new EscortPlan(PreBattle).ActiveFlags >= PreBattle.MaxFlagships)
                 {
-                    // 取消主舰时同步取消该分队全部护航舰，避免出现没有主舰的护航舰。
-                    var remove = new List<EntityId>();
-                    foreach (var id in _preBattleSelected)
-                    {
-                        var candidate = FindPreBattleOption(PreBattle, id);
-                        if (candidate != null && !candidate.IsFlagship &&
-                            candidate.SquadIndex == option.SquadIndex) remove.Add(id);
-                    }
-                    foreach (var id in remove)
-                    {
-                        _preBattleSelected.Remove(id);
-                        removedEscorts++;
-                    }
-                }
-                PreBattleMessage = removedEscorts > 0
-                    ? "已同时取消该主舰所属的 " + removedEscorts + " 艘护航舰" : null;
-            }
-            else
-            {
-                if (!option.CanDeploy)
-                {
-                    PreBattleMessage = string.IsNullOrEmpty(option.Reason) ? "该舰当前不可出击" : option.Reason;
+                    PreBattleMessage = "已达主舰出战上限，请先将其他舰队设为待命";
                     return;
-                }
-                if (!option.IsFlagship)
-                {
-                    bool flagshipSelected = false;
-                    foreach (var id in _preBattleSelected)
-                    {
-                        var candidate = FindPreBattleOption(PreBattle, id);
-                        if (candidate != null && candidate.IsFlagship &&
-                            candidate.SquadIndex == option.SquadIndex) { flagshipSelected = true; break; }
-                    }
-                    if (!flagshipSelected)
-                    {
-                        PreBattleMessage = "必须先选择该分队的主舰，才能选择护航舰";
-                        return;
-                    }
-                }
-                if (PreBattle.MaxShips > 0 && _preBattleSelected.Count >= PreBattle.MaxShips)
-                {
-                    PreBattleMessage = "携带上限为 " + PreBattle.MaxShips + " 艘，请先取消一艘";
-                    return;
-                }
-                if (option.IsFlagship && PreBattle.MaxFlagships > 0)
-                {
-                    int flagships = 0;
-                    foreach (var id in _preBattleSelected)
-                    {
-                        var candidate = FindPreBattleOption(PreBattle, id);
-                        if (candidate != null && candidate.IsFlagship) flagships++;
-                    }
-                    if (flagships >= PreBattle.MaxFlagships)
-                    {
-                        PreBattleMessage = "主舰携带上限为 " + PreBattle.MaxFlagships + " 艘";
-                        return;
-                    }
                 }
                 _preBattleSelected.Add(shipId);
-                PreBattleMessage = null;
             }
-            PreBattle = _facade.ReadPreBattleView(_preBattleSelected.ToArray());
-        }
-
-        private static StarPawn.Fleet.Contracts.PreBattleShipOption FindPreBattleOption(
-            StarPawn.Fleet.Contracts.PreBattleView view, EntityId shipId)
-        {
-            if (view == null || view.Ships == null) return null;
-            foreach (var candidate in view.Ships)
-                if (candidate != null && candidate.ShipId.Equals(shipId)) return candidate;
-            return null;
+            RefreshDeployment(ship.Selected ? "舰队待命，护航编成已保留" : "舰队已出战，护航舰按携带上限随行");
         }
 
         /// <summary>确认战前选舰：校验选择后带着本次出战舰船与携带上限开始战斗。</summary>
@@ -465,7 +470,7 @@ namespace StarPawn.Presentation
             PreBattle = view;
             if (view == null)
             {
-                PreBattleMessage = "战前选舰数据不可用";
+                    PreBattleMessage = "战前编成数据不可用";
                 return false;
             }
             var selected = new List<StarPawn.Fleet.Contracts.PreBattleShipOption>();
@@ -580,12 +585,14 @@ namespace StarPawn.Presentation
                     MaxAllyShips = _pendingMaxAllyShips,
                     MaxAllyFlagships = _pendingMaxAllyFlagships,
                     Mode = BattleMode.DestroyAll,
+                    ScenarioId = Story?.Battle?.ScenarioId,
                     TimeLimitSeconds = 300f
                 });
                 _pendingAllyShipIds = null;
             }
             else BattleSpec = _facade.LaunchDemoBattle();
             StarfieldBuilder.ApplyEnvironment(BattleSpec);
+            if (_routeView != null) _routeView.Build(BattleSpec);
             Snapshot = _facade.ReadBattleSnapshot();
             InputState.ResetFor(null);
             InputState.BindSnapshot(_facade, Snapshot);
@@ -665,6 +672,7 @@ namespace StarPawn.Presentation
             if (_facade == null) return;
             StarfieldBuilder.EndLighting();
             _battleRunning = false;
+            if (_routeView != null) _routeView.SetVisible(false);
             Result = null;
             ResultShown = false;
             PreBattleVisible = false;

@@ -16,7 +16,7 @@ namespace StarPawn.Presentation
 {
     public class StarMapDemoView : MonoBehaviour
     {
-        private enum MainTab { StarMap, WeaponLibrary, SkillTree, Repair, Collection }
+        private enum MainTab { StarMap, WeaponLibrary, SkillTree, Repair, Collection, Shop }
 
         public BattleSceneController Controller;
 
@@ -24,6 +24,8 @@ namespace StarPawn.Presentation
         private StarPawn.Foundation.EntityId _selectedShip;
         private Vector2 _equipmentScroll;
         private Vector2 _equipmentUpgradeScroll;
+        private Vector2 _shopScroll;
+        private string _equipmentCategory = "全部";
         private string _selectedSkillNodeId;
         private StarPawn.Foundation.EntityId _selectedRepairShip;
         private Vector2 _repairScroll;
@@ -89,19 +91,28 @@ namespace StarPawn.Presentation
         private GUIStyle _rightStyle;
         private GUIStyle _rightSmallStyle;
         private GUIStyle _centerStyle;
-        private GUIStyle _nodeNameStyle;
         private GUIStyle _nodeCurrentStyle;
         private GUIStyle _nodeDimStyle;
         private GUIStyle _nodeNameCenterStyle;
         private GUIStyle _nodeCurrentCenterStyle;
         private GUIStyle _nodeDimCenterStyle;
         private GUIStyle _smallCenterStyle;
+        private GUIStyle _tableLabelStyle;
+        private GUIStyle _tableValueStyle;
+        private GUIStyle _tableTintStyle;
+        private GUIStyle _tooltipBodyStyle;
+        private GUIStyle _healthStyle;
         private GUIStyle _cardStyle;
         private GUIStyle _cardSelectedStyle;
         private GUIStyle _cardLockedStyle;
         private GUIStyle _primaryStyle;
         private GUIStyle _warnStyle;
         private GUIStyle _detailTitleStyle;
+        private GUIStyle _chipStyle;
+        private GUIStyle _chipSelectedStyle;
+        private GUIStyle _cardTitleStyle;
+        private GUIStyle _goodStyle;
+        private GUIStyle _badgeStyle;
 
         private void Update()
         {
@@ -177,6 +188,9 @@ namespace StarPawn.Presentation
                 case MainTab.Collection:
                     DrawCollectionPage(w, h);
                     break;
+                case MainTab.Shop:
+                    DrawShopPage(w, h);
+                    break;
             }
         }
 
@@ -184,65 +198,108 @@ namespace StarPawn.Presentation
 
         private void DrawTopBar(StarMapSnapshot map, float w)
         {
-            Fill(new Rect(0f, 0f, w, 66f), new Color(0.03f, 0.045f, 0.075f, 1f));
-            Fill(new Rect(0f, 65f, w, 2f), _accentColor);
+            Fill(new Rect(0f, 0f, w, 64f), Glass);
+            Fill(new Rect(0f, 63f, w, 1f), _lineColor);
+            float slot = Mathf.Min(110f, w * 0.116f);
+            float start = w - slot * 5f;
+            bool wide = w >= 880f;
+            if (wide)
+            {
+                var center = new Vector2(38f, 32f);
+                DrawGlow(center, 86f, new Color(0.15f, 0.65f, 1f, 0.38f));
+                DrawRing(center, 40f, Ice);
+                DrawDiamond(center, 14f, Ice);
+                DrawDiamond(center + new Vector2(14f, -14f), 7f, Gold);
+            }
+            float left = wide ? 74f : 12f;
+            GUI.Label(new Rect(left, 7f, start - left - 6f, 28f), map.Title ?? "星图", _mapHeading);
+            GUI.Label(new Rect(left, 35f, start - left - 6f, 22f),
+                (map.Subtitle ?? "") + "   ·   当前星系  " + NodeName(map, map.CurrentSystemId.ToString()), _mapCaption);
 
-            GUI.Label(new Rect(24f, 10f, w * 0.48f, 30f), map.Title ?? "星图", _titleStyle);
-            GUI.Label(new Rect(24f, 40f, w * 0.48f, 20f),
-                (map.Subtitle ?? "") + "   ·   星图 " + (map.MapId ?? "-"), _subtitleStyle);
-
-            string stats = "信用点 " + map.Credits + "    合金 " + map.Alloy + "    技能点 " + map.SkillPoints +
-                "    军功 " + map.Merit + "    在编舰 " + map.FleetShips;
-            GUI.Label(new Rect(w - 664f, 10f, 640f, 24f), stats, _rightStyle);
-            GUI.Label(new Rect(w - 664f, 36f, 640f, 20f),
-                "当前星系  " + NodeName(map, map.CurrentSystemId.ToString()), _rightSmallStyle);
+            void Stat(int i, string title, int value)
+            {
+                float x = start + i * slot;
+                Fill(new Rect(x, 15f, 1f, 34f), _lineColor);
+                GUI.Label(new Rect(x + 10f, 9f, slot - 10f, 18f), title, _mapCaption);
+                GUI.Label(new Rect(x + 10f, 27f, slot - 10f, 28f), value.ToString(), _mapHeading);
+            }
+            Stat(0, "信用点", map.Credits);
+            Stat(1, "合金", map.Alloy);
+            Stat(2, "技能点", map.SkillPoints);
+            Stat(3, "军功", map.Merit);
+            Stat(4, "在编舰", map.FleetShips);
         }
 
         // ---- 主界面页签切换 ----
 
         private void DrawTabs(float w)
         {
-            float x = 20f, y = 72f, bw = 142f, bh = 30f, gap = 8f;
-            if (GUI.Button(new Rect(x, y, bw, bh), "星图", _tab == MainTab.StarMap ? _cardSelectedStyle : _cardStyle))
-                _tab = MainTab.StarMap;
-            if (GUI.Button(new Rect(x + (bw + gap), y, bw, bh), "战舰升级", _tab == MainTab.WeaponLibrary ? _cardSelectedStyle : _cardStyle))
-                _tab = MainTab.WeaponLibrary;
-            if (GUI.Button(new Rect(x + (bw + gap) * 2f, y, bw, bh), "技能升级", _tab == MainTab.SkillTree ? _cardSelectedStyle : _cardStyle))
-                _tab = MainTab.SkillTree;
-            if (GUI.Button(new Rect(x + (bw + gap) * 3f, y, bw, bh), "战舰维修", _tab == MainTab.Repair ? _cardSelectedStyle : _cardStyle))
-                _tab = MainTab.Repair;
-            if (GUI.Button(new Rect(x + (bw + gap) * 4f, y, bw, bh), "资源采集", _tab == MainTab.Collection ? _cardSelectedStyle : _cardStyle))
-                _tab = MainTab.Collection;
-            GUI.Label(new Rect(x + (bw + gap) * 5f + 12f, y + 6f, w - x - (bw + gap) * 5f - 32f, 20f),
-                "主界面 · 星图 / 战舰升级 / 技能升级 / 战舰维修 / 资源采集", _smallStyle);
+            float x = 16f, y = 72f, bh = 32f;
+            float step = Mathf.Min(124f, (w - 156f) / 6f);
+            for (int i = 0; i < ChartTabs.Length + 1; i++)
+            {
+                var tab = new Rect(x + i * step, y, step - 4f, bh);
+                string label = i < ChartTabs.Length ? ChartTabs[i] : "舰队商店";
+                if (GUI.Button(tab, label, _mapButton)) _tab = (MainTab)i;
+                if ((int)_tab == i) Fill(new Rect(tab.x, tab.yMax - 2f, tab.width, 2f), Ice);
+            }
+            float hintX = x + (ChartTabs.Length + 1) * step + 8f;
+            GUI.Label(new Rect(hintX, y + 5f, Mathf.Max(0f, w - hintX - 20f), 22f),
+                "舰队指挥中心", _mapCaption);
         }
 
         // ---- 战舰升级页（武器库风格）----
 
+        /// <summary>
+        /// 战舰整备页（新版）：左侧主舰列表 + 护航仓储概览，右侧主舰详情与分类卡片网格。
+        /// 护航舰强化统一走技能树「护航」分支，这里不再平铺 20 艘同型舰。
+        /// </summary>
         private void DrawEquipmentPage(float w, float h)
         {
             var view = Controller.Equipment;
-            float leftW = Mathf.Max(440f, w * 0.42f);
+            float leftW = Mathf.Clamp(w * 0.27f, 320f, 400f);
             var left = new Rect(20f, ContentTop, leftW, h - ContentTop - 20f);
             Fill(left, _panelColor);
             Fill(new Rect(left.x, left.y, 3f, left.height), _accentColor);
-            GUI.Label(new Rect(left.x + 18f, left.y + 12f, left.width - 36f, 26f), "武器库 · 战舰升级", _sectionStyle);
-            GUI.Label(new Rect(left.x + 18f, left.y + 38f, left.width - 36f, 20f),
-                view == null ? "信用点 —    合金 —    技能点 —" :
-                    "信用点 " + view.Credits + "    合金 " + view.Alloy + "    技能点 " + view.SkillPoints, _labelStyle);
+            GUI.Label(new Rect(left.x + 18f, left.y + 12f, left.width - 36f, 28f), "战舰整备", _detailTitleStyle);
+            GUI.Label(new Rect(left.x + 18f, left.y + 42f, left.width - 36f, 18f), "单舰改装 · 仅主舰", _smallStyle);
 
             if (view == null || view.Ships == null || view.Ships.Length == 0)
             {
-                GUI.Label(new Rect(left.x + 18f, left.y + 68f, left.width - 36f, 40f),
-                    "武器库中没有可升级的舰船。", _bodyStyle);
+                GUI.Label(new Rect(left.x + 18f, left.y + 76f, left.width - 36f, 40f),
+                    "武器库中没有可升级的主舰。", _bodyStyle);
                 return;
             }
             if (!HasShip(view, _selectedShip)) _selectedShip = view.Ships[0].ShipId;
 
-            var list = new Rect(left.x + 12f, left.y + 66f, left.width - 24f, left.height - 80f);
+            // 护航仓储：容量、占用与前往技能树的入口。
+            var storageCard = new Rect(left.x + 12f, left.y + 66f, left.width - 24f, 92f);
+            Fill(storageCard, _panelAltColor);
+            Fill(new Rect(storageCard.x, storageCard.y, 3f, storageCard.height), _goodColor);
+            GUI.Label(new Rect(storageCard.x + 12f, storageCard.y + 8f, storageCard.width - 24f, 18f),
+                "护航仓储   " + view.EscortStorageUsed + " / " + view.EscortStorageCapacity, _labelStyle);
+            var storageBar = new Rect(storageCard.x + 12f, storageCard.y + 30f, storageCard.width - 24f, 4f);
+            Fill(storageBar, new Color(0.03f, 0.045f, 0.075f, 1f));
+            float storagePct = view.EscortStorageCapacity > 0
+                ? Mathf.Clamp01(view.EscortStorageUsed / (float)view.EscortStorageCapacity) : 0f;
+            if (storagePct > 0f)
+                Fill(new Rect(storageBar.x, storageBar.y, storageBar.width * storagePct, storageBar.height),
+                    storagePct >= 1f ? _warnColor : _accentColor);
+            GUI.Label(new Rect(storageCard.x + 12f, storageCard.y + 40f, storageCard.width - 24f, 18f),
+                "护航舰强化见技能树「护航」分支", _smallStyle);
+            if (GUI.Button(new Rect(storageCard.x + 12f, storageCard.y + 62f, 124f, 22f),
+                    "前往技能升级 →", _chipSelectedStyle))
+                _tab = MainTab.SkillTree;
+
+            // 左侧主舰列表（只列主舰，数量少、无需折叠分组）。
+            float listTop = storageCard.y + 104f;
+            GUI.Label(new Rect(left.x + 18f, listTop - 22f, left.width - 36f, 18f),
+                "主舰   ·   " + view.Ships.Length + " 艘", _smallStyle);
+            var list = new Rect(left.x + 12f, listTop, left.width - 24f,
+                Mathf.Max(60f, left.y + left.height - listTop - 10f));
             float rowW = list.width - 18f;
-            float contentH = Mathf.Max(list.height, view.Ships.Length * 92f + 8f);
-            _equipmentScroll = GUI.BeginScrollView(list, _equipmentScroll, new Rect(0f, 0f, rowW, contentH));
+            float listContentH = Mathf.Max(list.height, view.Ships.Length * 92f + 6f);
+            _equipmentScroll = GUI.BeginScrollView(list, _equipmentScroll, new Rect(0f, 0f, rowW, listContentH));
             float rowY = 0f;
             foreach (var ship in view.Ships)
             {
@@ -252,117 +309,264 @@ namespace StarPawn.Presentation
                 bool locked = ship.IsDestroyed || !ship.IsInFleet;
                 var style = selected ? _cardSelectedStyle : locked ? _cardLockedStyle : _cardStyle;
                 if (GUI.Button(row, "", style)) _selectedShip = ship.ShipId;
+                if (selected) Fill(new Rect(row.x, row.y, 3f, row.height), _accentColor);
 
                 Color tint = locked ? new Color(0.48f, 0.52f, 0.58f, 0.85f) : Color.white;
                 var shipIcon = Controller.Icons.Ship(new ContentId(ship.DefinitionId),
                     ship.AssignedRole == SquadRole.Flagship, BattleIconStyle.Solid);
-                DrawIcon(new Rect(row.x + 12f, row.y + 14f, 56f, 56f), shipIcon, tint);
+                DrawIcon(new Rect(row.x + 10f, row.y + 16f, 46f, 46f), shipIcon, tint);
 
                 int leveled, total, currentLevels, maxLevels;
                 EquipmentTotals(ship, out leveled, out total, out currentLevels, out maxLevels);
                 string shipLabel = EquipmentShipName(ship);
-                if (!string.IsNullOrEmpty(ship.ShipClass)) shipLabel += " · " + ship.ShipClass;
-                GUI.Label(new Rect(row.x + 80f, row.y + 7f, row.width - 94f, 20f),
-                    (selected ? "▶ " : "") + shipLabel, _labelStyle);
-                GUI.Label(new Rect(row.x + 80f, row.y + 28f, row.width - 94f, 18f),
-                    RepairRoleText(ship.AssignedRole) + " · 分队 " + (ship.SquadIndex + 1) +
-                    " · " + ShipUpgradeStatusText(ship), _smallStyle);
-                GUI.Label(new Rect(row.x + 80f, row.y + 47f, row.width - 94f, 18f),
-                    "已强化 " + leveled + "/" + total + " 项 · 总等级 " + currentLevels + "/" + maxLevels, _smallStyle);
-                var barBg = new Rect(row.x + 80f, row.y + 72f, row.width - 96f, 4f);
+                GUI.Label(new Rect(row.x + 64f, row.y + 6f, row.width - 78f, 22f),
+                    shipLabel, _cardTitleStyle);
+                GUI.Label(new Rect(row.x + 64f, row.y + 28f, row.width - 78f, 20f),
+                    (string.IsNullOrEmpty(ship.ShipClass) ? "" : ship.ShipClass + " · ") +
+                    RepairRoleText(ship.AssignedRole) + " · " + SquadLabel(ship.SquadIndex), _smallStyle);
+                const float healthW = 84f;
+                if (ShipHasHullStatus(ship))
+                {
+                    GUI.color = ShipHullColor(ship);
+                    GUI.Label(new Rect(row.x + 64f, row.y + 48f, healthW, 18f),
+                        ShipHullText(ship), _healthStyle);
+                    GUI.color = Color.white;
+                    GUI.Label(new Rect(row.x + 64f + healthW, row.y + 48f, row.width - 78f - healthW, 18f),
+                        "· 已强化 " + leveled + "/" + total + " 项 · Lv " + currentLevels + "/" + maxLevels,
+                        _smallStyle);
+                }
+                else
+                {
+                    GUI.Label(new Rect(row.x + 64f, row.y + 48f, row.width - 78f, 18f),
+                        ShipUpgradeStatusText(ship) + " · 已强化 " + leveled + "/" + total +
+                        " 项 · Lv " + currentLevels + "/" + maxLevels, _smallStyle);
+                }
+                var barBg = new Rect(row.x + 64f, row.y + 70f, row.width - 78f, 4f);
                 Fill(barBg, new Color(0.03f, 0.045f, 0.075f, 1f));
                 float progress = maxLevels > 0 ? Mathf.Clamp01(currentLevels / (float)maxLevels) : 0f;
                 if (progress > 0f && !locked)
-                    Fill(new Rect(barBg.x, barBg.y, barBg.width * progress, barBg.height), _accentColor);
+                    Fill(new Rect(barBg.x, barBg.y, barBg.width * progress, barBg.height),
+                        selected ? _accentColor : new Color(0.30f, 0.62f, 0.78f, 0.85f));
                 rowY += 92f;
             }
             GUI.EndScrollView();
 
-            var right = new Rect(left.x + leftW + 20f, ContentTop,
-                w - left.x - leftW - 40f, h - ContentTop - 20f);
+            // 右侧主面板：主舰头部 + 分类筛选 + 卡片网格。
+            var right = new Rect(left.x + leftW + 18f, ContentTop,
+                w - left.x - leftW - 38f, h - ContentTop - 20f);
             Fill(right, _panelColor);
             Fill(new Rect(right.x, right.y, 3f, right.height), _accentColor);
-
             var selectedShip = FindShip(view, _selectedShip);
             if (selectedShip == null) return;
+
             Color headerTint = selectedShip.IsDestroyed || !selectedShip.IsInFleet
                 ? new Color(0.48f, 0.52f, 0.58f, 0.85f) : Color.white;
             var headerIcon = Controller.Icons.Ship(new ContentId(selectedShip.DefinitionId),
                 selectedShip.AssignedRole == SquadRole.Flagship, BattleIconStyle.Solid);
-            DrawIcon(new Rect(right.x + 18f, right.y + 12f, 62f, 62f), headerIcon, headerTint);
-            GUI.Label(new Rect(right.x + 92f, right.y + 10f, right.width - 110f, 26f),
-                "战舰升级 · " + EquipmentShipName(selectedShip), _sectionStyle);
-            GUI.Label(new Rect(right.x + 92f, right.y + 36f, right.width - 110f, 18f),
-                (string.IsNullOrEmpty(selectedShip.ShipClass) ? selectedShip.DefinitionId : selectedShip.ShipClass) +
-                " · " + RepairRoleText(selectedShip.AssignedRole) + " · 分队 " + (selectedShip.SquadIndex + 1), _smallStyle);
+            DrawIcon(new Rect(right.x + 22f, right.y + 16f, 56f, 56f), headerIcon, headerTint);
+
             int upgraded, upgradeCount, levelSum, maxLevelSum;
             EquipmentTotals(selectedShip, out upgraded, out upgradeCount, out levelSum, out maxLevelSum);
-            GUI.Label(new Rect(right.x + 92f, right.y + 54f, right.width - 110f, 18f),
-                ShipUpgradeStatusText(selectedShip) + " · 已强化 " + upgraded + "/" + upgradeCount +
-                " 项 · 总等级 " + levelSum + "/" + maxLevelSum, _smallStyle);
+            float summaryW = Mathf.Clamp(right.width * 0.28f, 150f, 220f);
+            float titleW = Mathf.Max(120f, right.width - summaryW - 130f);
+            GUI.Label(new Rect(right.x + 92f, right.y + 12f, titleW, 28f),
+                EquipmentShipName(selectedShip), _detailTitleStyle);
+            string headerInfo = (string.IsNullOrEmpty(selectedShip.ShipClass)
+                    ? selectedShip.DefinitionId : selectedShip.ShipClass) +
+                " · " + RepairRoleText(selectedShip.AssignedRole) + " · " + SquadLabel(selectedShip.SquadIndex);
+            if (ShipHasHullStatus(selectedShip))
+            {
+                const float healthW = 90f;
+                float baseW = Mathf.Max(60f, titleW - healthW - 8f);
+                GUI.Label(new Rect(right.x + 92f, right.y + 42f, baseW, 18f), headerInfo, _smallStyle);
+                GUI.color = ShipHullColor(selectedShip);
+                GUI.Label(new Rect(right.x + 92f + baseW + 8f, right.y + 42f, healthW, 18f),
+                    ShipHullText(selectedShip), _healthStyle);
+                GUI.color = Color.white;
+            }
+            else
+            {
+                GUI.Label(new Rect(right.x + 92f, right.y + 42f, titleW, 18f),
+                    headerInfo + " · " + ShipUpgradeStatusText(selectedShip), _smallStyle);
+            }
 
-            float y = right.y + 84f;
+            float summaryX = right.x + right.width - summaryW - 20f;
+            GUI.Label(new Rect(summaryX, right.y + 14f, summaryW, 22f),
+                "强化总等级   " + levelSum + " / " + maxLevelSum, _rightStyle);
+            var headerBar = new Rect(summaryX, right.y + 44f, summaryW, 6f);
+            Fill(headerBar, new Color(0.03f, 0.045f, 0.075f, 1f));
+            float headerPct = maxLevelSum > 0 ? Mathf.Clamp01(levelSum / (float)maxLevelSum) : 0f;
+            if (headerPct > 0f)
+                Fill(new Rect(headerBar.x, headerBar.y, headerBar.width * headerPct, headerBar.height), _accentColor);
+            GUI.Label(new Rect(summaryX, right.y + 55f, summaryW, 16f),
+                "已强化 " + upgraded + " / " + upgradeCount + " 项", _rightSmallStyle);
+            Fill(new Rect(right.x + 18f, right.y + 82f, right.width - 36f, 1f),
+                new Color(0.16f, 0.25f, 0.36f, 0.8f));
+
+            float y = right.y + 90f;
             if (!string.IsNullOrEmpty(Controller.UpgradeMessage))
             {
-                GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 20f), Controller.UpgradeMessage, _warnStyle);
-                y += 24f;
+                var banner = new Rect(right.x + 18f, y, right.width - 36f, 26f);
+                Fill(banner, new Color(0.12f, 0.16f, 0.20f, 1f));
+                Fill(new Rect(banner.x, banner.y, 3f, banner.height), _warnColor);
+                GUI.Label(new Rect(banner.x + 10f, banner.y + 4f, banner.width - 20f, 18f),
+                    Controller.UpgradeMessage, _warnStyle);
+                y += 34f;
             }
-            GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 20f),
-                "逐舰独立改装，升级消耗合金与信用点；已击毁舰船保留在武器库但不可升级/出击/维修。", _smallStyle);
-            y += 26f;
+            GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 18f),
+                "逐舰独立改装，消耗合金与信用点；护航舰强化已并入技能树", _smallStyle);
+            y += 24f;
 
             if (selectedShip.Upgrades == null || selectedShip.Upgrades.Length == 0)
             {
-                GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 24f), "该舰没有可升级的改装项。", _bodyStyle);
+                GUI.Label(new Rect(right.x + 18f, y + 20f, right.width - 36f, 24f),
+                    "该舰没有可升级的改装项。", _bodyStyle);
                 return;
             }
 
-            var upgradeList = new Rect(right.x + 12f, y, right.width - 24f,
-                Mathf.Max(80f, right.y + right.height - y - 12f));
-            float upgradeW = upgradeList.width - 18f;
-            float upgradeContentH = Mathf.Max(upgradeList.height, selectedShip.Upgrades.Length * 98f + 8f);
-            _equipmentUpgradeScroll = GUI.BeginScrollView(upgradeList, _equipmentUpgradeScroll,
-                new Rect(0f, 0f, upgradeW, upgradeContentH));
-            float upgradeY = 0f;
+            // 分类筛选：全部 / 火力 / 防护 / 机动 / 指挥（以配置里的 category 为准）。
+            var categories = new List<string> { "全部" };
             foreach (var row in selectedShip.Upgrades)
             {
                 if (row == null) continue;
-                var card = new Rect(0f, upgradeY, upgradeW, 92f);
-                Fill(card, _panelAltColor);
-                bool can = row.CanUpgrade && !selectedShip.IsDestroyed && selectedShip.IsInFleet;
-                string effectKey = string.IsNullOrEmpty(row.Effect) ? row.DimensionId : row.Effect;
-                var icon = Controller.Icons.Resolve(row.IconId, UpgradeFallbackIcon(effectKey), BattleIconStyle.Solid);
-                DrawIcon(new Rect(card.x + 12f, card.y + 20f, 48f, 48f), icon,
-                    can || row.Level > 0 ? Color.white : new Color(0.5f, 0.54f, 0.6f, 0.85f));
-                GUI.Label(new Rect(card.x + 72f, card.y + 8f, card.width - 250f, 20f),
-                    row.Name + "   Lv " + row.Level + " / " + row.MaxLevel, _labelStyle);
-                GUI.Label(new Rect(card.x + 72f, card.y + 28f, card.width - 250f, 18f),
-                    row.Description ?? string.Empty, _smallStyle);
-                GUI.Label(new Rect(card.x + 72f, card.y + 46f, card.width - 250f, 18f),
-                    "效果：每级 " + UpgradeEffectLabel(row) + "（当前累计 " +
-                    UpgradeEffectLabel(row, row.Level * row.PercentPerLevel) + "）", _smallStyle);
-                string costText = row.NextCost != null
-                    ? "下一级：合金 " + row.NextCost.Alloy + " · 信用点 " + row.NextCost.Credits
-                    : "已达最高等级";
-                GUI.Label(new Rect(card.x + 72f, card.y + 64f, card.width - 250f, 18f), costText, _smallStyle);
+                string category = string.IsNullOrEmpty(row.Category) ? "其他" : row.Category;
+                if (!categories.Contains(category)) categories.Add(category);
+            }
+            if (!categories.Contains(_equipmentCategory)) _equipmentCategory = "全部";
+            float chipX = right.x + 18f;
+            foreach (var category in categories)
+            {
+                var chip = new Rect(chipX, y, 70f, 26f);
+                if (GUI.Button(chip, category,
+                        _equipmentCategory == category ? _chipSelectedStyle : _chipStyle))
+                    _equipmentCategory = category;
+                chipX += 78f;
+            }
+            y += 36f;
 
-                var button = new Rect(card.width - 186f, card.y + 29f, 174f, 34f);
-                if (can)
-                {
-                    if (GUI.Button(button, "升级", _primaryStyle))
-                        Controller.UpgradeEquipment(_selectedShip, row.DimensionId);
-                }
-                else
-                {
-                    Fill(button, new Color(0.14f, 0.15f, 0.18f, 1f));
-                    string reason = selectedShip.IsDestroyed ? "已击毁，无法升级" :
-                        !selectedShip.IsInFleet ? "不在舰队中" :
-                        string.IsNullOrEmpty(row.Reason) ? "不可升级" : row.Reason;
-                    GUI.Label(button, reason, _centerStyle);
-                }
-                upgradeY += 98f;
+            var visible = new List<UpgradeLevelView>();
+            foreach (var row in selectedShip.Upgrades)
+            {
+                if (row == null) continue;
+                string category = string.IsNullOrEmpty(row.Category) ? "其他" : row.Category;
+                if (_equipmentCategory == "全部" || _equipmentCategory == category) visible.Add(row);
+            }
+
+            var cardsArea = new Rect(right.x + 14f, y, right.width - 28f,
+                Mathf.Max(80f, right.y + right.height - y - 12f));
+            if (visible.Count == 0)
+            {
+                GUI.Label(new Rect(cardsArea.x + 8f, cardsArea.y + 10f, cardsArea.width - 16f, 24f),
+                    "该分类下没有改装项。", _bodyStyle);
+                return;
+            }
+            float listW = cardsArea.width - 18f;
+            bool twoCols = listW >= 720f;
+            int cols = twoCols ? 2 : 1;
+            const float cardGap = 12f;
+            const float cardH = 104f;
+            float cardW = (listW - cardGap * (cols - 1)) / cols;
+            int gridRows = (visible.Count + cols - 1) / cols;
+            float cardsContentH = Mathf.Max(cardsArea.height, gridRows * (cardH + cardGap) + cardGap);
+            _equipmentUpgradeScroll = GUI.BeginScrollView(cardsArea, _equipmentUpgradeScroll,
+                new Rect(0f, 0f, listW, cardsContentH));
+            for (int i = 0; i < visible.Count; i++)
+            {
+                int col = i % cols;
+                int gridRow = i / cols;
+                var card = new Rect(col * (cardW + cardGap), gridRow * (cardH + cardGap), cardW, cardH);
+                DrawUpgradeCard(card, visible[i], selectedShip, view);
             }
             GUI.EndScrollView();
+        }
+
+        /// <summary>升级卡片：左色条区分类别，显示等级点、当前/下一级效果、成本与升级按钮。</summary>
+        private void DrawUpgradeCard(Rect card, UpgradeLevelView row, ShipUpgradeView ship,
+            EquipmentUpgradeView view)
+        {
+            if (row == null || ship == null) return;
+            Color categoryColor = UpgradeCategoryColor(row.Category);
+            Fill(card, _panelAltColor);
+            Fill(new Rect(card.x, card.y, 3f, card.height), categoryColor);
+
+            string effectKey = string.IsNullOrEmpty(row.Effect) ? row.DimensionId : row.Effect;
+            bool usableShip = !ship.IsDestroyed && ship.IsInFleet;
+            bool affordable = row.NextCost != null && view != null &&
+                view.Credits >= row.NextCost.Credits && view.Alloy >= row.NextCost.Alloy;
+            bool can = row.CanUpgrade && usableShip && affordable;
+            var icon = Controller.Icons.Resolve(row.IconId, UpgradeFallbackIcon(effectKey), BattleIconStyle.Solid);
+            DrawIcon(new Rect(card.x + 14f, card.y + 16f, 42f, 42f), icon,
+                can || row.Level > 0 ? Color.white : new Color(0.5f, 0.54f, 0.6f, 0.85f));
+
+            GUI.Label(new Rect(card.x + 64f, card.y + 8f, Mathf.Max(60f, card.width - 160f), 20f),
+                row.Name ?? row.DimensionId, _cardTitleStyle);
+            GUI.Label(new Rect(card.x + card.width - 96f, card.y + 10f, 82f, 16f),
+                "Lv " + row.Level + " / " + row.MaxLevel, _rightSmallStyle);
+            for (int i = 0; i < row.MaxLevel; i++)
+            {
+                var pip = new Rect(card.x + card.width - 92f + i * 10f, card.y + 29f, 7f, 7f);
+                Fill(pip, i < row.Level ? categoryColor : new Color(0.16f, 0.21f, 0.29f, 1f));
+            }
+            GUI.Label(new Rect(card.x + 64f, card.y + 27f, Mathf.Max(60f, card.width - 80f), 16f),
+                row.Description ?? string.Empty, _smallStyle);
+
+            string current = row.Level > 0
+                ? "当前 " + UpgradeEffectLabel(row, row.Level * row.PercentPerLevel) : "当前 未强化";
+            string next = row.Level < row.MaxLevel
+                ? "下一级 " + UpgradeEffectLabel(row, row.PercentPerLevel) : "已满级";
+            GUI.Label(new Rect(card.x + 64f, card.y + 43f, Mathf.Max(60f, card.width - 78f), 20f),
+                current + "   →   " + next, _labelStyle);
+
+            string costText = row.NextCost != null
+                ? "合金 " + row.NextCost.Alloy + "  ·  信用点 " + row.NextCost.Credits
+                : "已达最高等级";
+            var costStyle = row.NextCost == null || affordable ? _smallStyle : _warnStyle;
+            GUI.Label(new Rect(card.x + 64f, card.y + 66f, Mathf.Max(60f, card.width - 160f), 18f),
+                costText, costStyle);
+
+            var button = new Rect(card.x + card.width - 100f, card.y + 64f, 86f, 30f);
+            if (can)
+            {
+                if (GUI.Button(button, "升级", _primaryStyle))
+                    Controller.UpgradeEquipment(ship.ShipId, row.DimensionId);
+            }
+            else
+            {
+                Fill(button, new Color(0.11f, 0.13f, 0.17f, 1f));
+                string reason = !usableShip
+                    ? (ship.IsDestroyed ? "已击毁" : "不在舰队")
+                    : row.Level >= row.MaxLevel ? "已满级"
+                    : !string.IsNullOrEmpty(row.Reason) ? row.Reason
+                    : !affordable ? "资源不足" : "不可升级";
+                GUI.Label(button, reason, _smallCenterStyle);
+            }
+        }
+
+        private Color UpgradeCategoryColor(string category)
+        {
+            switch (category)
+            {
+                case "火力": return new Color(1f, 0.55f, 0.30f, 1f);
+                case "防护": return new Color(0.36f, 0.86f, 0.62f, 1f);
+                case "机动": return new Color(0.52f, 0.62f, 1f, 1f);
+                case "指挥": return new Color(0.74f, 0.55f, 1f, 1f);
+                default: return _accentColor;
+            }
+        }
+
+        private static bool ShipHasHullStatus(ShipUpgradeView ship)
+            => ship != null && !ship.IsDestroyed && ship.IsInFleet;
+
+        private static string ShipHullText(ShipUpgradeView ship)
+            => "生命值 " + Mathf.RoundToInt(Mathf.Clamp01(ship.HullIntegrity01) * 100f) + "%";
+
+        private Color ShipHullColor(ShipUpgradeView ship)
+        {
+            float integrity = ship != null ? Mathf.Clamp01(ship.HullIntegrity01) : 0f;
+            if (ship == null || ship.IsDestroyed || integrity < 0.55f)
+                return new Color(1f, 0.42f, 0.36f, 1f);
+            if (integrity < 0.85f) return _warnColor;
+            return _goodColor;
         }
 
         private static string ShipUpgradeStatusText(ShipUpgradeView ship)
@@ -370,8 +574,7 @@ namespace StarPawn.Presentation
             if (ship == null) return "未知";
             if (ship.IsDestroyed) return "已击毁（保留，不可出击/升级/维修）";
             if (!ship.IsInFleet) return "不在编";
-            if (ship.HullIntegrity01 >= 0.999f) return "战备就绪";
-            return "受损 " + Mathf.RoundToInt(Mathf.Clamp01(ship.HullIntegrity01) * 100f) + "%";
+            return ShipHullText(ship);
         }
 
         private static string UpgradeEffectLabel(UpgradeLevelView row)
@@ -439,7 +642,7 @@ namespace StarPawn.Presentation
                  name.StartsWith("ship_", System.StringComparison.Ordinal));
             if (!string.IsNullOrWhiteSpace(name) && !internalId && name != ship.DefinitionId)
                 return name;
-            return RepairRoleText(ship.AssignedRole) + "（分队 " + (ship.SquadIndex + 1) + "）";
+            return RepairRoleText(ship.AssignedRole) + "（" + SquadLabel(ship.SquadIndex) + "）";
         }
 
         private static void EquipmentTotals(ShipUpgradeView ship, out int upgraded,
@@ -493,7 +696,7 @@ namespace StarPawn.Presentation
             }
             GUI.Label(new Rect(panel.x + 18f, panel.y + 38f, panel.width - 36f, 20f),
                 "技能点 " + tree.SkillPoints +
-                "    每场战斗结算固定 +1    点击左侧技能图标查看技能卡片并学习；所有增益对全舰队生效",
+                "    胜利 +3 · 失败 +1    点击左侧技能图标查看技能卡片并学习；增益按「全舰队 / 护航舰 / 主舰」作用",
                 _labelStyle);
 
             float treeTop = panel.y + 62f;
@@ -550,14 +753,14 @@ namespace StarPawn.Presentation
             const float padY = 26f;
             float sizeByW = treeW / Mathf.Max(1, columns * 2.2f);
             float sizeByH = canvasH / Mathf.Max(1f, rowCount * 1.75f);
-            float iconSize = Mathf.Clamp(Mathf.Min(sizeByW, sizeByH), 46f, 76f);
+            float iconSize = Mathf.Clamp(Mathf.Min(sizeByW, sizeByH), 40f, 76f);
             float maxColGap = columns > 1
                 ? (treeW - padX * 2f - columns * iconSize) / (columns - 1) : 0f;
             float colGap = Mathf.Clamp(Mathf.Min(230f, maxColGap), 44f, 230f);
             float totalW = columns * iconSize + (columns - 1) * colGap;
             float rowGap = rowCount > 1
                 ? (canvasH - padY * 2f - iconSize) / (rowCount - 1) : 0f;
-            rowGap = Mathf.Clamp(rowGap, 54f, 150f);
+            rowGap = Mathf.Clamp(rowGap, 18f, 150f);
             float totalH = iconSize + (rowCount - 1) * rowGap;
             float startX = treeRect.x + (treeRect.width - totalW) * 0.5f;
             float startY = treeRect.y + Mathf.Max(0f, (treeRect.height - totalH) * 0.5f);
@@ -628,6 +831,24 @@ namespace StarPawn.Presentation
                 DrawIcon(new Rect(tile.x + iconPad, tile.y + iconPad,
                     tile.width - iconPad * 2f, tile.height - iconPad * 2f), icon,
                     node.Unlocked ? Color.white : new Color(0.42f, 0.46f, 0.52f, 0.85f));
+                if (node.MaxLevel > 1)
+                {
+                    for (int pip = 0; pip < node.MaxLevel; pip++)
+                    {
+                        var pipRect = new Rect(tile.x + 6f + pip * 7f, tile.y + tile.height - 10f, 5f, 5f);
+                        Fill(pipRect, pip < node.Level ? branchColor
+                            : new Color(0.16f, 0.21f, 0.29f, 0.95f));
+                    }
+                }
+                if (node.Scope != SkillScope.Fleet)
+                {
+                    var badge = new Rect(tile.x + 4f, tile.y + 4f, 17f, 15f);
+                    Fill(badge, node.Scope == SkillScope.Escort
+                        ? new Color(0.95f, 0.80f, 0.32f, 1f)
+                        : new Color(0.74f, 0.56f, 1f, 1f));
+                    GUI.Label(new Rect(badge.x, badge.y - 1f, badge.width, badge.height),
+                        node.Scope == SkillScope.Escort ? "护" : "旗", _badgeStyle);
+                }
             }
 
             // 右侧技能卡片：点击图标后显示介绍与学习按钮。
@@ -660,7 +881,9 @@ namespace StarPawn.Presentation
                 return;
             }
 
-            bool selectedLearned = selectedNode.Level > 0;
+            bool selectedMaxed = selectedNode.Level >= selectedNode.MaxLevel;
+            string selectedScope = SkillScopeLabel(selectedNode.Scope);
+            string selectedRole = SkillTargetRoleLabel(selectedNode.TargetRole);
             Color selectedBranchColor = SkillBranchColor(selectedNode.Branch);
             Fill(cardRect, _panelAltColor);
             Fill(new Rect(cardRect.x, cardRect.y, 4f, cardRect.height), selectedBranchColor);
@@ -676,8 +899,10 @@ namespace StarPawn.Presentation
             GUI.Label(new Rect(cardRect.x + 86f, cardRect.y + 16f, cardRect.width - 170f, 24f),
                 selectedNode.Name ?? selectedNode.Id, _detailTitleStyle);
             GUI.Label(new Rect(cardRect.x + 86f, cardRect.y + 42f, cardRect.width - 170f, 18f),
-                (string.IsNullOrEmpty(selectedNode.Branch) ? "技能" : selectedNode.Branch) + "分支 · 第 " +
-                (selectedNode.Depth + 1) + " 层 · 一次性", _smallStyle);
+                (string.IsNullOrEmpty(selectedNode.Branch) ? "技能" : selectedNode.Branch) + "分支 · " +
+                selectedScope + (string.IsNullOrEmpty(selectedRole) ? "" : " · " + selectedRole) +
+                " · " + (selectedNode.MaxLevel > 1 ? selectedNode.MaxLevel + " 级" : "单次学习"),
+                _smallStyle);
             Fill(new Rect(cardRect.x + 20f, cardRect.y + 84f, cardRect.width - 40f, 1f),
                 new Color(0.2f, 0.3f, 0.4f, 0.7f));
             GUI.Label(new Rect(cardRect.x + 20f, cardRect.y + 98f, cardRect.width - 40f, 84f),
@@ -686,10 +911,11 @@ namespace StarPawn.Presentation
                 "效果：" + (string.IsNullOrEmpty(selectedNode.EffectText) ? "—" : selectedNode.EffectText), _labelStyle);
 
             float statusY = cardRect.y + 224f;
-            if (selectedLearned)
+            if (selectedMaxed)
             {
                 GUI.Label(new Rect(cardRect.x + 20f, statusY, cardRect.width - 40f, 20f),
-                    "状态：已学习（对所有舰船生效）", _labelStyle);
+                    "状态：已满级（Lv " + selectedNode.Level + "/" + selectedNode.MaxLevel +
+                    "）· 作用于" + selectedScope, _labelStyle);
             }
             else if (!selectedNode.Unlocked)
             {
@@ -701,7 +927,9 @@ namespace StarPawn.Presentation
             else
             {
                 GUI.Label(new Rect(cardRect.x + 20f, statusY, cardRect.width - 40f, 20f),
-                    "学习消耗 " + selectedNode.NextCost + " 技能点（当前 " + tree.SkillPoints + "）", _labelStyle);
+                    (selectedNode.Level > 0
+                        ? "当前 Lv " + selectedNode.Level + "/" + selectedNode.MaxLevel + " · " : "") +
+                    "下一级消耗 " + selectedNode.NextCost + " 技能点（当前 " + tree.SkillPoints + "）", _labelStyle);
             }
             if (!string.IsNullOrEmpty(Controller.SkillMessage))
                 GUI.Label(new Rect(cardRect.x + 20f, statusY + 58f, cardRect.width - 40f, 20f),
@@ -709,14 +937,16 @@ namespace StarPawn.Presentation
 
             var learnButton = new Rect(cardRect.x + 20f, cardRect.y + cardRect.height - 48f,
                 cardRect.width - 40f, 34f);
-            if (selectedLearned)
+            if (selectedMaxed)
             {
                 Fill(learnButton, new Color(0.10f, 0.17f, 0.15f, 1f));
-                GUI.Label(learnButton, "已学习", _centerStyle);
+                GUI.Label(learnButton, "已满级", _centerStyle);
             }
             else if (selectedNode.CanUpgrade)
             {
-                if (GUI.Button(learnButton, "学习（消耗 " + selectedNode.NextCost + " 技能点）", _primaryStyle))
+                if (GUI.Button(learnButton,
+                        (selectedNode.Level > 0 ? "升级" : "学习") +
+                        "（消耗 " + selectedNode.NextCost + " 技能点）", _primaryStyle))
                     Controller.UpgradeSkillNode(selectedNode.Id);
             }
             else
@@ -773,7 +1003,28 @@ namespace StarPawn.Presentation
                 case "火力": return new Color(1f, 0.55f, 0.30f, 1f);
                 case "防护": return new Color(0.36f, 0.86f, 0.62f, 1f);
                 case "机动": return new Color(0.52f, 0.62f, 1f, 1f);
+                case "护航": return new Color(0.95f, 0.80f, 0.32f, 1f);
                 default: return _accentColor;
+            }
+        }
+
+        private static string SkillScopeLabel(SkillScope scope)
+        {
+            switch (scope)
+            {
+                case SkillScope.Escort: return "护航舰";
+                case SkillScope.Flagship: return "主舰";
+                default: return "全舰队";
+            }
+        }
+
+        private static string SkillTargetRoleLabel(SkillTargetRole role)
+        {
+            switch (role)
+            {
+                case SkillTargetRole.Main: return "主炮";
+                case SkillTargetRole.Secondary: return "副炮";
+                default: return string.Empty;
             }
         }
 
@@ -787,6 +1038,113 @@ namespace StarPawn.Presentation
         }
 
         // ---- 战舰维修页 ----
+
+        /// <summary>舰队商店页：显示护航舰商品、价格、仓储容量与不可购买原因。</summary>
+        private void DrawShopPage(float w, float h)
+        {
+            var shop = Controller.Shop;
+            var panel = new Rect(20f, ContentTop, w - 40f, h - ContentTop - 20f);
+            Fill(panel, _panelColor);
+            Fill(new Rect(panel.x, panel.y, 3f, panel.height), _accentColor);
+            GUI.Label(new Rect(panel.x + 22f, panel.y + 14f, panel.width - 44f, 28f), "舰队商店", _detailTitleStyle);
+            GUI.Label(new Rect(panel.x + 22f, panel.y + 44f, panel.width - 44f, 18f),
+                "用信用点与合金补充护航舰；仓库容量不足时先在技能树学习「护航仓储」", _smallStyle);
+
+            if (shop == null)
+            {
+                GUI.Label(new Rect(panel.x + 22f, panel.y + 84f, panel.width - 44f, 24f),
+                    "商店服务未装载。", _bodyStyle);
+                return;
+            }
+
+            float storageW = Mathf.Clamp(panel.width * 0.28f, 210f, 320f);
+            var storageCard = new Rect(panel.x + panel.width - storageW - 22f, panel.y + 14f,
+                storageW, 64f);
+            Fill(storageCard, _panelAltColor);
+            Fill(new Rect(storageCard.x, storageCard.y, 3f, storageCard.height), _goodColor);
+            GUI.Label(new Rect(storageCard.x + 14f, storageCard.y + 8f, storageCard.width - 28f, 18f),
+                "护航仓储   " + shop.EscortStorageUsed + " / " + shop.EscortStorageCapacity, _labelStyle);
+            var storageBar = new Rect(storageCard.x + 14f, storageCard.y + 30f, storageCard.width - 28f, 4f);
+            Fill(storageBar, new Color(0.03f, 0.045f, 0.075f, 1f));
+            float storagePct = shop.EscortStorageCapacity > 0
+                ? Mathf.Clamp01(shop.EscortStorageUsed / (float)shop.EscortStorageCapacity) : 0f;
+            if (storagePct > 0f)
+                Fill(new Rect(storageBar.x, storageBar.y, storageBar.width * storagePct, storageBar.height),
+                    storagePct >= 1f ? _warnColor : _accentColor);
+            if (GUI.Button(new Rect(storageCard.x + 14f, storageCard.y + 38f, 110f, 20f),
+                    "扩容 → 技能升级", _chipSelectedStyle))
+                _tab = MainTab.SkillTree;
+
+            float y = panel.y + 88f;
+            if (!string.IsNullOrEmpty(Controller.ShopMessage))
+            {
+                var banner = new Rect(panel.x + 22f, y, panel.width - 44f, 26f);
+                Fill(banner, new Color(0.12f, 0.16f, 0.20f, 1f));
+                Fill(new Rect(banner.x, banner.y, 3f, banner.height), _warnColor);
+                GUI.Label(new Rect(banner.x + 10f, banner.y + 4f, banner.width - 20f, 18f),
+                    Controller.ShopMessage, _warnStyle);
+                y += 34f;
+            }
+            if (shop.Items == null || shop.Items.Length == 0)
+            {
+                GUI.Label(new Rect(panel.x + 22f, y + 8f, panel.width - 44f, 24f),
+                    "商店暂时没有商品。", _bodyStyle);
+                return;
+            }
+
+            var list = new Rect(panel.x + 14f, y, panel.width - 28f,
+                Mathf.Max(100f, panel.y + panel.height - y - 14f));
+            float listW = list.width - 18f;
+            int cols = listW >= 860f ? 2 : 1;
+            const float gap = 16f;
+            const float cardH = 204f;
+            float cardW = (listW - gap * (cols - 1)) / cols;
+            int rows = (shop.Items.Length + cols - 1) / cols;
+            float contentH = Mathf.Max(list.height, rows * (cardH + gap) + gap);
+            // 商店复用技能卡片的滚动状态字段之前先使用独立局部滚动，避免切页互相带动。
+            _shopScroll = GUI.BeginScrollView(list, _shopScroll, new Rect(0f, 0f, listW, contentH));
+            for (int i = 0; i < shop.Items.Length; i++)
+            {
+                var item = shop.Items[i];
+                if (item == null) continue;
+                int col = i % cols;
+                int row = i / cols;
+                var card = new Rect(col * (cardW + gap), row * (cardH + gap), cardW, cardH);
+                Fill(card, _panelAltColor);
+                Fill(new Rect(card.x, card.y, 3f, card.height),
+                    item.CanBuy ? _goodColor : new Color(0.34f, 0.40f, 0.48f, 1f));
+
+                Texture2D icon = !string.IsNullOrEmpty(item.DefinitionId)
+                    ? Controller.Icons.Ship(new ContentId(item.DefinitionId), false, BattleIconStyle.Solid)
+                    : Controller.Icons.Resolve(item.IconId, "ship.hull_fill_mask", BattleIconStyle.Solid);
+                DrawIcon(new Rect(card.x + 20f, card.y + 20f, 64f, 64f), icon,
+                    item.CanBuy ? Color.white : new Color(0.55f, 0.60f, 0.68f, 0.9f));
+                GUI.Label(new Rect(card.x + 102f, card.y + 16f, card.width - 122f, 26f),
+                    item.Name ?? item.Id, _detailTitleStyle);
+                GUI.Label(new Rect(card.x + 102f, card.y + 46f, card.width - 122f, 40f),
+                    item.Description ?? string.Empty, _bodyStyle);
+                GUI.Label(new Rect(card.x + 102f, card.y + 92f, card.width - 122f, 20f),
+                    "信用点 " + item.Credits + "   ·   合金 " + item.Alloy, _labelStyle);
+                GUI.Label(new Rect(card.x + 102f, card.y + 114f, card.width - 122f, 18f),
+                    "购买后写入护航舰仓库，可在战前编成中安排", _smallStyle);
+                if (!item.CanBuy && !string.IsNullOrEmpty(item.Reason))
+                    GUI.Label(new Rect(card.x + 102f, card.y + 136f, card.width - 122f, 18f),
+                        item.Reason, _warnStyle);
+
+                var button = new Rect(card.x + card.width - 136f, card.y + card.height - 44f, 116f, 32f);
+                if (item.CanBuy)
+                {
+                    if (GUI.Button(button, "购买", _primaryStyle))
+                        Controller.BuyShopItem(item.Id);
+                }
+                else
+                {
+                    Fill(button, new Color(0.11f, 0.13f, 0.17f, 1f));
+                    GUI.Label(button, "不可购买", _smallCenterStyle);
+                }
+            }
+            GUI.EndScrollView();
+        }
 
         private void DrawRepairPage(float w, float h)
         {
@@ -820,7 +1178,7 @@ namespace StarPawn.Presentation
                 var style = selected ? _cardSelectedStyle : ship.Readiness == ShipReadiness.Destroyed ? _cardLockedStyle : _cardStyle;
                 string repairClass = string.IsNullOrEmpty(ship.ShipClass) ? ship.DefinitionId : ship.ShipClass;
                 string text = (selected ? "▶ " : "   ") + ship.Name +
-                    "\n   " + repairClass + " · 分队 " + (ship.SquadIndex + 1) +
+                    "\n   " + repairClass + " · " + SquadLabel(ship.SquadIndex) +
                     " · " + RepairRoleText(ship.AssignedRole) +
                     " · HP " + Mathf.RoundToInt(ship.HullIntegrity01 * 100f) + "%" +
                     " · " + RepairStatusText(ship);
@@ -859,7 +1217,7 @@ namespace StarPawn.Presentation
                 ? selectedShip.DefinitionId : selectedShip.ShipClass;
             GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 20f),
                 selectedClass + " · " + RepairRoleText(selectedShip.AssignedRole) +
-                " · 分队 " + (selectedShip.SquadIndex + 1), _smallStyle);
+                " · " + SquadLabel(selectedShip.SquadIndex), _smallStyle);
             y += 22f;
             GUI.Label(new Rect(right.x + 18f, y, right.width - 36f, 20f),
                 "状态 " + RepairStatusText(selectedShip), _labelStyle);
@@ -916,6 +1274,8 @@ namespace StarPawn.Presentation
                 if (ship != null && ship.ShipId.Equals(id)) return ship;
             return null;
         }
+
+        private static string SquadLabel(int index) => index < 0 ? "公共储备" : "分队 " + (index + 1);
 
         private static string RepairRoleText(SquadRole role)
         {
@@ -1817,16 +2177,20 @@ namespace StarPawn.Presentation
                 if (map.Missions != null)
                     foreach (var marker in map.Missions)
                         if (marker.TargetSystemId == node.SystemId && marker.MarkerOffsetY < 0) { above = true; break; }
+                const float nameH = 26f;
+                const float subH = 18f;
                 float labelW = Mathf.Min(chart.width - 8, expanded ? 190f : current ? 150f : 116f);
                 float labelX = Mathf.Clamp(p.x - labelW * 0.5f, chart.x + 4f, chart.x + chart.width - labelW - 4f);
-                float labelY = above ? p.y - size * 1.4f - (expanded ? 38 : 22) : p.y + size * 1.4f + 4f;
-                Fill(new Rect(labelX + 14f, labelY, labelW - 28f, expanded ? 34 : 18), new Color(0.02f, 0.03f, 0.06f, 0.54f));
-                GUI.Label(new Rect(labelX, labelY - 1f, labelW, 18f), name, nameStyle);
+                float labelY = above ? p.y - size * 1.4f - (expanded ? nameH + subH + 4f : nameH + 4f)
+                    : p.y + size * 1.4f + 4f;
+                Fill(new Rect(labelX + 14f, labelY, labelW - 28f, expanded ? nameH + subH : nameH),
+                    new Color(0.02f, 0.03f, 0.06f, 0.54f));
+                GUI.Label(new Rect(labelX, labelY, labelW, nameH), name, nameStyle);
                 if (!expanded) continue;
                 string sub = (string.IsNullOrEmpty(node.Threat) ? "" : "威胁 " + node.Threat) +
                     (visited ? "" : " · 未探明") +
                     (node.LocalBodies != null && node.LocalBodies.Length > 0 ? " · " + node.LocalBodies.Length + " 天体" : "");
-                GUI.Label(new Rect(labelX, labelY + 14f, labelW, 16f), sub, _smallCenterStyle);
+                GUI.Label(new Rect(labelX, labelY + nameH, labelW, subH), sub, _smallCenterStyle);
             }
         }
 
@@ -1898,43 +2262,132 @@ namespace StarPawn.Presentation
                     if (n.SystemId == _hoverNodeId) { node = n; break; }
             if (mission == null && node == null) return;
 
-            float boxW = Mathf.Min(390f, chart.width - BriefWidth(chart.width + 32) - 36);
-            float boxH = mission != null ? 88f : node.PrimaryStar != null ? 126f : 104f;
-            var box = new Rect(chart.x + 12f, chart.y + chart.height - boxH - 10f, boxW, boxH);
-            Fill(box, new Color(0.018f, 0.03f, 0.058f, 0.92f));
+            bool hasNearStars = node != null && node.Lighting.Sources != null && node.Lighting.Sources.Count > 0;
+            bool showLockHint = mission != null && !mission.Available && !string.IsNullOrEmpty(mission.LockHint);
+            bool showRunCount = mission != null && mission.Available && mission.CompletionCount > 0;
+            int rows;
+            if (mission != null)
+                rows = 6 + (showLockHint || showRunCount ? 1 : 0);
+            else
+                rows = 6 + (hasNearStars ? 2 : 0);
+
+            // 单列窄表格：靠左居中显示，减少对星图的遮挡。
+            float boxW = Mathf.Clamp(chart.width - BriefWidth(chart.width + 32) - 36f, 220f, 260f);
+            const float pad = 12f;
+            const float rowH = 20f;
+            const float titleH = 22f;
+            const float descH = 34f;
+            float boxH = 10f + titleH + (mission == null ? 2f + descH + 4f : 4f) + rows * rowH + 8f;
+            float boxY = chart.y + Mathf.Max(0f, (chart.height - boxH) * 0.5f);
+            var box = new Rect(chart.x + 12f, boxY, boxW, boxH);
+            Fill(box, new Color(0.018f, 0.03f, 0.058f, 0.94f));
             Fill(new Rect(box.x, box.y, 3f, box.height), _accentColor);
+
+            float innerX = box.x + pad;
+            float innerW = box.width - pad * 2f;
+            float cursorY = box.y + 10f;
+            GUI.Label(new Rect(innerX, cursorY, innerW, titleH),
+                mission != null ? (mission.Title ?? mission.Key) : (node.Name ?? node.SystemId), _sectionStyle);
+            cursorY += titleH;
+            if (mission == null)
+            {
+                cursorY += 2f;
+                GUI.Label(new Rect(innerX, cursorY, innerW, descH), node.Description ?? "", _tooltipBodyStyle);
+                cursorY += descH + 4f;
+            }
+            else cursorY += 4f;
+
+            float tableTop = cursorY;
+            Fill(new Rect(box.x + 8f, tableTop, box.width - 16f, rows * rowH),
+                new Color(0.04f, 0.055f, 0.09f, 0.92f));
+            for (int r = 1; r < rows; r++)
+                Fill(new Rect(innerX, tableTop + r * rowH, innerW, 1f), _lineColor);
+
+            int row = 0;
             if (mission != null)
             {
-                GUI.Label(new Rect(box.x + 14f, box.y + 8f, box.width - 28f, 20f),
-                    mission.Title + "  [" + mission.Category + " / 难度 " + mission.Difficulty + "]", _nodeNameStyle);
-                GUI.Label(new Rect(box.x + 14f, box.y + 30f, box.width - 28f, 18f),
-                    (mission.Available ? "可接取" : "锁定") + " · 目标 " + NodeName(map, mission.TargetSystemId) +
-                    " · " + MissionStatusLine(mission), _smallStyle);
-                GUI.Label(new Rect(box.x + 14f, box.y + 50f, box.width - 28f, 34f),
-                    "目标：" + (mission.Objective ?? "-") + "    奖励：" + (mission.RewardHint ?? "-"), _bodyStyle);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "目标星系", NodeName(map, mission.TargetSystemId));
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "任务类别", mission.Category);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "难度", mission.Difficulty);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "状态", mission.Available ? "可接取" : "锁定",
+                    mission.Available ? _goodColor : _warnColor);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "任务目标", mission.Objective);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "任务奖励", mission.RewardHint);
+                if (showLockHint)
+                    DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                        "锁定原因", mission.LockHint, _warnColor);
+                else if (showRunCount)
+                    DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                        "执行记录", "已执行 " + mission.CompletionCount + " 次");
             }
             else
             {
-                GUI.Label(new Rect(box.x + 14f, box.y + 8f, box.width - 28f, 20f),
-                    node.Name + "  ·  " + node.Morphology + "  ·  " + node.Stars.Length + " 颗恒星  ·  威胁 " + (node.Threat ?? "-"), _nodeNameStyle);
-                GUI.Label(new Rect(box.x + 14f, box.y + 28f, box.width - 28f, 40f),
-                    node.Description ?? "", _bodyStyle);
-                string local = node.LocalBodies != null && node.LocalBodies.Length > 0
-                    ? "局部副本 " + node.LocalBodies.Length + " 天体 · " +
-                      (string.IsNullOrEmpty(node.BattlefieldId) ? "固定地图" : node.BattlefieldId)
-                    : "无局部副本快照";
-                GUI.Label(new Rect(box.x + 14f, box.y + 72f, box.width - 28f, 18f),
-                    "恒星类型 " + (node.StarClass ?? "-") + " · 光照 " + node.Starlight01.ToString("0.00") + " · " + local,
-                    _smallStyle);
-                if (node.Lighting.Sources.Count > 0)
+                int starCount = node.Stars != null ? node.Stars.Length : 0;
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "恒星数量", starCount + " 颗");
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "威胁", string.IsNullOrEmpty(node.Threat) ? "未知" : node.Threat,
+                    ThreatColor(node.Threat));
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "星系形态", string.IsNullOrEmpty(node.Morphology) ? "未知" : node.Morphology);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "恒星类型", string.IsNullOrEmpty(node.StarClass) ? "未知" : node.StarClass);
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "光照强度", node.Starlight01.ToString("0.00"));
+                int localCount = node.LocalBodies != null ? node.LocalBodies.Length : 0;
+                DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                    "局部天体", localCount > 0 ? localCount + " 天体" : "无");
+                if (hasNearStars)
                 {
                     string names = "";
                     foreach (var star in node.Lighting.Sources)
                         names += (names.Length == 0 ? "" : " / ") + star.Name;
-                    GUI.Label(new Rect(box.x + 14, box.y + 94, box.width - 28, 22),
-                        $"近星 {names}   ·   合计 {node.Lighting.IrradianceWm2:0} W/m²", _mapCaption);
+                    DrawTooltipRow(tableTop, rowH, row++, innerX, innerW, "近星", names);
+                    DrawTooltipRow(tableTop, rowH, row++, innerX, innerW,
+                        "辐照度", node.Lighting.IrradianceWm2.ToString("0") + " W/m²");
                 }
             }
+        }
+
+        private void DrawTooltipRow(float tableTop, float rowH, int row, float x, float width,
+            string label, string value, Color? tint = null)
+        {
+            DrawTooltipPair(new Rect(x, tableTop + row * rowH, width, rowH), label, value, tint);
+        }
+
+        private static Color ThreatColor(string threat)
+        {
+            if (string.IsNullOrEmpty(threat)) return new Color(0.72f, 0.78f, 0.86f, 1f);
+            if (threat.IndexOf("高", System.StringComparison.Ordinal) >= 0)
+                return new Color(1f, 0.40f, 0.36f, 1f);
+            if (threat.IndexOf("中", System.StringComparison.Ordinal) >= 0)
+                return new Color(0.96f, 0.76f, 0.32f, 1f);
+            if (threat.IndexOf("低", System.StringComparison.Ordinal) >= 0 ||
+                threat.IndexOf("安全", System.StringComparison.Ordinal) >= 0)
+                return new Color(0.38f, 0.85f, 0.56f, 1f);
+            return new Color(0.72f, 0.78f, 0.86f, 1f);
+        }
+
+        private void DrawTooltipPair(Rect cell, string label, string value, Color? tint = null)
+        {
+            const float labelW = 54f;
+            GUI.Label(new Rect(cell.x, cell.y, labelW, cell.height), label, _tableLabelStyle);
+            var valueRect = new Rect(cell.x + labelW, cell.y, Mathf.Max(0f, cell.width - labelW), cell.height);
+            string text = string.IsNullOrEmpty(value) ? "—" : value;
+            if (tint.HasValue)
+            {
+                Color previous = GUI.color;
+                GUI.color = tint.Value;
+                GUI.Label(valueRect, text, _tableTintStyle);
+                GUI.color = previous;
+            }
+            else GUI.Label(valueRect, text, _tableValueStyle);
         }
 
         private void DrawMapFooter(StarMapSnapshot map, Rect chart, MapView basis)
@@ -2189,13 +2642,22 @@ namespace StarPawn.Presentation
             _warnStyle = Clone(GUI.skin.label, 11, _warnColor, TextAnchor.MiddleLeft, false);
             _detailTitleStyle = Clone(GUI.skin.label, 18, bright, TextAnchor.UpperLeft, false);
 
-            _nodeNameStyle = Clone(GUI.skin.label, 11, bright, TextAnchor.UpperLeft, false);
             _nodeCurrentStyle = Clone(GUI.skin.label, 11, _accentColor, TextAnchor.UpperLeft, false);
             _nodeDimStyle = Clone(GUI.skin.label, 11, faint, TextAnchor.UpperLeft, false);
             _nodeNameCenterStyle = Clone(GUI.skin.label, 13, bright, TextAnchor.UpperCenter, false);
             _nodeCurrentCenterStyle = Clone(GUI.skin.label, 13, Ice, TextAnchor.UpperCenter, false);
             _nodeDimCenterStyle = Clone(GUI.skin.label, 13, muted, TextAnchor.UpperCenter, false);
             _smallCenterStyle = Clone(GUI.skin.label, 10, faint, TextAnchor.UpperCenter, false);
+            _tableLabelStyle = Clone(GUI.skin.label, 10, muted, TextAnchor.MiddleLeft, false);
+            _tableLabelStyle.clipping = TextClipping.Clip;
+            _tableValueStyle = Clone(GUI.skin.label, 11, bright, TextAnchor.MiddleLeft, false);
+            _tableValueStyle.clipping = TextClipping.Clip;
+            _tableTintStyle = Clone(GUI.skin.label, 11, Color.white, TextAnchor.MiddleLeft, false);
+            _tableTintStyle.clipping = TextClipping.Clip;
+            _tooltipBodyStyle = Clone(GUI.skin.label, 11, new Color(0.80f, 0.86f, 0.94f, 1f),
+                TextAnchor.UpperLeft, true);
+            _tooltipBodyStyle.clipping = TextClipping.Clip;
+            _healthStyle = Clone(GUI.skin.label, 10, Color.white, TextAnchor.UpperLeft, false);
 
             _cardStyle = Clone(GUI.skin.button, 12, bright, TextAnchor.MiddleLeft, false);
             _cardStyle.normal.background = _panelAlt;
@@ -2217,6 +2679,20 @@ namespace StarPawn.Presentation
             _primaryStyle.hover.background = Solid(new Color(0.14f, 0.45f, 0.28f, 1f));
             _primaryStyle.active.background = Solid(_goodColor);
             _primaryStyle.active.textColor = new Color(0.02f, 0.10f, 0.05f, 1f);
+
+            _chipStyle = Clone(GUI.skin.button, 11, muted, TextAnchor.MiddleCenter, false);
+            _chipStyle.normal.background = Solid(new Color(0.07f, 0.095f, 0.15f, 1f));
+            _chipStyle.hover.background = Solid(new Color(0.11f, 0.16f, 0.24f, 1f));
+
+            _chipSelectedStyle = Clone(GUI.skin.button, 11, bright, TextAnchor.MiddleCenter, false);
+            _chipSelectedStyle.normal.background = Solid(new Color(0.10f, 0.25f, 0.35f, 1f));
+            _chipSelectedStyle.hover.background = Solid(new Color(0.13f, 0.31f, 0.43f, 1f));
+            _chipSelectedStyle.active.background = _accent;
+
+            _cardTitleStyle = Clone(GUI.skin.label, 13, bright, TextAnchor.UpperLeft, false);
+            _goodStyle = Clone(GUI.skin.label, 11, _goodColor, TextAnchor.MiddleLeft, false);
+            _badgeStyle = Clone(GUI.skin.label, 10, new Color(0.03f, 0.06f, 0.10f, 1f),
+                TextAnchor.MiddleCenter, false);
         }
 
         private static GUIStyle Clone(GUIStyle source, int fontSize, Color textColor,
@@ -2369,15 +2845,24 @@ namespace StarPawn.Presentation
             worldW += extra;
             float cx = (minX + maxX + extra) * 0.5f;
             float cz = (minZ + maxZ) * 0.5f;
+            float scale = chart.width / worldW;
+            // 初始构图在左侧可视区内略向画面中心与垂直中线靠拢，给左侧悬停表格留出空间。
+            float visibleCenterX = chart.x + (chart.width - inset) * 0.5f;
+            float shiftX = (chart.x + chart.width * 0.5f - visibleCenterX) * 0.75f;
+            float shiftUp = Mathf.Max(0f, chart.y + chart.height * 0.5f - Screen.height * 0.5f);
+            float viewCenterX = cx - shiftX / scale;
+            float viewCenterZ = cz + shiftUp / scale;
+            float halfW = worldW * 0.5f;
+            float halfH = worldH * 0.5f;
             return new MapView
             {
                 Chart = chart,
                 UseWorld = useWorld,
-                MinX = cx - worldW * 0.5f,
-                MaxX = cx + worldW * 0.5f,
-                MinZ = cz - worldH * 0.5f,
-                MaxZ = cz + worldH * 0.5f,
-                Scale = chart.width / worldW
+                MinX = viewCenterX - halfW,
+                MaxX = viewCenterX + halfW,
+                MinZ = viewCenterZ - halfH,
+                MaxZ = viewCenterZ + halfH,
+                Scale = scale
             };
         }
 

@@ -49,7 +49,8 @@
         "damage": 10,
         "weaponKind": "Secondary",
         "platform": "KineticTurret",
-        "mountPort": "Bow"
+        "mountPort": "Bow",
+        "role": "main"
       },
       {
         "id": "port",
@@ -63,7 +64,8 @@
         "damage": 10,
         "weaponKind": "Secondary",
         "platform": "KineticTurret",
-        "mountPort": "Port"
+        "mountPort": "Port",
+        "role": "main"
       }
     ],
     "armor": {

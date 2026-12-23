@@ -65,7 +65,8 @@ namespace StarPawn.Presentation
             Texture2D sky = MakeStarTexture(2048, 1024);
             _cachedSky = sky;
 
-            Shader shader = Shader.Find("Skybox/Panoramic");
+            Shader shader = Resources.Load<Shader>("StarPawnSkybox");
+            if (shader == null) shader = Shader.Find("Skybox/Panoramic");
             if (shader != null)
             {
                 Material mat = new Material(shader);
@@ -75,7 +76,7 @@ namespace StarPawn.Presentation
             }
             else
             {
-                Debug.LogWarning("找不到 Skybox/Panoramic 着色器，星空退化为纯色背景");
+                Debug.LogWarning("找不到天空盒着色器，星空退化为纯色背景");
             }
 
             RenderSettings.fog = false;

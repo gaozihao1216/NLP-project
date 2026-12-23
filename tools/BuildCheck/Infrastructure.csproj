@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.infrastructure/Runtime/ContentRepository.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.infrastructure/Runtime/EquipmentUpgradeContent.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.infrastructure/Runtime/ShopContent.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.infrastructure/Runtime/StarMapContent.cs" />
   </ItemGroup>
   <ItemGroup>

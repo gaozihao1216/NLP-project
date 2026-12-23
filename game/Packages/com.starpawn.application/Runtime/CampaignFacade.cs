@@ -36,6 +36,8 @@ namespace StarPawn.Application
         public EntityId? TargetSystemId;
         /// <summary>可选覆盖任务 ID；为空时使用 PrepareStoryBattle 设置的任务。</summary>
         public string MissionId;
+        /// <summary>可选指定战斗关卡（scenario.*）；为空时使用剧情节点配置或旧默认战斗。</summary>
+        public string ScenarioId;
         public BattleMode Mode = BattleMode.DestroyAll;
         public EntityId ObjectiveTargetId;
         public BattleRoute Route;
@@ -52,8 +54,8 @@ namespace StarPawn.Application
         public float FixedStep = 1f / 30f;
         /// <summary>旧路径或未显式给装备的敌舰使用的默认装备表。</summary>
         public EquipmentSpec[] EnemyEquipment;
-        /// <summary>是否把旧的一击必杀测试开关应用到本次敌舰；临时默认开启，恢复正式数值时改为 false。</summary>
-        public bool UseTestOneHitKill = true;
+        /// <summary>是否把旧的一击必杀测试开关应用到本次敌舰；正式数值默认关闭。</summary>
+        public bool UseTestOneHitKill = false;
     }
 
     /// <summary>单艘敌舰的启动描述。留空字段沿用默认值：ship.a_patrol、自动编队位置与满血。</summary>
@@ -99,10 +101,14 @@ namespace StarPawn.Application
         public IStarMapDefinitionSource StarMaps;
         /// <summary>固定副本地图快照源。按星图节点/任务的 battlefieldId 解析局部战场布局。</summary>
         public IBattlefieldSource Battlefields;
+        /// <summary>战斗关卡模板源（content/battles）。为空时使用请求内联编成与默认地图。</summary>
+        public IBattleScenarioSource Scenarios;
         /// <summary>装备升级状态，战斗启动时读取等级并打包进 BattleStartSpec。</summary>
         public IEquipmentUpgradeService EquipmentUpgrades;
         /// <summary>技能树状态；为空时按无增益处理。</summary>
         public ISkillTreeService SkillTree;
+        /// <summary>商店状态；为空时商店不可用。</summary>
+        public IShopService Shop;
         /// <summary>资源采集小游戏的次数与产出状态。</summary>
         public ICollectionService Collection;
     }
@@ -115,8 +121,8 @@ namespace StarPawn.Application
         private readonly List<BattleSummary> _submittedBattles = new List<BattleSummary>();
         private EntityId _activeBattleId;
         private string _activeMissionId = "mission.first_contact";
-        /// <summary>测试期开关：true 时敌舰最大结构改为 1，方便一发击沉。恢复正常数值时改回 false。</summary>
-        public const bool EnemyOneHitKillForTesting = true;
+        /// <summary>测试期开关：true 时敌舰最大结构压到 1 点，方便一击必沉；正式数值使用 false。</summary>
+        public const bool EnemyOneHitKillForTesting = false;
         private const float EnemyOneHitTestHull = 1f;
         /// <summary>战舰维修定价：每修复 1 点舰体上限消耗 0.05 合金（向上取整，最低 1）。</summary>
         private const float RepairAlloyPerHullPoint = 0.05f;
@@ -134,6 +140,8 @@ namespace StarPawn.Application
         /// <summary>最近一次接取的星图任务目标与固定副本地图；进入战斗时沿用，保证局部地图与星图节点一致。</summary>
         private EntityId _activeStarMapSystemId;
         private string _activeBattlefieldId;
+        /// <summary>当前剧情战斗节点指定的战斗关卡；下一个 PrepareStoryBattle 会覆盖。</summary>
+        private string _activeScenarioId;
         private readonly EntityId _playerFlagshipId = new EntityId("ship.flag.001");
         /// <summary>战斗期舰队副本：击沉事件在这里产生换位计划，不污染持久舰队状态。</summary>
         private FleetModel _battleFleet;
@@ -178,6 +186,7 @@ namespace StarPawn.Application
             if (_s.Narrative == null) return CommandResult.Fail("NO_NARRATIVE", "剧情模块未装配");
             _activeStarMapSystemId = default(EntityId);
             _activeBattlefieldId = null;
+            _activeScenarioId = null;
             NarrativeUpdate update;
             return _s.Narrative.Evaluate(BuildFacts(), out update);
         }
@@ -193,6 +202,7 @@ namespace StarPawn.Application
             if (view == null || view.Battle == null || string.IsNullOrEmpty(view.Battle.MissionId))
                 return CommandResult.Fail("NO_STORY_BATTLE", "当前剧情节点不是战斗节点");
             _activeMissionId = view.Battle.MissionId;
+            _activeScenarioId = view.Battle.ScenarioId;
             return CommandResult.Ok();
         }
 
@@ -248,6 +258,7 @@ namespace StarPawn.Application
             AddCheckpoint(list, _s.Narrative);
             AddCheckpoint(list, _s.EquipmentUpgrades);
             AddCheckpoint(list, _s.SkillTree);
+            AddCheckpoint(list, _s.Shop);
             AddCheckpoint(list, _s.Collection);
             return list;
         }
@@ -312,15 +323,17 @@ namespace StarPawn.Application
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             var enemyShipIds = request.EnemyShipIds ?? new EntityId[0];
+            var scenario = ResolveScenario(request);
             var fleet = _s.Fleet.Read();
             var fleetModel = fleet.Fleet;
             _battleFleet = fleetModel == null ? null : fleetModel.Clone();
             _pendingReassignments.Clear();
             var currentSystem = _s.Navigation.Read().CurrentSystemId;
             EntityId targetSystem = request.TargetSystemId
-                ?? (!_activeStarMapSystemId.IsEmpty ? _activeStarMapSystemId : currentSystem);
+                ?? (!_activeStarMapSystemId.IsEmpty ? _activeStarMapSystemId :
+                    (scenario != null && !scenario.TargetSystemId.IsEmpty ? scenario.TargetSystemId : currentSystem));
             StarMapNodeDefinition targetNode = FindStarMapNode(targetSystem);
-            BattlefieldLayoutDefinition sceneLayout = ResolveBattlefieldLayout(request, targetSystem, targetNode);
+            BattlefieldLayoutDefinition sceneLayout = ResolveBattlefieldLayout(request, targetSystem, targetNode, scenario);
             var allies = new List<FleetEntry>();
             var escortCounts = new int[BattleRules.MaxSquads];
             var escortIndices = new int[BattleRules.MaxSquads];
@@ -332,6 +345,7 @@ namespace StarPawn.Application
             foreach (var member in fleet.Ships)
             {
                 if (member == null || !member.IsInFleet || !_s.Fleet.IsLaunchable(member.ShipId)) continue;
+                if (member.AssignedRole != FleetSquadRole.Flagship && member.SquadIndex == FleetRules.EscortReserve) continue;
                 if (member.SquadIndex < 0 || member.SquadIndex >= BattleRules.MaxSquads)
                     throw new InvalidOperationException("舰船分队编号越界：" + member.ShipId);
                 if (selectedIds != null && !selectedIds.Contains(member.ShipId)) continue;
@@ -403,6 +417,27 @@ namespace StarPawn.Application
                     escortCounts[denseSquad[member.SquadIndex]]++;
 
             var skillBonus = _s.SkillTree != null ? _s.SkillTree.ReadBonuses() : new SkillTreeBonus();
+            bool convoySpawn = scenario != null && scenario.Objective != null &&
+                scenario.Objective.Route != null && scenario.Objective.Route.Waypoints != null &&
+                scenario.Objective.Route.Waypoints.Length >= 2;
+            Vec3 convoyStart = default(Vec3);
+            Vec3 convoyDir = Vec3.Forward, convoyRight = new Vec3(1f, 0f, 0f), convoyUp = Vec3.Up;
+            float convoyYaw = 0f, convoyPitch = 0f;
+            if (convoySpawn)
+            {
+                var route = scenario.Objective.Route;
+                convoyStart = route.Waypoints[0];
+                Vec3 delta = route.Waypoints[1] - convoyStart;
+                convoyDir = delta.SqrLength > 1e-8f ? delta.Normalized : Vec3.Forward;
+                Vec3 right = Vec3.Cross(Vec3.Up, convoyDir);
+                if (right.SqrLength < 1e-8f) right = new Vec3(1f, 0f, 0f);
+                convoyRight = right.Normalized;
+                Vec3 up = Vec3.Cross(convoyDir, convoyRight);
+                convoyUp = up.SqrLength > 1e-8f ? up.Normalized : Vec3.Up;
+                convoyYaw = (float)Math.Atan2(convoyDir.X, convoyDir.Z) * 57.29578f;
+                convoyPitch = -(float)Math.Asin(Math.Max(-1f, Math.Min(1f, convoyDir.Y))) * 57.29578f;
+            }
+            int playerSquadCount = flagshipSquads.Count;
             foreach (var ship in chosen)
             {
                 int squadIndex = denseSquad[ship.SquadIndex];
@@ -410,6 +445,12 @@ namespace StarPawn.Application
                 float forward = (squadIndex / 2) * 150f - 75f;
                 float vertical = 0f;
                 bool isEscort = ship.AssignedRole != FleetSquadRole.Flagship;
+                if (convoySpawn)
+                {
+                    // 护航编队在运输舰起点后方展开，不挤占固定航线。
+                    lateral = playerSquadCount <= 1 ? 0f : (squadIndex - (playerSquadCount - 1) * 0.5f) * 28f;
+                    forward = -28f - squadIndex * 10f;
+                }
                 if (isEscort)
                 {
                     FleetSlotOffset offset;
@@ -427,24 +468,48 @@ namespace StarPawn.Application
                         vertical = (float)Math.Sin(angle) * 5f;
                     }
                 }
+                SpawnPoint spawn;
+                if (convoySpawn)
+                {
+                    Vec3 pos = convoyStart + convoyRight * lateral + convoyUp * vertical + convoyDir * forward;
+                    spawn = new SpawnPoint(pos.X, pos.Y, pos.Z, convoyYaw, convoyPitch, 0f);
+                }
+                else
+                {
+                    spawn = new SpawnPoint(lateral, vertical, forward, 0f, 0f, 0f);
+                }
                 var upgradeRows = ReadUpgradeLevels(ship);
                 float cooldownMultiplier;
-                var upgradedStats = ApplyAllyUpgrades(ResolveStats(ship), upgradeRows, skillBonus, out cooldownMultiplier);
+                var upgradedStats = ApplyAllyUpgrades(ResolveStats(ship), upgradeRows, skillBonus,
+                    isEscort, out cooldownMultiplier);
                 allies.Add(new FleetEntry
                 {
                     ShipId = ship.ShipId, DefinitionId = ship.DefinitionId,
                     Role = ToCombatRole(ship.AssignedRole),
                     SquadIndex = squadIndex,
-                    Spawn = new SpawnPoint(lateral, vertical, forward, 0f, 0f, 0f),
-                    AutoFire = isEscort && (fleetModel == null || fleetModel.ShouldEscortAutoFire(ship.ShipId)),
+                    Spawn = spawn,
+                    // 护航舰自动开火是舰队级开关：所有分队的护航舰统一读取，不能只认 0 号分队的护航编组。
+                    AutoFire = isEscort && (fleetModel == null || fleetModel.EscortAutoFireEnabled ||
+                        fleetModel.ShouldEscortAutoFire(ship.ShipId)),
                     Stats = upgradedStats,
                     Equipment = ReadAllyEquipment(upgradeRows),
                     SkillCooldownMultiplier = cooldownMultiplier,
                     InheritedHull01 = ship.HullIntegrity01
                 });
             }
+            if (scenario != null)
+            {
+                foreach (var fixedAlly in scenario.Allies ?? new FleetEntry[0])
+                    if (fixedAlly != null && (fixedAlly.IsTransport || fixedAlly.FollowRoute))
+                        allies.Add(CloneFleetEntry(fixedAlly));
+            }
             var enemies = new List<FleetEntry>();
-            if (request.Enemies != null && request.Enemies.Length > 0)
+            if (scenario != null)
+            {
+                foreach (var enemy in scenario.Enemies ?? new FleetEntry[0])
+                    if (enemy != null) enemies.Add(CloneFleetEntry(enemy));
+            }
+            else if (request.Enemies != null && request.Enemies.Length > 0)
             {
                 for (int j = 0; j < request.Enemies.Length; j++)
                 {
@@ -482,7 +547,7 @@ namespace StarPawn.Application
                     enemies.Add(new FleetEntry
                     {
                         ShipId = enemyShipIds[j], DefinitionId = new ContentId("ship.a_patrol"),
-                        Role = CombatSquadRole.Escort,
+                        Role = CombatSquadRole.Flagship,
                         SquadIndex = j % BattleRules.MaxSquads,
                         Spawn = new SpawnPoint(-150f + j * 150f, 0f, 650f, 180f, 0f, 0f),
                         Stats = stats,
@@ -493,37 +558,66 @@ namespace StarPawn.Application
             }
 
             BattleMode mode = request.Mode == BattleMode.Unspecified ? BattleMode.DestroyAll : request.Mode;
-            var objective = new BattleObjective
+            BattleObjective objective;
+            if (scenario != null && scenario.Objective != null)
             {
-                Kind = BattleContractRules.ModeToKind(mode),
-                Mode = mode,
-                TargetId = request.ObjectiveTargetId,
-                TimeLimitSeconds = request.TimeLimitSeconds,
-                Route = CloneRoute(request.Route)
-            };
+                objective = CloneObjective(scenario.Objective);
+                mode = BattleContractRules.ResolveMode(objective);
+            }
+            else
+            {
+                objective = new BattleObjective
+                {
+                    Kind = BattleContractRules.ModeToKind(mode),
+                    Mode = mode,
+                    TargetId = request.ObjectiveTargetId,
+                    TimeLimitSeconds = request.TimeLimitSeconds,
+                    Route = CloneRoute(request.Route)
+                };
+            }
+            int maxAllyShips = request.MaxAllyShips > 0
+                ? request.MaxAllyShips : (scenario != null ? scenario.MaxAllyShips : 0);
+            int maxAllyFlagships = request.MaxAllyFlagships > 0
+                ? request.MaxAllyFlagships : (scenario != null ? scenario.MaxAllyFlagships : 0);
+            string missionId = !string.IsNullOrEmpty(request.MissionId) ? request.MissionId
+                : (!string.IsNullOrEmpty(scenario?.MissionId) ? scenario.MissionId : _activeMissionId);
             var spec = new BattleStartSpec
             {
                 BattleId = new EntityId("battle." + Guid.NewGuid().ToString("N").Substring(0, 8)),
-                MissionId = string.IsNullOrEmpty(request.MissionId) ? _activeMissionId : request.MissionId,
+                ScenarioId = scenario != null ? scenario.ScenarioId : request.ScenarioId,
+                Title = scenario != null ? scenario.Title : null,
+                MissionId = missionId,
+                ScanAtStart = scenario != null && scenario.ScanAtStart,
                 OriginSystemId = currentSystem,
                 TargetSystemId = targetSystem,
-                Starlight01 = targetNode != null ? targetNode.Starlight01 : BattleRules.DefaultStarlight01,
+                Starlight01 = targetNode != null ? targetNode.Starlight01
+                    : (scenario != null ? scenario.Starlight01 : BattleRules.DefaultStarlight01),
                 Allies = allies.ToArray(), Enemies = enemies.ToArray(),
-                BattlefieldLayout = sceneLayout != null ? sceneLayout.Id : request.BattlefieldLayout,
-                BattlefieldCenterKm = sceneLayout != null ? sceneLayout.CenterKm : request.BattlefieldCenterKm,
-                BattlefieldRadiusKm = sceneLayout != null ? sceneLayout.RadiusKm : request.BattlefieldRadiusKm,
+                BattlefieldLayout = sceneLayout != null ? sceneLayout.Id
+                    : (scenario != null ? scenario.BattlefieldLayout : request.BattlefieldLayout),
+                BattlefieldCenterKm = sceneLayout != null ? sceneLayout.CenterKm
+                    : (scenario != null ? scenario.BattlefieldCenterKm : request.BattlefieldCenterKm),
+                BattlefieldRadiusKm = sceneLayout != null ? sceneLayout.RadiusKm
+                    : (scenario != null ? scenario.BattlefieldRadiusKm : request.BattlefieldRadiusKm),
                 AsteroidCount = sceneLayout != null
                     ? (sceneLayout.Obstacles != null ? sceneLayout.Obstacles.Length : 0)
-                    : request.AsteroidCount,
-                Obstacles = sceneLayout != null ? CloneObstacles(sceneLayout.Obstacles) : null,
-                Waypoints = sceneLayout != null ? CloneWaypoints(sceneLayout.Waypoints) : null,
+                    : (scenario != null
+                        ? (scenario.Obstacles != null ? scenario.Obstacles.Length : 0)
+                        : request.AsteroidCount),
+                Obstacles = sceneLayout != null ? CloneObstacles(sceneLayout.Obstacles)
+                    : (scenario != null ? CloneObstacles(scenario.Obstacles) : null),
+                Waypoints = sceneLayout != null ? CloneWaypoints(sceneLayout.Waypoints)
+                    : (scenario != null ? CloneWaypoints(scenario.Waypoints) : null),
                 SkillUnits = _s.SkillUnits != null ? _s.SkillUnits.All : null,
                 Countermeasures = _s.Countermeasures != null ? _s.Countermeasures.All : null,
+                EnemyReinforcement = CloneReinforcement(scenario != null ? scenario.EnemyReinforcement : null),
                 Objective = objective,
-                Difficulty = CloneDifficulty(request.Difficulty),
-                MaxAllyShips = request.MaxAllyShips,
-                MaxAllyFlagships = request.MaxAllyFlagships,
-                RandomSeed = request.RandomSeed, FixedStep = request.FixedStep
+                Difficulty = scenario != null ? CloneDifficulty(scenario.Difficulty)
+                    : CloneDifficulty(request.Difficulty),
+                MaxAllyShips = maxAllyShips,
+                MaxAllyFlagships = maxAllyFlagships,
+                RandomSeed = scenario != null ? scenario.RandomSeed : request.RandomSeed,
+                FixedStep = scenario != null && scenario.FixedStep > 0f ? scenario.FixedStep : request.FixedStep
             };
             spec.BindStarField(targetNode?.PrimaryStar, StellarDistribution.ForBattle(_s.StarMaps?.Get(), targetSystem.ToString()));
             var check = BattleRules.ValidateSpec(spec);
@@ -547,12 +641,14 @@ namespace StarPawn.Application
         /// 全部字段都在战斗层真实消费：血量、速度、炮伤、装填、射程、精度、装甲/护盾减伤与技能冷却。
         /// </summary>
         private static ResolvedShipStats ApplyAllyUpgrades(ResolvedShipStats stats,
-            UpgradeLevelView[] rows, SkillTreeBonus bonus, out float skillCooldownMultiplier)
+            UpgradeLevelView[] rows, SkillTreeBonus bonus, bool isEscort,
+            out float skillCooldownMultiplier)
         {
             skillCooldownMultiplier = 1f;
             if (stats == null) return stats;
             if (rows == null) rows = new UpgradeLevelView[0];
             if (bonus == null) bonus = new SkillTreeBonus();
+            var roleBonus = bonus.ForRole(isEscort ? FleetSquadRole.Escort : FleetSquadRole.Flagship);
 
             float hullFactor = 1f, damageFactor = 1f, reloadFactor = 1f, rangeFactor = 1f, speedFactor = 1f;
             float accuracyAdd = 0f, armorAdd = 0f, shieldAdd = 0f, cooldownFactor = 1f;
@@ -576,15 +672,15 @@ namespace StarPawn.Application
                 }
             }
 
-            hullFactor *= bonus.HullMultiplier;
-            damageFactor *= bonus.DamageMultiplier;
-            reloadFactor *= bonus.ReloadMultiplier;
-            rangeFactor *= bonus.RangeMultiplier;
-            speedFactor *= bonus.SpeedMultiplier;
-            cooldownFactor *= bonus.CooldownMultiplier;
-            accuracyAdd += bonus.AccuracyAdd;
-            armorAdd += bonus.ArmorAdd;
-            shieldAdd += bonus.ShieldAdd;
+            hullFactor *= roleBonus.HullMultiplier;
+            damageFactor *= roleBonus.DamageMultiplier;
+            reloadFactor *= roleBonus.ReloadMultiplier;
+            rangeFactor *= roleBonus.RangeMultiplier;
+            speedFactor *= roleBonus.SpeedMultiplier;
+            cooldownFactor *= roleBonus.CooldownMultiplier;
+            accuracyAdd += roleBonus.AccuracyAdd;
+            armorAdd += roleBonus.ArmorAdd;
+            shieldAdd += roleBonus.ShieldAdd;
             skillCooldownMultiplier = Math.Max(0.25f, cooldownFactor);
 
             bool changed = Math.Abs(hullFactor - 1f) > 1e-6f ||
@@ -604,15 +700,17 @@ namespace StarPawn.Application
             {
                 var t = turrets[i];
                 if (t == null) { scaledTurrets[i] = null; continue; }
+                float roleDamageFactor = t.Role == TurretRole.Secondary
+                    ? roleBonus.SecondaryDamageMultiplier : roleBonus.MainDamageMultiplier;
                 scaledTurrets[i] = new TurretProfile(
                     t.Id, t.MountRightKm, t.MountUpKm, t.MountForwardKm,
                     t.YawCenterDeg, t.YawHalfArcDeg, t.PitchMinDeg, t.PitchMaxDeg,
                     Math.Max(0.1f, t.ReloadSeconds * reloadFactor),
-                    t.Damage * damageFactor,
+                    t.Damage * damageFactor * roleDamageFactor,
                     t.ShellVelocityKps,
                     t.MaxRangeKm * rangeFactor,
                     t.Channel, t.Kind, t.ChargeSeconds, t.Platform, t.MountPort,
-                    t.GuidedFlightKm, t.HomingRangeKm, t.HeatMarkStrength01);
+                    t.GuidedFlightKm, t.HomingRangeKm, t.HeatMarkStrength01, t.Role);
             }
 
             float armorBeam = Math.Min(0.95f, stats.Armor.BeamDr + armorAdd);
@@ -733,10 +831,12 @@ namespace StarPawn.Application
 
         /// <summary>按「请求覆盖 → 当前星图任务的局部副本地图 → 目标星系节点上的固定地图」解析布局。</summary>
         private BattlefieldLayoutDefinition ResolveBattlefieldLayout(BattleLaunchRequest request,
-            EntityId targetSystem, StarMapNodeDefinition targetNode)
+            EntityId targetSystem, StarMapNodeDefinition targetNode, BattleStartSpec scenario = null)
         {
             if (_s.Battlefields == null) return null;
             string battlefieldId = request != null ? request.BattlefieldId : null;
+            if (string.IsNullOrEmpty(battlefieldId) && scenario != null)
+                battlefieldId = scenario.BattlefieldLayout;
             if (string.IsNullOrEmpty(battlefieldId) && !_activeStarMapSystemId.IsEmpty &&
                 _activeStarMapSystemId == targetSystem && !string.IsNullOrEmpty(_activeBattlefieldId))
                 battlefieldId = _activeBattlefieldId;
@@ -745,6 +845,83 @@ namespace StarPawn.Application
             BattlefieldLayoutDefinition layout;
             return !string.IsNullOrEmpty(battlefieldId) && _s.Battlefields.TryGet(battlefieldId, out layout)
                 ? layout : null;
+        }
+
+        /// <summary>从请求或当前剧情战斗节点解析关卡模板；未配置关卡时返回 null 走旧路径。</summary>
+        private BattleStartSpec ResolveScenario(BattleLaunchRequest request)
+        {
+            string scenarioId = request != null && !string.IsNullOrEmpty(request.ScenarioId)
+                ? request.ScenarioId : _activeScenarioId;
+            if (string.IsNullOrEmpty(scenarioId)) return null;
+            if (_s.Scenarios == null)
+                throw new InvalidOperationException("战斗关卡源未装配，无法加载关卡: " + scenarioId);
+            BattleStartSpec scenario;
+            if (!_s.Scenarios.TryGet(scenarioId, out scenario))
+                throw new InvalidOperationException("没有战斗关卡配置: " + scenarioId);
+            return scenario;
+        }
+
+        private static BattleObjective CloneObjective(BattleObjective source)
+        {
+            if (source == null) return null;
+            return new BattleObjective
+            {
+                Kind = source.Kind,
+                Mode = source.Mode,
+                TargetId = source.TargetId,
+                TimeLimitSeconds = source.TimeLimitSeconds,
+                Route = CloneRouteForObjective(source.Route)
+            };
+        }
+
+        private static BattleRoute CloneRouteForObjective(BattleRoute route)
+        {
+            if (route == null) return null;
+            return new BattleRoute
+            {
+                RouteId = route.RouteId,
+                Waypoints = route.Waypoints == null ? new Vec3[0] : (Vec3[])route.Waypoints.Clone(),
+                ArrivalRadiusKm = route.ArrivalRadiusKm
+            };
+        }
+
+        private static EnemyReinforcementRule CloneReinforcement(EnemyReinforcementRule source)
+        {
+            if (source == null) return null;
+            var templates = new FleetEntry[source.Templates == null ? 0 : source.Templates.Length];
+            for (int i = 0; i < templates.Length; i++)
+                templates[i] = CloneFleetEntry(source.Templates[i]);
+            return new EnemyReinforcementRule
+            {
+                Enabled = source.Enabled,
+                TargetAliveEnemies = source.TargetAliveEnemies,
+                MinDelaySeconds = source.MinDelaySeconds,
+                MaxDelaySeconds = source.MaxDelaySeconds,
+                MinSpawnDistanceKm = source.MinSpawnDistanceKm,
+                MaxSpawnDistanceKm = source.MaxSpawnDistanceKm,
+                MaxSpawns = source.MaxSpawns,
+                Templates = templates
+            };
+        }
+
+        private static FleetEntry CloneFleetEntry(FleetEntry source)
+        {
+            if (source == null) return null;
+            return new FleetEntry
+            {
+                ShipId = source.ShipId,
+                DefinitionId = source.DefinitionId,
+                Role = source.Role,
+                SquadIndex = source.SquadIndex,
+                Spawn = source.Spawn,
+                AutoFire = source.AutoFire,
+                IsTransport = source.IsTransport,
+                FollowRoute = source.FollowRoute,
+                Stats = source.Stats,
+                Equipment = CloneEquipment(source.Equipment),
+                SkillCooldownMultiplier = source.SkillCooldownMultiplier,
+                InheritedHull01 = source.InheritedHull01
+            };
         }
 
         private static BattlefieldObstacle[] CloneObstacles(BattlefieldObstacle[] source)
@@ -948,8 +1125,9 @@ namespace StarPawn.Application
 
                 step = _s.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Credits, Amount = creditDelta }, "战斗奖励");
                 if (!step.Success) return step;
-                // 每场战斗结算固定获得 1 点技能点（胜负均可），失败时随 Atomic 一并回滚。
-                step = _s.Economy.Grant(new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = 1 }, "战斗奖励");
+                // 技能点节奏：胜利 3 点、失败 1 点；失败时随 Atomic 一并回滚。
+                step = _s.Economy.Grant(new ResourceAmount
+                { Kind = ResourceKind.SkillPoints, Amount = result.Victory ? 3 : 1 }, "战斗奖励");
                 if (!step.Success) return step;
                 step = _s.Progression.AwardMerit(meritDelta, result.Victory ? "战斗胜利" : "战斗参与");
                 if (!step.Success) return step;
@@ -1227,6 +1405,7 @@ namespace StarPawn.Application
             {
                 _activeStarMapSystemId = new EntityId(mission.TargetSystemId);
                 _activeBattlefieldId = mission.BattlefieldId;
+                _activeScenarioId = null;
                 if (string.IsNullOrEmpty(_activeBattlefieldId))
                 {
                     var node = FindStarMapNode(_activeStarMapSystemId);
@@ -1249,8 +1428,114 @@ namespace StarPawn.Application
             var eco = _s.Economy != null ? _s.Economy.Read() : null;
             var view = _s.EquipmentUpgrades.Read(ReadFleet(), BalanceOf(eco, ResourceKind.Credits),
                 BalanceOf(eco, ResourceKind.Alloy));
-            if (view != null) view.SkillPoints = BalanceOf(eco, ResourceKind.SkillPoints);
+            if (view != null)
+            {
+                view.SkillPoints = BalanceOf(eco, ResourceKind.SkillPoints);
+                view.EscortStorageUsed = CountStoredEscorts(ReadFleet());
+                view.EscortStorageCapacity = ReadEscortStorageCapacity();
+            }
             return view;
+        }
+
+        /// <summary>仓库中占用的护航舰数量：不含主舰，已击毁的残骸不占仓储名额。</summary>
+        private static int CountStoredEscorts(FleetSnapshot fleet)
+        {
+            if (fleet == null || fleet.Ships == null) return 0;
+            int count = 0;
+            foreach (var ship in fleet.Ships)
+                if (ship != null && ship.AssignedRole == FleetSquadRole.Escort &&
+                    ship.Readiness != ShipReadiness.Destroyed) count++;
+            return count;
+        }
+
+        /// <summary>护航舰仓储上限 = 基础值 + 技能树「护航仓储」增量。</summary>
+        private int ReadEscortStorageCapacity()
+        {
+            var bonus = _s.SkillTree != null ? _s.SkillTree.ReadBonuses() : new SkillTreeBonus();
+            return FleetRules.BaseEscortStorageCapacity + bonus.EscortStorageCapacityDelta;
+        }
+
+        /// <summary>商店只读视图：余额、仓储占用与商品可买状态。</summary>
+        public ShopView ReadShop()
+        {
+            if (_s.Shop == null) return null;
+            var eco = _s.Economy != null ? _s.Economy.Read() : null;
+            return _s.Shop.Read(BalanceOf(eco, ResourceKind.Credits), BalanceOf(eco, ResourceKind.Alloy),
+                CountStoredEscorts(_s.Fleet != null ? _s.Fleet.Read() : null), ReadEscortStorageCapacity());
+        }
+
+        /// <summary>
+        /// 购买商品：校验仓储容量与余额 → 扣信用点与合金 → 记账 → 写入仓库，全程一个事务。
+        /// 任一环节失败都会回滚已扣资源与仓储计数。
+        /// </summary>
+        public CommandResult BuyShopItem(string itemId)
+        {
+            if (_s.Shop == null) return CommandResult.Fail("NO_SHOP", "商店服务未装载");
+            if (_s.Economy == null) return CommandResult.Fail("NO_ECONOMY", "经济服务未装载");
+            if (_s.Fleet == null) return CommandResult.Fail("NO_FLEET", "舰队服务未装载");
+
+            var fleet = _s.Fleet.Read();
+            var eco = _s.Economy.Read();
+            int credits = BalanceOf(eco, ResourceKind.Credits);
+            int alloy = BalanceOf(eco, ResourceKind.Alloy);
+            int used = CountStoredEscorts(fleet);
+            int capacity = ReadEscortStorageCapacity();
+
+            ShopItemDefinition item;
+            string reason;
+            var check = _s.Shop.CanBuy(itemId, credits, alloy, used, capacity, out item, out reason);
+            if (!check.Success) return check;
+            if (item.Kind != ShopItemKind.EscortShip)
+                return CommandResult.Fail("SHOP_ITEM_UNSUPPORTED", "当前不支持该商品类型");
+
+            EntityId shipId = NextShopShipId(fleet);
+            return Atomic(() =>
+            {
+                CommandResult step;
+                if (item.Credits > 0)
+                {
+                    step = _s.Economy.Pay(new ResourceAmount
+                    { Kind = ResourceKind.Credits, Amount = item.Credits }, "商店购买");
+                    if (!step.Success) return step;
+                }
+                if (item.Alloy > 0)
+                {
+                    step = _s.Economy.Pay(new ResourceAmount
+                    { Kind = ResourceKind.Alloy, Amount = item.Alloy }, "商店购买");
+                    if (!step.Success) return step;
+                }
+                ShopItemDefinition bought;
+                step = _s.Shop.ApplyPurchase(itemId, out bought);
+                if (!step.Success) return step;
+                return _s.Fleet.AddShip(new OwnedShipState
+                {
+                    ShipId = shipId,
+                    DefinitionId = new ContentId(item.DefinitionId),
+                    Name = item.Name,
+                    HullIntegrity01 = 1f,
+                    IsInFleet = true,
+                    AssignedRole = FleetSquadRole.Escort,
+                    SquadIndex = 0,
+                    Readiness = ShipReadiness.Ready
+                });
+            });
+        }
+
+        /// <summary>为商店新舰生成不与现有舰船冲突的稳定编号。</summary>
+        private static EntityId NextShopShipId(FleetSnapshot fleet)
+        {
+            int index = 1;
+            if (fleet != null && fleet.Ships != null) index = fleet.Ships.Length + 1;
+            while (true)
+            {
+                var id = new EntityId("ship.shop." + index);
+                bool exists = false;
+                if (fleet != null && fleet.Ships != null)
+                    foreach (var ship in fleet.Ships)
+                        if (ship != null && ship.ShipId == id) { exists = true; break; }
+                if (!exists) return id;
+                index++;
+            }
         }
 
         /// <summary>技能树只读视图。</summary>
@@ -1281,7 +1566,17 @@ namespace StarPawn.Application
             });
         }
 
-        /// <summary>战前选舰视图：列出武器库全部舰船、可出击状态与携带上限（默认给出推荐选择）。</summary>
+        /// <summary>战前编成：把一艘舰船调入指定舰队（0 起始编号），主舰目标被占用时互换位置。</summary>
+        public CommandResult AssignShipSquad(EntityId shipId, int squadIndex)
+        {
+            if (_s.Fleet == null) return CommandResult.Fail("NO_FLEET", "舰队服务未装载");
+            return _s.Fleet.AssignSquad(shipId, squadIndex);
+        }
+
+        public CommandResult ApplyFormation(Dictionary<EntityId, int> assignments) =>
+            _s.Fleet.ApplyFormation(assignments);
+
+        /// <summary>战前编成视图：列出武器库全部舰船、所属舰队、可出击状态与携带上限。</summary>
         public PreBattleView ReadPreBattleView() => ReadPreBattleView(null);
 
         /// <summary>按玩家已选舰船返回战前选舰视图；selectedIds 为 null 时自动推荐（先主舰后护航舰）。</summary>
@@ -1307,22 +1602,36 @@ namespace StarPawn.Application
 
             var view = new PreBattleView
             {
-                Title = "出击准备 · 选择出战舰队",
+                Title = "出击准备 · 舰队编成",
                 MaxShips = maxShips,
                 MaxFlagships = maxFlagships,
                 Ships = new PreBattleShipOption[0]
             };
             if (fleet == null || fleet.Ships == null) return view;
+            // 先找出仍然有效（在舰册、未击毁、有舰体）的主舰所在舰队，
+            // 没有主舰的舰队里的护航舰不能被误标为可出击。
+            var squadsWithFlagship = new HashSet<int>();
+            foreach (var ship in fleet.Ships)
+            {
+                if (ship == null || ship.AssignedRole != FleetSquadRole.Flagship) continue;
+                if (ship.IsInFleet && _s.Fleet.IsLaunchable(ship.ShipId))
+                    squadsWithFlagship.Add(ship.SquadIndex);
+            }
             var options = new List<PreBattleShipOption>();
             foreach (var ship in fleet.Ships)
             {
                 if (ship == null) continue;
                 string defId = ship.DefinitionId.ToString();
-                bool ready = ship.IsInFleet && _s.Fleet.IsLaunchable(ship.ShipId);
+                bool isFlagship = ship.AssignedRole == FleetSquadRole.Flagship;
+                bool launchable = ship.IsInFleet && _s.Fleet.IsLaunchable(ship.ShipId);
+                bool hasFlagship = isFlagship || squadsWithFlagship.Contains(ship.SquadIndex);
+                bool ready = launchable && hasFlagship;
                 bool destroyed = ship.Readiness == ShipReadiness.Destroyed;
                 float maxHull = _s.Ships != null ? RepairMaxHull(ship) : 0f;
                 string status = destroyed ? "已击毁" :
-                    !ready ? "不可出击" :
+                    !launchable ? "不可出击" :
+                    ship.SquadIndex == FleetRules.EscortReserve ? "公共储备" :
+                    !hasFlagship ? "需主舰" :
                     ship.HullIntegrity01 >= RepairFullThreshold ? "战备就绪" : "受损出击";
                 options.Add(new PreBattleShipOption
                 {
@@ -1332,14 +1641,16 @@ namespace StarPawn.Application
                     AssignedRole = ship.AssignedRole,
                     SquadIndex = ship.SquadIndex,
                     ShipClass = ShipClassNames.Label(defId),
-                    IsFlagship = ship.AssignedRole == FleetSquadRole.Flagship,
+                    IsFlagship = isFlagship,
+                    IsInFleet = ship.IsInFleet,
                     IsDestroyed = destroyed,
                     CanDeploy = ready,
                     HullIntegrity01 = ClampRepair01(ship.HullIntegrity01),
                     MaxHull = maxHull,
                     StatusText = status,
                     Reason = destroyed ? "已击毁，保留在武器库中但不可出击或维修" :
-                        !ready ? "当前不可出击" : null
+                        !launchable ? "当前不可出击" :
+                        !hasFlagship ? "所在舰队未配置主舰" : null
                 });
             }
             options.Sort((a, b) =>
@@ -1524,7 +1835,8 @@ namespace StarPawn.Application
             if (ship.AssignedRole == FleetSquadRole.Escort) stats = stats.ForEscortHull();
             float ignoredCooldown;
             var bonus = _s.SkillTree != null ? _s.SkillTree.ReadBonuses() : new SkillTreeBonus();
-            stats = ApplyAllyUpgrades(stats, ReadUpgradeLevels(ship), bonus, out ignoredCooldown);
+            stats = ApplyAllyUpgrades(stats, ReadUpgradeLevels(ship), bonus,
+                ship.AssignedRole == FleetSquadRole.Escort, out ignoredCooldown);
             return stats.MaxHull > 0f ? stats.MaxHull : 0f;
         }
 

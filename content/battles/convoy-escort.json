@@ -1,0 +1,62 @@
+{
+  "id": "scenario.convoy_escort",
+  "title": "星带护航",
+  "missionId": "mission.first_contact",
+  "battlefieldId": "battlefield.zhongzhou_escort",
+  "systemId": "sys.zhongzhou",
+  "seed": 2026122301,
+  "objective": "Escort",
+  "objectiveTarget": "ship.transport.001",
+  "timeLimitSeconds": 450,
+  "maxAllyShips": 6,
+  "maxAllyFlagships": 2,
+  "scanAtStart": true,
+  "reinforcements": {
+    "enabled": true,
+    "targetAliveEnemies": 2,
+    "minDelaySeconds": 8.0,
+    "maxDelaySeconds": 20.0,
+    "spawnMinDistanceKm": 120.0,
+    "spawnMaxDistanceKm": 260.0,
+    "maxSpawns": 0,
+    "shipPool": [
+      "ship.a_patrol",
+      "ship.a_patrol",
+      "ship.a_patrol",
+      "ship.d_destroyer"
+    ]
+  },
+  "route": {
+    "id": "route.zhongzhou_convoy",
+    "arrivalRadiusKm": 18.0,
+    "waypoints": [
+      [-230.0, -15.0, 140.0],
+      [-90.0, 15.0, 240.0],
+      [50.0, 20.0, 330.0],
+      [170.0, -10.0, 430.0]
+    ]
+  },
+  "transport": {
+    "id": "ship.transport.001",
+    "ship": "ship.g_cruiser",
+    "squad": 0,
+    "role": "Carrier"
+  },
+  "allies": [],
+  "enemies": [
+    {
+      "id": "enemy.picket.1",
+      "ship": "ship.a_patrol",
+      "squad": 0,
+      "role": "Flagship",
+      "spawn": "enemy.picket.1"
+    },
+    {
+      "id": "enemy.flagship.1",
+      "ship": "ship.d_destroyer",
+      "squad": 1,
+      "role": "Flagship",
+      "spawn": "enemy.flagship"
+    }
+  ]
+}

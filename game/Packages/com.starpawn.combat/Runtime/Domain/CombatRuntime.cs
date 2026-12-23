@@ -36,6 +36,10 @@ namespace StarPawn.Combat.Domain
             foreach (var e in spec.Enemies) if (e.IsLaunchable) w.Ships.Add(MakeShip(e, false));
 
             AsteroidFieldGenerator.Generate(w, spec);
+            // 运输舰对齐到航线起点并接管固定航线推进；必须在探测/运行之前建立状态。
+            ConvoySystem.Initialize(w);
+            // 敌军持续增援：独立随机源与排程状态，未配置增援的关卡不创建。
+            EnemyReinforcementSystem.Initialize(w);
 
             // 编队偏移在布阵后快照：副舰记下相对本分队主舰的位置，整场冻结。
             NavigationSystem.CaptureFormation(w);
@@ -48,12 +52,15 @@ namespace StarPawn.Combat.Domain
             _pending.Clear();
         }
 
-        private static CombatShip MakeShip(FleetEntry e, bool ally)
+        internal static CombatShip MakeShip(FleetEntry e, bool ally)
         {
-            bool isEscort = e.Role == SquadRole.Escort;
+            bool isTransport = ally && e.IsTransport;
+            bool isEscort = !isTransport && e.Role == SquadRole.Escort;
             bool playerEscort = ally && isEscort;
-            UnitKind unitKind = isEscort ? UnitKind.Escort : UnitKind.Core;
+            UnitKind unitKind = isTransport ? UnitKind.Transport
+                : isEscort ? UnitKind.Escort : UnitKind.Core;
             // 护航舰不开放玩家常规锁定：它主要由僚机 / 副炮路径处理。
+            // 运输舰是敌方需要优先攻击的受保护单位，保持常规可锁定。
             LockPermission lockPermission = isEscort
                 ? LockPermission.WingmanLockableOnly
                 : LockPermission.RegularLockable;
@@ -68,7 +75,10 @@ namespace StarPawn.Combat.Domain
                 SquadIndex = e.SquadIndex,
                 UnitKind = unitKind,
                 LockPermission = lockPermission,
-                AutoFire = e.AutoFire,
+                AutoFire = isTransport ? false : e.AutoFire,
+                IsConvoyTransport = isTransport,
+                RouteFollower = ally && (e.FollowRoute || isTransport),
+                FreeMovementCost = isTransport,
                 Stats = stats,
                 SkillCooldownMultiplier = e.SkillCooldownMultiplier > 0f ? e.SkillCooldownMultiplier : 1f,
                 Pos = new Vec3(e.Spawn.X, e.Spawn.Y, e.Spawn.Z),
@@ -82,7 +92,7 @@ namespace StarPawn.Combat.Domain
                 Power = PowerAllocation.Balanced,
                 Energy = stats.Power.Capacity,
                 LockedTargetId = default(EntityId),
-                FormationKinematic = playerEscort,
+                FormationKinematic = isTransport || playerEscort,
                 HasShield = !playerEscort
             };
             // 炮座状态（装填计时 + 逐座瞄准）由 ResetTurrets 按属性里的炮座表建；开局全部已装填。
@@ -158,7 +168,10 @@ namespace StarPawn.Combat.Domain
             }
 
             // 技能单位默认由 AI 驱动；只有当前被玩家接管的领头机接受常规输入命令。
+            // 任务运输舰由护航航线驱动，玩家不能给它下操舵 / 开火 / 技能命令。
             var addressed = command.ShipId.IsEmpty ? null : _w.FindShip(command.ShipId);
+            if (addressed != null && addressed.IsConvoyTransport)
+                return CommandResult.Fail("SHIP_NOT_COMMANDABLE", "任务运输舰不接受玩家命令: " + command.ShipId);
             if (SkillUnitSystem.IsSkillUnit(addressed) &&
                 addressed.Id != _w.PlayerControlledSkillUnitId)
                 return CommandResult.Fail("SKILL_UNIT_NO_COMMAND", "技能单位不接受玩家命令: " + command.ShipId);
@@ -316,6 +329,9 @@ namespace StarPawn.Combat.Domain
             // 4. 物理与武器，顺序固定。
             //    Targeting 紧跟 Movement：位置/速度是本 tick 最新的，解出的提前量才不回退一帧。
             MovementSystem.Step(_w, dt);
+            // 4a. 护航运输舰沿固定航线推进：位于 Movement 之后、碰撞与探测之前，
+            //     保留 PrevPos→Pos 的真实位移段，扫掠碰撞与命中判定不会漏帧。
+            ConvoySystem.Step(_w, dt);
             // 4b. 舰-陨石碰撞：运动线段（PrevPos→Pos 恰是本 tick 位移）扫掠 + 简化响应。
             //     必须紧跟 Movement：位置刚积分完、PrevPos 还没被下一 tick 覆盖；
             //     排在 Targeting 之前，命中判定与解算提前量用的都是修正后的位置。
@@ -338,6 +354,8 @@ namespace StarPawn.Combat.Domain
             AssistSystem.ClearDestroyedShips(_w);
             // 导航同口径：舰沉任务结束（原因 = 阵亡）；主舰阵亡的分队，副舰编队保持一并结束。
             NavigationSystem.ClearDestroyedShips(_w);
+            // 敌军增援：在阵亡清理之后、胜负判定之前补员；低于目标数后按随机延迟逐艘入场。
+            EnemyReinforcementSystem.Step(_w, dt);
             ObjectiveSystem.Step(_w, dt);
 
             _w.Clock = _w.Clock.Advance();
@@ -722,7 +740,8 @@ namespace StarPawn.Combat.Domain
                 SkillUnits = SkillUnitSystem.BuildSnapshots(_w),
                 Countermeasures = CountermeasureSystem.BuildSnapshots(_w),
                 HeatFlares = CountermeasureSystem.BuildFlareSnapshots(_w),
-                Phase = _w.Phase
+                Phase = _w.Phase,
+                Convoy = ConvoySystem.BuildSnapshot(_w)
             };
         }
 

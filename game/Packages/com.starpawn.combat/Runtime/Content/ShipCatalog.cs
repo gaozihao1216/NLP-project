@@ -241,8 +241,12 @@ namespace StarPawn.Combat.Content
                 : id.StartsWith("port", StringComparison.Ordinal) ? TurretMountPort.Port
                 : id.StartsWith("starboard", StringComparison.Ordinal) ? TurretMountPort.Starboard
                 : TurretMountPort.Unspecified;
+            // 与 JSON 的 role 约定一致：舰首炮座为主炮、舰尾炮座为副炮，其余默认主炮。
+            TurretRole role = id.StartsWith("stern", StringComparison.Ordinal)
+                ? TurretRole.Secondary : TurretRole.Main;
             return new TurretProfile(id, right, up, forward, yawCenter, yawHalf, -10f, 75f,
-                reload, damage, velocity, range, DamageChannel.Kinetic, kind, 0f, null, port);
+                reload, damage, velocity, range, DamageChannel.Kinetic, kind, 0f, null, port,
+                0f, 0f, 0f, role);
         }
 
         private static ResolvedShipStats Make(float hp, float maxSpeed, float turnRate,

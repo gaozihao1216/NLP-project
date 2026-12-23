@@ -16,15 +16,58 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
-                // 技能单位只是临时战场单位，不能被算作"我方还没输"的筹码。
+                // 技能单位与任务运输舰都不算作"我方还没输"的常规舰队筹码。
                 if (!s.IsAlive || !SkillUnitSystem.IsFleetShip(s)) continue;
                 if (s.IsAlly) allies++; else enemies++;
             }
 
             var obj = w.Spec.Objective;
             BattleMode mode = BattleContractRules.ResolveMode(w.Spec);
+            bool protectTarget = mode == BattleMode.Escort || mode == BattleMode.Breakthrough;
 
-            if (enemies == 0)
+            if (protectTarget)
+            {
+                var target = obj != null && !obj.TargetId.IsEmpty ? w.FindShip(obj.TargetId) : null;
+                if (target == null || !target.IsAlive)
+                {
+                    EndPhase(w, BattlePhase.Defeat,
+                        target != null ? target.Id : default(EntityId), "护航目标被击沉");
+                    return;
+                }
+
+                // 护航/突破的核心胜利条件是目标舰抵达航线终点；敌方全灭不直接结束战斗。
+                if (obj != null && obj.Route != null && obj.Route.Waypoints != null &&
+                    obj.Route.Waypoints.Length > 0)
+                {
+                    Vec3 destination = obj.Route.Waypoints[obj.Route.Waypoints.Length - 1];
+                    float arrivalRadius = obj.Route.ArrivalRadiusKm > 0f ? obj.Route.ArrivalRadiusKm : 0f;
+                    if (Vec3.Distance(target.Pos, destination) <= arrivalRadius + 1e-3f)
+                    {
+                        EndPhase(w, BattlePhase.Victory, target.Id,
+                            mode == BattleMode.Escort ? "运输舰安全抵达终点" : "目标舰抵达终点");
+                        return;
+                    }
+                }
+                else if (enemies == 0)
+                {
+                    // 兼容旧 ProtectTarget（无航线）行为：击溃敌方即达成保护。
+                    EndPhase(w, BattlePhase.Victory, target.Id, "敌方编队被击溃");
+                    return;
+                }
+
+                if (allies == 0)
+                {
+                    EndPhase(w, BattlePhase.Defeat, default(EntityId), "我方编队全灭");
+                    return;
+                }
+                if (obj != null && obj.TimeLimitSeconds > 0f && w.Clock.Seconds >= obj.TimeLimitSeconds)
+                {
+                    EndPhase(w, BattlePhase.Defeat, default(EntityId), "到达时限");
+                }
+                return;
+            }
+
+            if (enemies == 0 && !ReinforcementsRemaining(w))
             {
                 EndPhase(w, BattlePhase.Victory, default(EntityId), "敌方编队被击溃");
                 return;
@@ -35,24 +78,26 @@ namespace StarPawn.Combat.Domain.Systems
                 return;
             }
 
-            // 只有护送/突破目标阵亡才判负；Intercept 的 TargetId 是敌舰，不套用这条。
-            bool protectTarget = mode == BattleMode.Escort || mode == BattleMode.Breakthrough;
-            if (protectTarget && obj != null && !obj.TargetId.IsEmpty)
-            {
-                var target = w.FindShip(obj.TargetId);
-                if (target != null && !target.IsAlive)
-                {
-                    EndPhase(w, BattlePhase.Defeat, target.Id, "护卫目标被击沉");
-                    return;
-                }
-            }
-
             if (obj != null && obj.TimeLimitSeconds > 0f && w.Clock.Seconds >= obj.TimeLimitSeconds)
             {
                 // 限时任务超时：Survive 判达成，其余判失败。
                 EndPhase(w, mode == BattleMode.Survive ? BattlePhase.Victory : BattlePhase.Defeat,
                     default(EntityId), "到达时限");
             }
+        }
+
+        /// <summary>
+        /// 歼灭战里敌军增援尚未刷完时，即使当前场上敌舰暂时为 0 也不能判胜；
+        /// 等总刷新数达到规则上限且最后一批被击沉后才结束。
+        /// </summary>
+        private static bool ReinforcementsRemaining(CombatWorld w)
+        {
+            var rule = w != null && w.Spec != null ? w.Spec.EnemyReinforcement : null;
+            if (rule == null || !rule.Enabled || rule.Templates == null || rule.Templates.Length == 0)
+                return false;
+            if (rule.MaxSpawns <= 0) return true;
+            var state = w.Reinforcement;
+            return state == null || state.SpawnedCount < rule.MaxSpawns;
         }
 
         /// <summary>
@@ -79,7 +124,7 @@ namespace StarPawn.Combat.Domain.Systems
             for (int i = 0; i < w.Ships.Count; i++)
             {
                 var s = w.Ships[i];
-                // 技能单位不写回长期战损、不进击沉战果。
+                // 技能单位与任务运输舰不写回长期战损、不进击沉战果。
                 if (!SkillUnitSystem.IsFleetShip(s)) continue;
                 bool lost = !s.IsAlive;
                 if (lost)
@@ -97,6 +142,16 @@ namespace StarPawn.Combat.Domain.Systems
                 });
             }
 
+            BattleMode mode = BattleContractRules.ResolveMode(w.Spec);
+            bool protectTarget = mode == BattleMode.Escort || mode == BattleMode.Breakthrough;
+            bool convoyArrived = protectTarget && w.Convoy != null && w.Convoy.Arrived;
+            bool targetLost = false;
+            if (protectTarget && w.Spec.Objective != null && !w.Spec.Objective.TargetId.IsEmpty)
+            {
+                var target = w.FindShip(w.Spec.Objective.TargetId);
+                targetLost = target == null || !target.IsAlive;
+            }
+
             return new BattleResult
             {
                 BattleId = w.Spec.BattleId,
@@ -105,7 +160,9 @@ namespace StarPawn.Combat.Domain.Systems
                 LostAllyIds = lostAllies.ToArray(),
                 ShipOutcomes = outcomes.ToArray(),
                 ElapsedSeconds = w.Clock.Seconds,
-                ObjectivesComplete = w.Phase == BattlePhase.Victory
+                ObjectivesComplete = w.Phase == BattlePhase.Victory,
+                ConvoyArrived = convoyArrived,
+                ConvoyTargetLost = targetLost
             };
         }
 
@@ -130,7 +187,9 @@ namespace StarPawn.Combat.Domain.Systems
                 LostAllyIds = (EntityId[])src.LostAllyIds.Clone(),
                 ShipOutcomes = outcomes,
                 ElapsedSeconds = src.ElapsedSeconds,
-                ObjectivesComplete = src.ObjectivesComplete
+                ObjectivesComplete = src.ObjectivesComplete,
+                ConvoyArrived = src.ConvoyArrived,
+                ConvoyTargetLost = src.ConvoyTargetLost
             };
         }
     }

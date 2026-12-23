@@ -221,7 +221,8 @@ namespace StarPawn.Presentation
             ShipId = s.ShipId;
             gameObject.name = "Ship." + s.ShipId;
             _baseColor = PickColor(s);
-            _visualScale = s.Role == SquadRole.Flagship ? 1f : 0.2f;
+            _visualScale = s.UnitKind == UnitKind.Transport ? 1f
+                : s.Role == SquadRole.Flagship ? 1f : 0.2f;
 
             string definitionId = s.DefinitionId.ToString();
             GameObject modelPrefab = ResolveModelPrefab(definitionId);
@@ -338,6 +339,7 @@ namespace StarPawn.Presentation
 
         private static Color PickColor(ShipSnapshot s)
         {
+            if (s.IsAlly && s.UnitKind == UnitKind.Transport) return new Color(1f, 0.76f, 0.3f); // 运输舰：琥珀
             if (s.IsAlly && s.Role == SquadRole.Flagship) return new Color(0.25f, 0.55f, 1f);   // 玩家旗舰：蓝
             if (s.IsAlly) return new Color(0.3f, 0.8f, 0.45f);                                  // 友军：绿
             return new Color(0.9f, 0.28f, 0.24f);                                               // 敌舰：红

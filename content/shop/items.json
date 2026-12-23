@@ -1,0 +1,26 @@
+{
+  "id": "shop.items",
+  "name": "舰队商店",
+  "items": [
+    {
+      "id": "shop.d_destroyer",
+      "name": "D级驱逐舰",
+      "description": "编入护航舰仓库的通用驱逐舰，主炮与副炮均衡，可直接参加战前编成。",
+      "kind": "escortShip",
+      "definitionId": "ship.d_destroyer",
+      "iconId": "ship.hull_fill_mask",
+      "credits": 300,
+      "alloy": 60
+    },
+    {
+      "id": "shop.a_patrol",
+      "name": "A级巡逻舰",
+      "description": "轻型护航舰，造价低、机动性好，适合补充护航编队。",
+      "kind": "escortShip",
+      "definitionId": "ship.a_patrol",
+      "iconId": "ship.hull_fill_mask",
+      "credits": 150,
+      "alloy": 30
+    }
+  ]
+}

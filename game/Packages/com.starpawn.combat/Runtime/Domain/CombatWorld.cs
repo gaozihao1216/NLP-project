@@ -38,6 +38,10 @@ namespace StarPawn.Combat.Domain
         public readonly Dictionary<EntityId, VisibilityRecord> EnemyVisibility = new Dictionary<EntityId, VisibilityRecord>();
 
         public BattlePhase Phase = BattlePhase.Running;
+        /// <summary>护航/突破任务的航线与运输舰状态。非该类任务为 null。</summary>
+        public ConvoyState Convoy;
+        /// <summary>敌军持续增援状态；关卡未启用增援时为 null。</summary>
+        public EnemyReinforcementState Reinforcement;
         public readonly List<BattleEvent> Events = new List<BattleEvent>();
 
         /// <summary>滚转姿态回平（可选层，默认关闭）。太空没有「上」，所以不默认开启。</summary>
@@ -53,6 +57,7 @@ namespace StarPawn.Combat.Domain
         private int _nextObstacleSerial;
         private int _nextSkillGroupSerial;
         private int _nextHeatFlareSerial;
+        private int _nextReinforcementSerial;
 
         public float Dt => Spec != null ? Spec.FixedStep : 0f;
 
@@ -60,6 +65,7 @@ namespace StarPawn.Combat.Domain
         public string NextObstacleId() => Spec.BattleId + ".rock." + (_nextObstacleSerial++);
         public string NextSkillGroupId() => Spec.BattleId + ".skill." + (_nextSkillGroupSerial++);
         public string NextHeatFlareId() => Spec.BattleId + ".flare." + (_nextHeatFlareSerial++);
+        public string NextReinforcementId() => Spec.BattleId + ".reinforcement." + (_nextReinforcementSerial++);
 
         public CombatShip FindShip(EntityId id)
         {

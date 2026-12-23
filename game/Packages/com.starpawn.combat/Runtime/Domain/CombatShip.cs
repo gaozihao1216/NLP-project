@@ -104,6 +104,10 @@ namespace StarPawn.Combat.Domain
         public bool FreeMovementCost;
         /// <summary>副炮式自动开火标记。只有护航舰会置位，主舰仍由玩家手动开火。</summary>
         public bool AutoFire;
+        /// <summary>任务运输舰：固定沿航线推进、可被敌方锁定并击沉，但不属于玩家永久舰队。</summary>
+        public bool IsConvoyTransport;
+        /// <summary>由 ConvoySystem 自动沿任务航线推进。</summary>
+        public bool RouteFollower;
 
         /// <summary>只读属性引用，来自配置解析，不在这里改。</summary>
         public ResolvedShipStats Stats;

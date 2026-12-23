@@ -99,7 +99,7 @@
       "kind": "battle",
       "chapter": "第一章 · 边境实战",
       "speaker": "星零",
-      "text": "敌情：三艘巡逻艇，正面 520 公里。 shredded 陨石带可做掩体。这是你的第一次实战——我会把提前量解算交给火控，你只需要把舰首对准正确方向。",
+      "text": "敌情：三艘巡逻艇，正面 520 公里。陨石带可做掩体。这是你的第一次实战——我会把提前量解算交给火控，你只需要把舰首对准正确方向。",
       "battle": {
         "missionId": "mission.first_contact",
         "maxAllyShips": 6,
@@ -416,6 +416,7 @@
       "text": "护航任务：一艘运输舰要通过陨石带，敌舰会试图抢在你前面占据射击阵位。和歼灭战不同，这次你们要守住的是别人的命。",
       "battle": {
         "missionId": "mission.first_contact",
+        "scenarioId": "scenario.convoy_escort",
         "maxAllyShips": 6,
         "maxAllyFlagships": 2,
         "onVictory": "ch1.convoy_win",
@@ -559,6 +560,7 @@
       "text": "考核战：敌军会同时出动主舰和护航编队。考官在观察席上看着，这一仗的胜负不只是军功——它决定你接下来站在哪一边。",
       "battle": {
         "missionId": "mission.first_contact",
+        "scenarioId": "scenario.officer_trial",
         "maxAllyShips": 6,
         "maxAllyFlagships": 2,
         "onVictory": "ch1.ending_promotion",

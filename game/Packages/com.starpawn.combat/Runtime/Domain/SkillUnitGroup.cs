@@ -15,6 +15,8 @@ namespace StarPawn.Combat.Domain
         public Vec3 TargetKm;
         /// <summary>是否有玩家选择的航点；区分"航点就是原点"和"没有航点"。</summary>
         public bool HasWaypoint;
+        /// <summary>本小队是否已完成首次部署航点航行；完成后才按正常接战距离停船/追击。</summary>
+        public bool WaypointReached;
         public float DeployedAt;
         public float ExpiresAt;
         /// <summary>下一次可部署的时间。过期后小队被移除，但 CD 记录仍留到战斗结束。</summary>

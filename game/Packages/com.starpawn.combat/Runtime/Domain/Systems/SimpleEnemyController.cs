@@ -9,6 +9,8 @@ namespace StarPawn.Combat.Domain.Systems
     public static class SimpleEnemyController
     {
         private const float Rad2Deg = 57.29578f;
+        /// <summary>护航任务中敌舰对运输舰保持的射击距离（射程比例）。比普通对舰更近，命中率才构成威胁。</summary>
+        private const float ConvoyEngageRangeFactor = 0.12f;
 
         public static void Step(CombatWorld w)
         {
@@ -61,8 +63,10 @@ namespace StarPawn.Combat.Domain.Systems
             s.FlightAssist = true;
 
             // 距离控制：远则满推，进入射程后回落到 70% 射程保持距离。
+            // 护航任务锁定运输舰时改为贴近到 12% 射程：否则在远距散布下几乎无法命中受保护目标。
             float dist = Vec3.Distance(s.Pos, target.Pos);
-            float preferred = s.Stats.GunRangeKm * 0.7f;
+            float preferred = s.Stats.GunRangeKm *
+                (target.IsConvoyTransport ? ConvoyEngageRangeFactor : 0.7f);
             float thrust = dist > s.Stats.GunRangeKm * 0.9f ? 1f : Clamp((dist - preferred) / 40f, -0.5f, 1f);
             s.ThrustSetpoint = thrust;
 
@@ -88,6 +92,9 @@ namespace StarPawn.Combat.Domain.Systems
                 if (other.LockPermission != LockPermission.RegularLockable) continue;
                 if (!DetectionSystem.CanEnemyLock(w, other.Id)) continue;
                 float sqr = (other.Pos - self.Pos).SqrLength;
+                // 护航任务中运输舰是敌方优先猎杀目标：同等可锁定条件下权重更高。
+                if (w.Convoy != null && other.Id == w.Convoy.TargetId && other.IsConvoyTransport)
+                    sqr *= 0.25f;
                 if (sqr < bestSqr)
                 {
                     bestSqr = sqr;

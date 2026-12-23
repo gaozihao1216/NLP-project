@@ -4,5 +4,8 @@
 EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_Scenes: []
+  m_Scenes:
+  - enabled: 1
+    path: Assets/Game/Scenes/BorderRecon.unity
+    guid: d8375953056ae7b4b99513b6a25c9ab2
   m_configObjects: {}

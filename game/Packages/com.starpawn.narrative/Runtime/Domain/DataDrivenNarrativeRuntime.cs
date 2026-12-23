@@ -115,6 +115,7 @@ namespace StarPawn.Narrative.Domain
                 view.Battle = new StoryBattleView
                 {
                     MissionId = node.Battle.MissionId,
+                    ScenarioId = node.Battle.ScenarioId,
                     OnVictory = node.Battle.OnVictory,
                     OnDefeat = node.Battle.OnDefeat,
                     MaxAllyShips = node.Battle.MaxAllyShips,

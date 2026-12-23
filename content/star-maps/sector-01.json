@@ -202,7 +202,7 @@
       "missionId": "mission.first_contact",
       "startChoiceId": "sortie_convoy",
       "targetSystemId": "sys.zhongzhou",
-      "battlefieldId": "battlefield.zhongzhou_gate",
+      "battlefieldId": "battlefield.zhongzhou_escort",
       "requiredCounterId": "battlesWon",
       "requiredCounterValue": 1,
       "requiredMerit": 0,

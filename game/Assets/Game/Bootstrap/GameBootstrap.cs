@@ -82,6 +82,8 @@ namespace StarPawn.Bootstrap
                 Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot),
                 StarMaps = starMaps,
                 Battlefields = string.IsNullOrEmpty(contentRoot) ? null : new JsonBattlefieldSource(contentRoot),
+                Scenarios = string.IsNullOrEmpty(contentRoot) ? null :
+                    new BattleScenarioCatalog(contentRoot, ships, skills, countermeasures),
                 EquipmentUpgrades = new FakeEquipmentUpgradeService(
                     string.IsNullOrEmpty(contentRoot)
                         ? new BuiltinEquipmentUpgradeSource().Get()
@@ -90,6 +92,10 @@ namespace StarPawn.Bootstrap
                     string.IsNullOrEmpty(contentRoot)
                         ? new BuiltinSkillTreeSource().Get()
                         : new JsonSkillTreeSource(contentRoot).Get()),
+                Shop = new FakeShopService(
+                    string.IsNullOrEmpty(contentRoot)
+                        ? new BuiltinShopSource().Get()
+                        : new JsonShopSource(contentRoot).Get()),
                 Collection = new FakeCollectionService()
             };
             return new CampaignFacade(services);

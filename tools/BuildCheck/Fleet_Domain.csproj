@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.fleet/Runtime/Domain/FakeFleetService.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.fleet/Runtime/Domain/FakeEquipmentUpgradeService.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.fleet/Runtime/Domain/FakeShopService.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Fleet_Contracts.csproj" />

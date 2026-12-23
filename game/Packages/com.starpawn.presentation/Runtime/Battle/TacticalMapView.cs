@@ -79,7 +79,15 @@ namespace StarPawn.Presentation
 
         private static Material MakeMaterial(Color color)
         {
-            var material = new Material(Shader.Find("Unlit/Color"));
+            Shader shader = Resources.Load<Shader>("StarPawnUnlit");
+            if (shader == null) shader = Shader.Find("Unlit/Color");
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            if (shader == null)
+            {
+                Debug.LogWarning("[TacticalMap] 找不到无光照线条着色器，地图线条不可见");
+                return null;
+            }
+            var material = new Material(shader);
             material.color = color;
             return material;
         }
@@ -391,6 +399,7 @@ namespace StarPawn.Presentation
                 if (ship.HasNavTarget)
                     LabelPoint(MapPoint(new Vec3(ship.NavTargetX, ship.NavTargetY, ship.NavTargetZ)), "◇", Color.white);
             }
+            DrawConvoyRoute();
             DrawMarkers(ship);
             if (Controller.BattleSpec?.Waypoints != null)
                 foreach (var point in Controller.BattleSpec.Waypoints)
@@ -411,6 +420,50 @@ namespace StarPawn.Presentation
                 case NavStage.Braking: return "制动";
                 case NavStage.Arrived: return "到达";
                 default: return null;
+            }
+        }
+
+        private void DrawConvoyRoute()
+        {
+            var route = Data.Route;
+            var convoy = Data.Convoy;
+            if (route == null || route.Waypoints == null || route.Waypoints.Length < 2) return;
+
+            Color routeColor = new Color(0.42f, 0.86f, 1f, 0.95f);
+            for (int i = 0; i < route.Waypoints.Length - 1; i++)
+            {
+                Vector3 a3 = _camera.WorldToScreenPoint(MapPoint(route.Waypoints[i]));
+                Vector3 b3 = _camera.WorldToScreenPoint(MapPoint(route.Waypoints[i + 1]));
+                if (a3.z <= 0f || b3.z <= 0f) continue;
+                var a = new Vector2(a3.x, Screen.height - a3.y);
+                var b = new Vector2(b3.x, Screen.height - b3.y);
+                DrawDashedScreenLine(a, b, routeColor, 2f, 16f, 10f);
+            }
+
+            Vec3 start = convoy != null ? convoy.StartKm : route.Waypoints[0];
+            Vec3 destination = convoy != null ? convoy.DestinationKm : route.Waypoints[route.Waypoints.Length - 1];
+            LabelPoint(MapPoint(start), "◎ 护航起点", new Color(0.42f, 1f, 0.62f));
+            string destinationLabel = convoy != null && convoy.Arrived ? "◈ 护航终点（已抵达）" : "◈ 护航终点";
+            LabelPoint(MapPoint(destination), destinationLabel, new Color(1f, 0.78f, 0.34f));
+        }
+
+        private static void DrawDashedScreenLine(Vector2 a, Vector2 b, Color color,
+            float width, float dash, float gap)
+        {
+            Vector2 delta = b - a;
+            float length = delta.magnitude;
+            if (length < 1e-3f) return;
+            Vector2 dir = new Vector2(delta.x / length, delta.y / length);
+            float angle = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+            float stride = Mathf.Max(1f, dash + gap);
+            Matrix4x4 saved = GUI.matrix;
+            for (float start = 0f; start < length; start += stride)
+            {
+                float dashLength = Mathf.Min(dash, length - start);
+                Vector2 p = a + dir * start;
+                GUIUtility.RotateAroundPivot(angle, p);
+                BattleHud.Paint(new Rect(p.x, p.y - width * 0.5f, dashLength, width), color);
+                GUI.matrix = saved;
             }
         }
 

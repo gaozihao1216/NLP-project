@@ -1,0 +1,110 @@
+{
+  "id": "ship.a_patrol_officer",
+  "name": "A级巡逻艇·考核型",
+  "source": "军官考核用强化巡逻艇（基于 A 级巡逻艇小幅强化）",
+  "base": {
+    "crew": 40,
+    "mainGun": 24,
+    "subGun": 12,
+    "defense": 22
+  },
+  "combat": {
+    "maxSpeed": 3.2,
+    "turnRate": 4.5,
+    "hullRadiusKm": 0.6,
+    "shieldRadiusKm": 1.8,
+    "maneuver": {
+      "maxThrustKmS2": 0.4,
+      "yawRateDps": 4.5,
+      "pitchRateDps": 2.7,
+      "rollRateDps": 8.1,
+      "yawAccelDps2": 18,
+      "pitchAccelDps2": 10.8,
+      "rollAccelDps2": 32.4
+    },
+    "maxSpreadDeg": 1,
+    "power": {
+      "capacity": 80,
+      "regenPerSecond": 4.2,
+      "propulsionDrainPerSecond": 4.8,
+      "turnDrainPerSecond": 0.5,
+      "weaponDrainPerShot": 1.25,
+      "restartFraction": 0.2
+    },
+    "gunRange": 1800,
+    "shellVelocity": 660,
+    "reloadSeconds": 3.2,
+    "gunDamage": 24,
+    "accuracy": 0.87,
+    "turrets": [
+      {
+        "id": "bow",
+        "mount": {
+          "right": 0,
+          "up": 0.09,
+          "forward": 0.45
+        },
+        "yawCenter": 0,
+        "yawHalfArc": 135,
+        "reloadSeconds": 3.2,
+        "damage": 12,
+        "platform": "KineticTurret",
+        "mountPort": "Bow",
+        "role": "main"
+      },
+      {
+        "id": "stern",
+        "mount": {
+          "right": 0,
+          "up": 0.06,
+          "forward": -0.45
+        },
+        "yawCenter": 180,
+        "yawHalfArc": 135,
+        "reloadSeconds": 3.2,
+        "damage": 12,
+        "platform": "KineticTurret",
+        "mountPort": "Stern",
+        "role": "secondary"
+      }
+    ],
+    "armor": {
+      "beamDr": 0.2,
+      "kineticDr": 0.35
+    },
+    "shield": {
+      "frontDr": 0.85,
+      "sideDr": 0.55,
+      "rearDr": 0.15,
+      "turnLossFactor": 0.25,
+      "regenDelaySeconds": 4,
+      "bufferRegenPerSecond": 3,
+      "drainPerDamage": 0.12,
+      "recoverFraction": 0.3
+    },
+    "overload": {
+      "threshold": 32,
+      "windowSeconds": 1.5,
+      "bufferCapacity": 80,
+      "breakSeconds": 6
+    },
+    "detection": {
+      "sensors": {
+        "optical": 1.4,
+        "thermal": 0.9,
+        "electromagnetic": 1.6
+      },
+      "exposure": {
+        "optical": 0.35,
+        "thermal": 0.25,
+        "electromagnetic": 0.45
+      },
+      "falloffKm": {
+        "optical": 900,
+        "thermal": 350,
+        "electromagnetic": 2500
+      }
+    },
+    "hp": 140
+  }
+}

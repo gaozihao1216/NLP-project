@@ -214,6 +214,12 @@ namespace StarPawn.Combat.Contracts
     }
 
     /// <summary>
+    /// 炮座在舰上的职能：主炮吃技能树的「主炮强化」，副炮吃「副炮齐射」。
+    /// 旧配置未写 role 时按主炮处理，保证历史数据与技能树只有一个口径。
+    /// </summary>
+    public enum TurretRole { Main = 0, Secondary = 1 }
+
+    /// <summary>
     /// 技能单位职能分类：区分巡逻/制导/标记/护航，决定可装配的炮台与行为分支。
     /// 数据层字段；按职能的行为差异尚未接入。
     /// </summary>
@@ -434,6 +440,8 @@ namespace StarPawn.Combat.Contracts
         public SkillUnitDefinition[] SkillUnits;
         /// <summary>对抗措施定义（热诱弹 / 电磁干扰）。空数组表示本场没有可用对抗措施。</summary>
         public CountermeasureDefinition[] Countermeasures;
+        /// <summary>可选：护航等任务的敌军持续增援规则；为空表示不增援。</summary>
+        public EnemyReinforcementRule EnemyReinforcement;
         public BattleObjective Objective;
         /// <summary>难度档位与倍率参数。旧调用点未填时为 Normal 默认。</summary>
         public BattleDifficultyProfile Difficulty = BattleDifficultyProfile.Default;
@@ -453,6 +461,24 @@ namespace StarPawn.Combat.Contracts
             }
             return spec;
         }
+    }
+
+    /// <summary>
+    /// 敌军持续增援规则：场上存活敌舰低于目标值时，按随机延迟逐艘补充。
+    /// 模板只保留舰型/属性/身份，不沿用固定出生点；出生位置由运行期在战场内随机选取。
+    /// </summary>
+    public sealed class EnemyReinforcementRule
+    {
+        public bool Enabled;
+        /// <summary>希望维持的场上存活敌舰数量（含初始敌舰）。</summary>
+        public int TargetAliveEnemies = 2;
+        public float MinDelaySeconds = 8f;
+        public float MaxDelaySeconds = 20f;
+        public float MinSpawnDistanceKm = 120f;
+        public float MaxSpawnDistanceKm = 260f;
+        /// <summary>0 表示不设总增援上限（任务时限内持续补充）。</summary>
+        public int MaxSpawns;
+        public FleetEntry[] Templates = new FleetEntry[0];
     }
 
     public readonly struct BattlefieldObstacle
@@ -500,6 +526,12 @@ namespace StarPawn.Combat.Contracts
     {
         BattlefieldLayoutDefinition[] All { get; }
         bool TryGet(string battlefieldId, out BattlefieldLayoutDefinition layout);
+    }
+
+    /// <summary>战斗关卡模板来源（content/battles/*.json）。由 Bootstrap 装配，应用层只消费解析结果。</summary>
+    public interface IBattleScenarioSource
+    {
+        bool TryGet(string scenarioId, out BattleStartSpec spec);
     }
 
     /// <summary>
@@ -550,6 +582,8 @@ namespace StarPawn.Combat.Contracts
         public readonly float HomingRangeKm;
         /// <summary>热标记强度 0..1（行为未实现，仅存数据）。非标记枪为 0。</summary>
         public readonly float HeatMarkStrength01;
+        /// <summary>炮座职能：主炮 / 副炮。默认主炮，兼容旧配置。</summary>
+        public readonly TurretRole Role;
 
         public TurretProfile(string id,
             float mountRightKm, float mountUpKm, float mountForwardKm,
@@ -557,7 +591,8 @@ namespace StarPawn.Combat.Contracts
             float reloadSeconds, float damage, float shellVelocityKps, float maxRangeKm,
             DamageChannel channel, WeaponKind kind = WeaponKind.Cannon, float chargeSeconds = 0f,
             TurretPlatform? platform = null, TurretMountPort mountPort = TurretMountPort.Unspecified,
-            float guidedFlightKm = 0f, float homingRangeKm = 0f, float heatMarkStrength01 = 0f)
+            float guidedFlightKm = 0f, float homingRangeKm = 0f, float heatMarkStrength01 = 0f,
+            TurretRole role = TurretRole.Main)
         {
             Id = string.IsNullOrEmpty(id) ? "gun" : id;
             MountRightKm = mountRightKm;
@@ -579,6 +614,7 @@ namespace StarPawn.Combat.Contracts
             GuidedFlightKm = Math.Max(0f, guidedFlightKm);
             HomingRangeKm = Math.Max(0f, homingRangeKm);
             HeatMarkStrength01 = heatMarkStrength01 < 0f ? 0f : (heatMarkStrength01 > 1f ? 1f : heatMarkStrength01);
+            Role = role;
         }
 
         /// <summary>旧配置未写 platform 时的推导：仅用于让历史配置继续工作。</summary>
@@ -915,6 +951,10 @@ namespace StarPawn.Combat.Contracts
         public SpawnPoint Spawn;
         /// <summary>护航舰是否像副炮一样自动开火；主舰恒为 false，由玩家手动开火。</summary>
         public bool AutoFire;
+        /// <summary>任务运输舰/受保护单位：计入战场编成与目标判定，但不占玩家携带上限、不写入长期战损。</summary>
+        public bool IsTransport;
+        /// <summary>是否由战斗层沿任务航线自动推进（运输舰使用）。</summary>
+        public bool FollowRoute;
         public ResolvedShipStats Stats;
         /// <summary>装备/升级项（槽位、类型、等级）。为空表示没有额外装备信息。</summary>
         public EquipmentSpec[] Equipment = new EquipmentSpec[0];
@@ -959,7 +999,9 @@ namespace StarPawn.Combat.Contracts
         Core = 0,
         Escort = 1,
         PatrolCraft = 2,
-        Wingman = 3
+        Wingman = 3,
+        /// <summary>任务运输舰 / 受保护单位。不属于玩家永久舰队，但可被敌方锁定与击沉。</summary>
+        Transport = 4
     }
 
     /// <summary>
@@ -1513,6 +1555,22 @@ namespace StarPawn.Combat.Contracts
         public EntityId TargetId;
     }
 
+    /// <summary>护航任务航线与运输舰状态快照。非护航/突破任务时为 null。</summary>
+    public sealed class ConvoySnapshot
+    {
+        public EntityId TargetId;
+        public BattleRoute Route;
+        public Vec3 StartKm;
+        public Vec3 DestinationKm;
+        /// <summary>沿固定航线已完成的比例 0..1。</summary>
+        public float Progress01;
+        /// <summary>下一个要抵达的航点下标；到达终点后等于航点数。</summary>
+        public int NextWaypointIndex;
+        public float DistanceToDestinationKm;
+        public bool Arrived;
+        public bool TargetAlive;
+    }
+
     /// <summary>只读战场快照。表现层消费它，不能把插值结果写回仿真。</summary>
     public sealed class BattleSnapshot
     {
@@ -1533,6 +1591,8 @@ namespace StarPawn.Combat.Contracts
         /// <summary>热诱弹诱饵。它们不是舰船，不进入视野 / 接触记录。</summary>
         public HeatFlareSnapshot[] HeatFlares;
         public BattlePhase Phase;
+        /// <summary>护航任务状态（航线、起点/终点、进度）。非护航/突破任务为 null。</summary>
+        public ConvoySnapshot Convoy;
     }
 
     public readonly struct PlayerContactSnapshot
@@ -1897,7 +1957,7 @@ namespace StarPawn.Combat.Contracts
             for (int i = 0; i < spec.Allies.Length; i++)
             {
                 var ally = spec.Allies[i];
-                if (ally == null || !ally.IsLaunchable) continue;
+                if (ally == null || !ally.IsLaunchable || ally.IsTransport) continue;
                 allyCount++;
                 if (ally.Role == SquadRole.Flagship) allyFlagships++;
             }
@@ -1942,7 +2002,38 @@ namespace StarPawn.Combat.Contracts
             var objectiveCheck = ValidateObjective(spec.Objective, allyIds, enemyIds,
                 spec.BattlefieldCenterKm, spec.BattlefieldRadiusKm);
             if (!objectiveCheck.Success) return objectiveCheck;
+            var reinforcementCheck = ValidateEnemyReinforcement(spec.EnemyReinforcement);
+            if (!reinforcementCheck.Success) return reinforcementCheck;
             return ValidateDifficulty(spec.Difficulty);
+        }
+
+        private static CommandResult ValidateEnemyReinforcement(EnemyReinforcementRule rule)
+        {
+            if (rule == null || !rule.Enabled) return CommandResult.Ok();
+            if (rule.TargetAliveEnemies < 1)
+                return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援目标存活数必须为正");
+            if (!PositiveFinite(rule.MinDelaySeconds) || !PositiveFinite(rule.MaxDelaySeconds) ||
+                rule.MaxDelaySeconds < rule.MinDelaySeconds)
+                return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援延迟区间必须为正且上限不小于下限");
+            if (!PositiveFinite(rule.MinSpawnDistanceKm) || !PositiveFinite(rule.MaxSpawnDistanceKm) ||
+                rule.MaxSpawnDistanceKm < rule.MinSpawnDistanceKm)
+                return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援出生距离区间必须为正且上限不小于下限");
+            if (rule.MaxSpawns < 0)
+                return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援总数上限不能为负");
+            if (rule.Templates == null || rule.Templates.Length == 0)
+                return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援至少需要一个舰船模板");
+            for (int i = 0; i < rule.Templates.Length; i++)
+            {
+                var template = rule.Templates[i];
+                if (template == null || template.Stats == null ||
+                    string.IsNullOrEmpty(template.DefinitionId.ToString()))
+                    return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援模板无效: " + i);
+                if (template.IsTransport || template.FollowRoute)
+                    return CommandResult.Fail("BAD_REINFORCEMENT", "敌军增援模板不能是任务运输舰: " + i);
+                var statsCheck = ValidateStats(template.Stats);
+                if (!statsCheck.Success) return statsCheck;
+            }
+            return CommandResult.Ok();
         }
 
         private static CommandResult ValidateFleetEntries(FleetEntry[] entries, HashSet<EntityId> seen,
@@ -2423,6 +2514,10 @@ namespace StarPawn.Combat.Contracts
         public ShipBattleOutcome[] ShipOutcomes;
         public float ElapsedSeconds;
         public bool ObjectivesComplete;
+        /// <summary>护航/突破任务中目标舰是否抵达终点。</summary>
+        public bool ConvoyArrived;
+        /// <summary>护航/突破任务中目标舰是否被击沉。</summary>
+        public bool ConvoyTargetLost;
     }
 
     /// <summary>

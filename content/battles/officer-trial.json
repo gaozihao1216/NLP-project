@@ -1,0 +1,60 @@
+{
+  "id": "scenario.officer_trial",
+  "title": "军官考核",
+  "missionId": "mission.first_contact",
+  "battlefieldId": "battlefield.beicang_fort",
+  "systemId": "sys.beicang",
+  "seed": 2026122302,
+  "objective": "DestroyAll",
+  "timeLimitSeconds": 480,
+  "maxAllyShips": 6,
+  "maxAllyFlagships": 2,
+  "scanAtStart": true,
+  "reinforcements": {
+    "enabled": true,
+    "targetAliveEnemies": 3,
+    "minDelaySeconds": 4.0,
+    "maxDelaySeconds": 9.0,
+    "spawnMinDistanceKm": 110.0,
+    "spawnMaxDistanceKm": 240.0,
+    "maxSpawns": 7,
+    "shipPool": [
+      "ship.a_patrol_officer",
+      "ship.a_patrol_officer",
+      "ship.a_patrol_officer",
+      "ship.d_destroyer"
+    ]
+  },
+  "allies": [
+    {
+      "id": "ally.trial.guardian",
+      "ship": "ship.g_cruiser",
+      "squad": 0,
+      "role": "Flagship",
+      "spawn": "ally.flag"
+    }
+  ],
+  "enemies": [
+    {
+      "id": "enemy.trial.01",
+      "ship": "ship.a_patrol_officer",
+      "squad": 0,
+      "role": "Flagship",
+      "spawn": "enemy.left"
+    },
+    {
+      "id": "enemy.trial.02",
+      "ship": "ship.a_patrol_officer",
+      "squad": 1,
+      "role": "Flagship",
+      "spawn": "enemy.center"
+    },
+    {
+      "id": "enemy.trial.03",
+      "ship": "ship.a_patrol_officer",
+      "squad": 2,
+      "role": "Flagship",
+      "spawn": "enemy.right"
+    }
+  ]
+}

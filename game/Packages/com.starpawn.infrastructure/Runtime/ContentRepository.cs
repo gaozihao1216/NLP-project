@@ -96,6 +96,7 @@ namespace StarPawn.Infrastructure
             var questIds = new HashSet<string>();
             var shipIds = new HashSet<string>();       // ships/*.json 的 id
             var battlefieldIds = new HashSet<string>(); // battlefields/*.json 的 id
+            var scenarioIds = new HashSet<string>(); // battles/*.json 的 id
             var docs = new List<ContentJsonValue>();
             var typedDocs = new List<KeyValuePair<string, ContentJsonValue>>(); // sub → root
 
@@ -131,6 +132,7 @@ namespace StarPawn.Infrastructure
                     if (sub == "quests" && !string.IsNullOrEmpty(id)) questIds.Add(id);
                     if (sub == "ships" && !string.IsNullOrEmpty(id)) shipIds.Add(id);
                     if (sub == "battlefields" && !string.IsNullOrEmpty(id)) battlefieldIds.Add(id);
+                    if (sub == "battles" && !string.IsNullOrEmpty(id)) scenarioIds.Add(id);
 
                     if (sub == "stories" && root.TryGetProperty("nodes", out var nodes)
                         && nodes.ValueKind == ContentJsonKind.Object)
@@ -174,6 +176,17 @@ namespace StarPawn.Infrastructure
                                 if (!string.IsNullOrEmpty(ship) && !shipIds.Contains(ship))
                                     errors.Add($"关卡 {GetString(root, "id")} 引用不存在的舰型: {ship}");
                             }
+                    if (root.TryGetProperty("reinforcements", out var reinforcement) &&
+                        reinforcement.ValueKind == ContentJsonKind.Object &&
+                        reinforcement.TryGetProperty("shipPool", out var pool) &&
+                        pool.ValueKind == ContentJsonKind.Array)
+                        foreach (var entry in pool.EnumerateArray())
+                        {
+                            if (entry.ValueKind != ContentJsonKind.String) continue;
+                            var ship = entry.GetString();
+                            if (!string.IsNullOrEmpty(ship) && !shipIds.Contains(ship))
+                                errors.Add($"关卡 {GetString(root, "id")} 增援引用不存在的舰型: {ship}");
+                        }
                 }
                 if (pair.Key == "skill_units")
                 {
@@ -213,6 +226,13 @@ namespace StarPawn.Infrastructure
                     foreach (var node in nodes.EnumerateObject())
                     {
                         if (node.Value.ValueKind != ContentJsonKind.Object) continue;
+                        if (node.Value.TryGetProperty("battle", out var storyBattle) &&
+                            storyBattle.ValueKind == ContentJsonKind.Object)
+                        {
+                            var scenario = GetString(storyBattle, "scenarioId");
+                            if (!string.IsNullOrEmpty(scenario) && !scenarioIds.Contains(scenario))
+                                errors.Add($"剧情节点 {node.Key} 的剧情战斗引用了不存在的关卡: {scenario}");
+                        }
                         if (node.Value.TryGetProperty("choices", out var choices) && choices.ValueKind == ContentJsonKind.Array)
                             foreach (var c in choices.EnumerateArray())
                             {
@@ -441,6 +461,7 @@ namespace StarPawn.Infrastructure
             var battle = new StoryBattleDefinition
             {
                 MissionId = RequireString(obj, "missionId", where),
+                ScenarioId = GetString(obj, "scenarioId"),
                 OnVictory = RequireString(obj, "onVictory", where),
                 OnDefeat = RequireString(obj, "onDefeat", where),
                 MaxAllyShips = RequireInt(obj, "maxAllyShips", where),

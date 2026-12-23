@@ -242,6 +242,7 @@ namespace UnityEngine
 
     public class Event
     {
+        public KeyCode keyCode { get; set; }
         public static Event current { get; set; } = new Event();
         public EventType type { get; set; } = EventType.Repaint;
         public Vector2 mousePosition { get; set; }
@@ -379,6 +380,7 @@ namespace UnityEngine
     {
         public void Clear() { }
         public void MarkDynamic() { }
+        public void SetNormals(List<Vector3> normals) { }
         public void SetVertices(List<Vector3> inVertices) { }
         public void SetUVs(int channel, List<Vector2> uvs) { }
         public void SetColors(List<Color> inColors) { }
@@ -603,6 +605,7 @@ namespace UnityEngine
 
     public static class GUI
     {
+        public static bool enabled { get; set; } = true;
         public static Matrix4x4 matrix { get; set; }
         public static bool Button(Rect rect, GUIContent content, GUIStyle style) => false;
         public static void Label(Rect rect, GUIContent content, GUIStyle style) { }

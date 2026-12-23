@@ -20,8 +20,7 @@ namespace StarPawn.Fleet.Domain
         }
 
         /// <summary>
-        /// 武器库视图：每艘舰船（主舰、护航舰）各自一个独立升级对象。
-        /// 画面按角色隐藏主舰专属升级项；已击毁/不在编舰船的升级项直接标为不可升级。
+        /// 武器库视图：单舰改装只服务主舰；护航舰强化已并入技能树，不再逐舰列出。
         /// </summary>
         public EquipmentUpgradeView Read(FleetSnapshot fleet, int credits, int alloy)
         {
@@ -37,9 +36,10 @@ namespace StarPawn.Fleet.Domain
             foreach (var ship in fleet.Ships)
             {
                 if (ship == null) continue;
+                if (ship.AssignedRole != SquadRole.Flagship) continue;
                 string definitionId = ship.DefinitionId.ToString();
                 bool destroyed = ship.Readiness == ShipReadiness.Destroyed;
-                var rows = BuildRows(ship.ShipId, ship.AssignedRole == SquadRole.Flagship);
+                var rows = BuildRows(ship.ShipId, true);
                 if (destroyed || !ship.IsInFleet)
                 {
                     string reason = destroyed ? "已击毁，无法升级" : "不在舰队中，无法升级";
@@ -100,6 +100,11 @@ namespace StarPawn.Fleet.Domain
             {
                 reason = "未知升级维度: " + (dimensionId ?? "(空)");
                 return CommandResult.Fail("UPGRADE_DIMENSION_UNKNOWN", reason);
+            }
+            if (role != SquadRole.Flagship)
+            {
+                reason = "护航舰强化已并入技能树，请在技能界面学习护航分支";
+                return CommandResult.Fail("UPGRADE_ESCORT_VIA_SKILL_TREE", reason);
             }
             if (dim.FlagshipOnly && role != SquadRole.Flagship)
             {
@@ -187,6 +192,7 @@ namespace StarPawn.Fleet.Domain
                     Description = dim.Description,
                     Effect = string.IsNullOrEmpty(dim.Effect) ? dim.Id : dim.Effect,
                     IconId = dim.IconId,
+                    Category = dim.Category,
                     FlagshipOnly = dim.FlagshipOnly,
                     Level = level,
                     MaxLevel = dim.MaxLevel,
@@ -252,6 +258,8 @@ namespace StarPawn.Fleet.Domain
                     Branch = def.Branch, ParentId = def.ParentId ?? string.Empty,
                     Depth = def.Depth, Level = level, MaxLevel = def.MaxLevel,
                     PercentPerLevel = def.PercentPerLevel, Effect = def.Effect,
+                    Scope = def.Scope, TargetRole = def.TargetRole,
+                    AmountPerLevel = def.AmountPerLevel,
                     NextCost = hasCost ? cost : 0,
                     Unlocked = unlocked, CanUpgrade = can, Reason = reason,
                     EffectText = EffectText(def, level)
@@ -273,17 +281,30 @@ namespace StarPawn.Fleet.Domain
                 int level = LevelOf(def.Id);
                 if (level <= 0) continue;
                 float value = def.PercentPerLevel * level;
+                SkillBonusSet set = def.Scope == SkillScope.Escort ? bonus.Escort
+                    : def.Scope == SkillScope.Flagship ? bonus.Flagship : bonus.Fleet;
+                if (def.Effect == "escortStorage")
+                {
+                    bonus.EscortStorageCapacityDelta += def.AmountPerLevel * level;
+                    continue;
+                }
                 switch (def.Effect)
                 {
-                    case "damage": bonus.DamageMultiplier *= 1f + value; break;
-                    case "reload": bonus.ReloadMultiplier *= Math.Max(0.2f, 1f - value); break;
-                    case "range": bonus.RangeMultiplier *= 1f + value; break;
-                    case "hull": bonus.HullMultiplier *= 1f + value; break;
-                    case "speed": bonus.SpeedMultiplier *= 1f + value; break;
-                    case "cooldown": bonus.CooldownMultiplier *= Math.Max(0.25f, 1f - value); break;
-                    case "accuracy": bonus.AccuracyAdd += value; break;
-                    case "armor": bonus.ArmorAdd += value; break;
-                    case "shield": bonus.ShieldAdd += value; break;
+                    case "damage":
+                        if (def.TargetRole == SkillTargetRole.Main)
+                            set.MainDamageMultiplier *= 1f + value;
+                        else if (def.TargetRole == SkillTargetRole.Secondary)
+                            set.SecondaryDamageMultiplier *= 1f + value;
+                        else set.DamageMultiplier *= 1f + value;
+                        break;
+                    case "reload": set.ReloadMultiplier *= Math.Max(0.2f, 1f - value); break;
+                    case "range": set.RangeMultiplier *= 1f + value; break;
+                    case "hull": set.HullMultiplier *= 1f + value; break;
+                    case "speed": set.SpeedMultiplier *= 1f + value; break;
+                    case "cooldown": set.CooldownMultiplier *= Math.Max(0.25f, 1f - value); break;
+                    case "accuracy": set.AccuracyAdd += value; break;
+                    case "armor": set.ArmorAdd += value; break;
+                    case "shield": set.ShieldAdd += value; break;
                 }
             }
             return bonus;
@@ -362,17 +383,23 @@ namespace StarPawn.Fleet.Domain
             bool singleUse = def.MaxLevel <= 1;
             string suffix = singleUse ? "" : " / 级";
             string percent = (def.PercentPerLevel * 100f).ToString("0.#") + "%";
+            string scope = def.Scope == SkillScope.Escort ? "护航舰"
+                : def.Scope == SkillScope.Flagship ? "主舰" : "全舰队";
+            string role = def.TargetRole == SkillTargetRole.Main ? "主炮"
+                : def.TargetRole == SkillTargetRole.Secondary ? "副炮" : "";
+            if (def.Effect == "escortStorage")
+                return scope + "仓储 +" + def.AmountPerLevel + " 艘" + suffix;
             switch (def.Effect)
             {
-                case "damage": return "全舰队炮伤 +" + percent + suffix;
-                case "reload": return "全舰队装填 -" + percent + suffix;
-                case "range": return "全舰队射程 +" + percent + suffix;
-                case "hull": return "全舰队血量 +" + percent + suffix;
-                case "speed": return "全舰队速度 +" + percent + suffix;
-                case "cooldown": return "全舰队技能冷却 -" + percent + suffix;
-                case "accuracy": return "全舰队精度 +" + def.PercentPerLevel.ToString("0.00") + suffix;
-                case "armor": return "全舰队装甲减伤 +" + percent + suffix;
-                case "shield": return "全舰队护盾减伤 +" + percent + suffix;
+                case "damage": return scope + role + "伤害 +" + percent + suffix;
+                case "reload": return scope + "装填 -" + percent + suffix;
+                case "range": return scope + "射程 +" + percent + suffix;
+                case "hull": return scope + "血量 +" + percent + suffix;
+                case "speed": return scope + "速度 +" + percent + suffix;
+                case "cooldown": return scope + "技能冷却 -" + percent + suffix;
+                case "accuracy": return scope + "精度 +" + def.PercentPerLevel.ToString("0.00") + suffix;
+                case "armor": return scope + "装甲减伤 +" + percent + suffix;
+                case "shield": return scope + "护盾减伤 +" + percent + suffix;
                 default: return def.Description ?? string.Empty;
             }
         }

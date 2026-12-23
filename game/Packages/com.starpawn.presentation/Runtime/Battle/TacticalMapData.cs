@@ -67,6 +67,10 @@ namespace StarPawn.Presentation
         public IReadOnlyList<TacticalMapEntry> Entries => _entries;
         public Vec3 OriginKm { get; private set; }
         public float DisplayRadiusKm { get; private set; }
+        /// <summary>护航/突破任务的航线；普通战斗为 null。</summary>
+        public BattleRoute Route { get; private set; }
+        /// <summary>护航/突破任务的运输舰与进度快照；普通战斗为 null。</summary>
+        public ConvoySnapshot Convoy { get; private set; }
 
         public void Reset(BattleSnapshot snapshot)
         {
@@ -78,6 +82,8 @@ namespace StarPawn.Presentation
         public void Refresh(BattleSnapshot snapshot)
         {
             _entries.Clear();
+            Convoy = snapshot != null ? snapshot.Convoy : null;
+            Route = Convoy != null ? Convoy.Route : null;
             if (snapshot == null) return;
             if (snapshot.Ships != null)
                 foreach (var ship in snapshot.Ships)

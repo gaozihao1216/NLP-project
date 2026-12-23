@@ -206,7 +206,7 @@ namespace StarPawn.Infrastructure
                         "sortie_patrol", "", 0, 0, "sorties", 1, 0f, 0.03f,
                         "在凯拉星系外围清扫敌方巡逻艇。编成每次不同，是练兵与攒军功最稳的途径。",
                         "击毁边境巡逻编队", "军功 +35 / 信用点 +200"),
-                    Mission("convoy_escort", "星带护航", "护航", "中", "sys.zhongzhou", "battlefield.zhongzhou_gate", "mission.first_contact",
+                    Mission("convoy_escort", "星带护航", "护航", "中", "sys.zhongzhou", "battlefield.zhongzhou_escort", "mission.first_contact",
                         "sortie_convoy", "battlesWon", 1, 0, "convoyRuns", 2, 0.03f, -0.03f,
                         "护送运输舰穿过中州星门附近的陨石带。敌人会抢先占据射击阵位，别只顾追击。",
                         "保护运输舰抵达星门", "信用点 +300"),

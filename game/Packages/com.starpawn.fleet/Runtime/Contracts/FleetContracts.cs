@@ -5,6 +5,17 @@ using StarPawn.Foundation;
 
 namespace StarPawn.Fleet.Contracts
 {
+    /// <summary>舰队与仓库的全局规则常量。</summary>
+    public static class FleetRules
+    {
+        /// <summary>仓库中默认可存储的护航舰数量上限；技能树的护航仓储在此基础上一级 +5。</summary>
+        public const int BaseEscortStorageCapacity = 20;
+        /// <summary>舰队编成上限，与战斗层的分队编号 0..3 对齐。</summary>
+        public const int MaxSquads = 4;
+        // 保留舰册身份和维修资格，但未编入任何出战分队。
+        public const int EscortReserve = -1;
+    }
+
     /// <summary>战备状态。决定能否出战，与战场内 IsAlive 是两套概念。</summary>
     public enum ShipReadiness { Ready, Damaged, InRepair, Destroyed }
 
@@ -504,6 +515,14 @@ namespace StarPawn.Fleet.Contracts
     public interface IFleetService
     {
         FleetSnapshot Read();
+        /// <summary>把新获得的舰船写入仓库；不改变经济账本，付款与容量校验由应用层在同一事务内完成。</summary>
+        CommandResult AddShip(OwnedShipState ship);
+        /// <summary>
+        /// 把一艘舰编入指定舰队（0 起始编号）。主舰目标舰队已有主舰时两舰互换位置；
+        /// 护航舰受每队护航上限限制。只改编成，不改变战备与伤害状态。
+        /// </summary>
+        CommandResult AssignSquad(EntityId shipId, int squadIndex);
+        CommandResult ApplyFormation(Dictionary<EntityId, int> assignments);
         CommandResult SetRole(EntityId shipId, SquadRole role);
         CommandResult SetFormation(EntityId[] shipIds);
         /// <summary>

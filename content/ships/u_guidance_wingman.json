@@ -50,6 +50,7 @@
         "weaponKind": "Missile",
         "platform": "GuidanceTurret",
         "mountPort": "Bow",
+        "role": "main",
         "shellVelocity": 700,
         "range": 1800,
         "reloadSeconds": 6,

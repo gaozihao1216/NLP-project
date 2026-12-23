@@ -9,6 +9,9 @@
 // 提示靠辅助状态及结果序号变化判断——不解析事件文案，也不自己记一份状态。
 
 using UnityEngine;
+using EscortPlan = StarPawn.Fleet.Contracts.EscortPlan;
+using ShipOption = StarPawn.Fleet.Contracts.PreBattleShipOption;
+using System.Collections.Generic;
 using StarPawn.Combat.Contracts;
 using StarPawn.Narrative.Contracts;
 using StarPawn.Foundation;
@@ -39,8 +42,7 @@ namespace StarPawn.Presentation
         private GUIStyle _storyTitleStyle;
         private GUIStyle _storyBodyStyle;
         private GUIStyle _storyHintStyle;
-        private GUIStyle _preBattleButtonStyle;
-        private GUIStyle _preBattleLockedStyle;
+        private readonly GUIStyle _hitArea = new GUIStyle();
         private Vector2 _preBattleScroll;
         private string _banner;
         private float _bannerUntil;
@@ -74,6 +76,7 @@ namespace StarPawn.Presentation
                 DrawPreBattlePanel();
                 return;
             }
+            _changeSlot = -1;
             if (Controller.StarMapVisible) return;
             if (Controller.StoryVisible)
             {
@@ -113,10 +116,6 @@ namespace StarPawn.Presentation
             _storyTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 17, wordWrap = true };
             _storyBodyStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
             _storyHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
-            _preBattleButtonStyle = new GUIStyle(GUI.skin.button)
-            { fontSize = 12, alignment = TextAnchor.MiddleLeft };
-            _preBattleLockedStyle = new GUIStyle(GUI.skin.box)
-            { fontSize = 12, alignment = TextAnchor.MiddleLeft };
         }
 
         private void DrawStoryPanel()
@@ -196,124 +195,186 @@ namespace StarPawn.Presentation
 
         // ---- 战前选舰面板：从武器库自由挑选不超过本场携带上限的出战舰 ----
 
+        private int _changeSlot = -1;
+        private GUIStyle _fleetText;
+        private static readonly Color Aqua = new Color(.31f,.88f,.96f);
+        private static readonly Color Muted = new Color(.62f,.73f,.83f);
+        private static readonly Color Edge = new Color(.16f,.28f,.38f);
+        private static readonly Color Surface = new Color(.052f,.098f,.155f);
+        private static readonly Color Accent = new Color(.065f,.34f,.44f);
+        private static readonly Color Gold = new Color(1f,.74f,.35f);
+
+        private void Caption(Rect r, string text, Color color, int size = 13, bool center = false)
+        {
+            if (_fleetText == null) _fleetText = new GUIStyle(GUI.skin.label)
+                { clipping = TextClipping.Clip, wordWrap = false };
+            _fleetText.fontSize = size;
+            _fleetText.normal.textColor = color;
+            _fleetText.alignment = center ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
+            GUI.Label(r, text, _fleetText);
+        }
+
+        private bool FleetButton(Rect r, string label, bool active = true, bool accent = false, int size = 13)
+        {
+            bool hover = active && GUI.enabled && r.Contains(Event.current.mousePosition);
+            Paint(r, hover ? new Color(.1f,.44f,.55f) : accent && active ? Accent : new Color(.085f,.15f,.22f));
+            Frame(r, hover || (active && accent) ? Aqua : Edge, 1);
+            Caption(r, label, active ? Color.white : Muted, size, true);
+            return active && GUI.Button(r, "", _hitArea);
+        }
+
         private void DrawPreBattlePanel()
         {
-            EnsureStoryStyles();
-            GUI.Box(new Rect(0f, 0f, Screen.width, Screen.height), "");
             var view = Controller.PreBattle;
             if (view == null)
             {
-                GUI.Label(new Rect(40f, 40f, 400f, 40f), "战前选舰数据不可用", _storyTitleStyle);
-                if (GUI.Button(new Rect(40f, 90f, 160f, 34f), "返回")) Controller.CancelPreBattle();
+                if (GUI.Button(new Rect(40,40,160,36), "返回剧情")) Controller.CancelPreBattle();
                 return;
             }
-            float panelW = Mathf.Min(980f, Screen.width - 40f);
-            float panelH = Mathf.Min(760f, Screen.height - 40f);
-            float left = (Screen.width - panelW) * 0.5f;
-            float top = Mathf.Max(18f, (Screen.height - panelH) * 0.5f);
-            GUI.Box(new Rect(left, top, panelW, panelH), "");
-
-            int picked = 0, flagships = 0;
-            bool[] selectedFlagSquads = new bool[BattleRules.MaxSquads];
-            if (view.Ships != null)
-            {
-                foreach (var option in view.Ships)
-                {
-                    if (option == null || !option.Selected || !option.CanDeploy) continue;
-                    picked++;
-                    if (option.IsFlagship)
-                    {
-                        flagships++;
-                        if (option.SquadIndex >= 0 && option.SquadIndex < selectedFlagSquads.Length)
-                            selectedFlagSquads[option.SquadIndex] = true;
-                    }
-                }
-            }
-            GUI.Label(new Rect(left + 24f, top + 12f, panelW - 48f, 28f),
-                string.IsNullOrEmpty(view.Title) ? "出击准备 · 选择出战舰队" : view.Title, _storyTitleStyle);
-            GUI.Label(new Rect(left + 24f, top + 42f, panelW - 48f, 38f),
-                "本场最多携带 " + view.MaxShips + " 艘舰船（主舰最多 " + view.MaxFlagships +
-                " 艘）。已选 " + picked + " / " + view.MaxShips + " 艘，主舰 " + flagships + " / " +
-                view.MaxFlagships + " 艘。必须先选择主舰，才能选择该分队的护航舰；开战后用数字键 1-" +
-                Mathf.Max(1, flagships) + " 切换已选主舰。", _storyBodyStyle);
-
-            float messageY = top + 84f;
-            if (!string.IsNullOrEmpty(Controller.PreBattleMessage))
-            {
-                GUI.Label(new Rect(left + 24f, messageY, panelW - 48f, 22f),
-                    Controller.PreBattleMessage, _storyHintStyle);
-            }
-            float listTop = top + 112f;
-            float footerH = 58f;
-            var listRect = new Rect(left + 16f, listTop, panelW - 32f, panelH - (listTop - top) - footerH);
-            if (view.Ships == null || view.Ships.Length == 0)
-            {
-                GUI.Label(new Rect(listRect.x + 12f, listRect.y + 12f, listRect.width - 24f, 30f),
-                    "武器库中没有舰船。", _storyBodyStyle);
-            }
-            else
-            {
-                int lines = (view.Ships.Length + 1) / 2;
-                float rowW = (listRect.width - 36f) * 0.5f;
-                float contentH = Mathf.Max(listRect.height, lines * 76f + 8f);
-                _preBattleScroll = GUI.BeginScrollView(listRect, _preBattleScroll,
-                    new Rect(0f, 0f, listRect.width - 18f, contentH));
-                for (int i = 0; i < view.Ships.Length; i++)
-                {
-                    var option = view.Ships[i];
-                    if (option == null) continue;
-                    int col = i % 2;
-                    int lineIndex = i / 2;
-                    var row = new Rect(4f + col * (rowW + 12f), lineIndex * 76f, rowW, 68f);
-                    string name = string.IsNullOrEmpty(option.Name) ? option.ShipId.ToString() : option.Name;
-                    int hullPct = Mathf.RoundToInt(Mathf.Clamp01(option.HullIntegrity01) * 100f);
-                    bool needsFlagship = !option.IsFlagship &&
-                        !(option.SquadIndex >= 0 && option.SquadIndex < selectedFlagSquads.Length &&
-                          selectedFlagSquads[option.SquadIndex]);
-                    bool clickable = option.CanDeploy && !needsFlagship;
-                    string prefix = option.Selected && clickable ? "▶ 已选  " :
-                        clickable ? "    可选  " :
-                        needsFlagship && option.CanDeploy ? "    需主舰  " : "    锁定  ";
-                    string text = prefix +
-                        name + " · " + (string.IsNullOrEmpty(option.ShipClass) ? "未知舰型" : option.ShipClass) +
-                        "\n    " + RoleText(option.AssignedRole) + " 分队 " + (option.SquadIndex + 1) +
-                        " · " + (option.StatusText ?? "") +
-                        (needsFlagship && option.CanDeploy ? " · 需先选择该分队主舰" : "") +
-                        " · 舰体 " + hullPct + "%";
-                    if (clickable)
-                    {
-                        Color previous = GUI.backgroundColor;
-                        if (option.Selected) GUI.backgroundColor = new Color(0.45f, 0.78f, 1f, 1f);
-                        bool clicked = GUI.Button(row, text, _preBattleButtonStyle);
-                        GUI.backgroundColor = previous;
-                        if (clicked) Controller.TogglePreBattleShip(option.ShipId);
-                    }
-                    else
-                    {
-                        GUI.Box(row, text, _preBattleLockedStyle);
-                    }
-                }
-                GUI.EndScrollView();
-            }
-
-            float buttonY = top + panelH - footerH + 8f;
-            if (GUI.Button(new Rect(left + 24f, buttonY, 160f, 36f), "返回剧情")) Controller.CancelPreBattle();
-            string confirmLabel = picked == 0 ? "确认出击（请先选舰）" :
-                "确认出击（" + picked + " 艘）";
-            if (GUI.Button(new Rect(left + panelW - 284f, buttonY, 260f, 36f), confirmLabel))
+            var plan = new EscortPlan(view);
+            int change = _changeSlot;
+            bool enabled = GUI.enabled;
+            if (change >= 0) GUI.enabled = false;
+            Paint(new Rect(0,0,Screen.width,Screen.height), new Color(.018f,.036f,.072f,.98f));
+            float w = Mathf.Min(1240, Screen.width - 32);
+            float x = (Screen.width - w) / 2;
+            float y = Mathf.Max(10, (Screen.height - 670) / 2);
+            float foot = Mathf.Min(Screen.height - 54, y + 622);
+            Caption(new Rect(x,y,w*.5f,34), "舰队编成   /   出击准备", Color.white, 21);
+            Caption(new Rect(x+w*.5f,y,w*.5f,34),
+                $"出战主舰   {plan.ActiveFlags} / {view.MaxFlagships}       出战舰船   {plan.ActiveShips} / {view.MaxShips}", Aqua, 15, true);
+            Paint(new Rect(x,y+42,w,58), Surface);
+            Paint(new Rect(x,y+42,3,58), Aqua);
+            Caption(new Rect(x+14,y+45,w-24,26),
+                $"公共护航舰池     储备  {plan.Reserve}      已分配  {plan.Total-plan.Reserve}      可用总数  {plan.Total}", Aqua, 15);
+            Caption(new Rect(x+14,y+70,w-24,24), "点击格子直接设定数量，减员归还公共池。待命保留编成，超出携带上限的护航舰留守。", Muted, 12);
+            int columns = w >= 926 ? 4 : w >= 460 ? 2 : 1;
+            float h = foot - y - 148;
+            const float cardH = 460;
+            float contentH = ((plan.Counts.Length + columns - 1) / columns) * (cardH + 10);
+            float width = w - (contentH > h ? 20 : 0);
+            float cardW = (width - (columns-1)*10) / columns;
+            _preBattleScroll = GUI.BeginScrollView(new Rect(x,y+112,w,h), _preBattleScroll,
+                new Rect(0,0,width,contentH));
+            for (int i=0; i<plan.Counts.Length; i++)
+                DrawSquad(plan, i, (i%columns)*(cardW+10), (i/columns)*(cardH+10), cardW, cardH);
+            GUI.EndScrollView();
+            Caption(new Rect(x,foot-33,w,28), Controller.PreBattleMessage ??
+                (plan.Total == 0 ? "暂无可用护航舰" : "三排编队格各容纳 5 艘护航舰，数字表示已分配数量。"), Gold);
+            float unit = (w-32)/6;
+            if (FleetButton(new Rect(x,foot,unit,38),"返回剧情")) Controller.CancelPreBattle();
+            if (FleetButton(new Rect(x+unit+8,foot,unit,38),"平均分配",plan.ActiveFlags>0))
+                Controller.SetEscortCounts(plan.Balanced());
+            if (FleetButton(new Rect(x+2*(unit+8),foot,unit,38),"全部清空",plan.Total>plan.Reserve))
+                Controller.SetEscortCounts(new int[plan.Counts.Length]);
+            if (FleetButton(new Rect(x+3*(unit+8),foot,unit,38),"恢复编成")) Controller.RestoreFormation();
+            if (FleetButton(new Rect(x+4*(unit+8),foot,2*unit,38), $"确认出击 · {plan.ActiveShips} 艘",plan.ActiveFlags>0,true,15))
                 Controller.ConfirmPreBattle();
+            GUI.enabled = enabled;
+            if (change >= 0) DrawFlagPicker(plan.Flags,change);
         }
 
-        private static string RoleText(StarPawn.Fleet.Contracts.SquadRole role)
+        private void DrawSquad(EscortPlan plan, int i, float x, float y, float w, float h)
         {
-            switch (role)
+            var flag = plan.Flags[i];
+            bool present = flag != null && flag.IsInFleet && !flag.IsDestroyed;
+            bool ready = present && flag.CanDeploy;
+            bool active = ready && flag.Selected;
+            var accent = active ? Aqua : Muted;
+            var card = new Rect(x,y,w,h);
+            Paint(card,Surface);
+            Frame(card,active ? Aqua : Edge,1);
+            Paint(new Rect(x,y,w,3),active ? Aqua : Edge);
+            x+=14; w-=28;
+            Caption(new Rect(x,y+10,w-78,26), $"0{i+1}   /   舰队",accent,15);
+            Caption(new Rect(x+w-78,y+10,78,26),active ? "出战" : present ? "待命" : "空位",accent,13,true);
+            Paint(new Rect(x,y+40,w,96),new Color(.027f,.065f,.108f));
+            if (flag != null)
             {
-                case StarPawn.Fleet.Contracts.SquadRole.Flagship: return "主舰";
-                case StarPawn.Fleet.Contracts.SquadRole.Escort: return "护航舰";
-                case StarPawn.Fleet.Contracts.SquadRole.Scout: return "侦察舰";
-                case StarPawn.Fleet.Contracts.SquadRole.Carrier: return "载机舰";
-                default: return role.ToString();
+                var icon = Controller.Icons?.Ship(new ContentId(flag.DefinitionId),true,BattleIconStyle.Solid);
+                if (icon != null)
+                {
+                    GUI.color = accent;
+                    GUI.DrawTexture(new Rect(x+6,y+48,56,56),icon,ScaleMode.ScaleToFit);
+                    GUI.color = Color.white;
+                }
+                float offset = icon != null ? 68 : 8;
+                Caption(new Rect(x+offset,y+49,w-offset,27),flag.Name,Color.white,15);
+                Caption(new Rect(x+offset,y+76,w-offset,24),flag.ShipClass,Muted,12);
+                Caption(new Rect(x+6,y+100,w-12,24),$"{flag.StatusText}   ·   舰体 {flag.HullIntegrity01:P0}",Muted,12);
+                Paint(new Rect(x+8,y+125,w-16,4),Edge);
+                Paint(new Rect(x+8,y+125,(w-16)*flag.HullIntegrity01,4),flag.HullIntegrity01<.6f ? Gold : Aqua);
             }
+            else Caption(new Rect(x,y+40,w,96),"＋   配置主舰",Muted,16,true);
+            if (ready && GUI.Button(new Rect(x,y+40,w,96),"",_hitArea)) Controller.TogglePreBattleShip(flag.ShipId);
+            if (!present && GUI.Button(new Rect(x,y+40,w,96),"",_hitArea)) _changeSlot=i;
+            if (FleetButton(new Rect(x,y+146,w,30),present ? "更换 / 调动主舰" : "选择主舰")) _changeSlot=i;
+            int n = plan.Counts[i];
+            int max = Mathf.Min(EscortPlan.Limit,n+plan.Reserve);
+            Caption(new Rect(x,y+184,w,24),$"护航舰   {n} / {EscortPlan.Limit}      随行 {plan.Deployed[i]}",accent,13);
+            int target = n;
+            if (FleetButton(new Rect(x,y+214,46,34),"−",n>0,false,20)) target--;
+            Caption(new Rect(x+46,y+212,w-92,38),n.ToString("D2"),Color.white,23,true);
+            if (FleetButton(new Rect(x+w-46,y+214,46,34),"+",ready && n<max,false,20)) target++;
+            float cell=(w-16)/5;
+            for (int k=1;k<=EscortPlan.Limit;k++)
+            {
+                var r=new Rect(x+((k-1)%5)*(cell+4),y+260+((k-1)/5)*29,cell,25);
+                bool valid = k<=max && (ready || k<=n);
+                bool hover = valid && GUI.enabled && r.Contains(Event.current.mousePosition);
+                Paint(r,hover ? Aqua : k<=n ? (active ? Accent : Edge) : new Color(.03f,.07f,.115f));
+                Frame(r,k<=n ? accent : Edge,1);
+                Caption(r,k.ToString(),hover ? Surface : k<=n ? Color.white : valid ? Muted : Edge,12,true);
+                if (valid && GUI.Button(r,"",_hitArea)) target=k;
+            }
+            if (FleetButton(new Rect(x,y+355,w/2-3,30),"清空",n>0)) target=0;
+            if (FleetButton(new Rect(x+w/2+3,y+355,w/2-3,30),"补满",ready && n<max)) target=max;
+            if (target!=n)
+            {
+                var counts=(int[])plan.Counts.Clone();
+                counts[i]=target;
+                Controller.SetEscortCounts(counts);
+            }
+            if (FleetButton(new Rect(x,y+402,w,42),!ready ? "暂无可出战主舰" : active ? "已出战 · 点击待命" : "加入出战",ready,active,14))
+                Controller.TogglePreBattleShip(flag.ShipId);
+        }
+        private void DrawFlagPicker(ShipOption[] flags,int slot)
+        {
+            float w=Mathf.Min(540,Screen.width-32);
+            var box=new Rect((Screen.width-w)/2,(Screen.height-320)/2,w,320);
+            var e=Event.current;
+            if ((e.type==EventType.KeyDown && e.keyCode==KeyCode.Escape) ||
+                (e.type==EventType.MouseDown && !box.Contains(e.mousePosition)))
+            {
+                _changeSlot=-1;
+                e.Use();
+                return;
+            }
+            Paint(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.02f,.04f,.83f));
+            Paint(box,Surface);
+            Frame(box,Edge,1);
+            float x=box.x+18, y=box.y+14;
+            var source=flags[slot];
+            bool filled=source!=null && source.IsInFleet && !source.IsDestroyed;
+            Caption(new Rect(x,y,w-36,30),$"舰队 {slot+1}   /   选择主舰",Aqua,18);
+            Caption(new Rect(x,y+32,w-36,24),"主舰可直接互换，护航编成保留在原舰队。",Muted);
+            float width=(w-46)/2;
+            for(int i=0;i<flags.Length;i++)
+            {
+                var other=flags[i];
+                bool occupied=other!=null && other.IsInFleet && !other.IsDestroyed;
+                var r=new Rect(x+(i%2)*(width+10),y+68+(i/2)*85,width,76);
+                string action=i==slot ? "当前舰队" : filled && occupied ? "交换主舰" :
+                    occupied ? "调入主舰" : filled ? "调往空位" : "空位";
+                if (FleetButton(r,$"舰队 {i+1}   ·   {action}\n{(occupied ? other.Name : "未配置")}",
+                    i!=slot && (filled || occupied),i!=slot && (filled || occupied)))
+                {
+                    _changeSlot=-1;
+                    Controller.AssignPreBattleSquad(filled ? source.ShipId : other.ShipId,filled ? i : slot);
+                    return;
+                }
+            }
+            if (FleetButton(new Rect(x,y+246,w-36,38),"取消   Esc")) _changeSlot=-1;
         }
 
         // ---- 飞行辅助：状态行与提示 ----

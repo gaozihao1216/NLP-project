@@ -90,6 +90,10 @@ namespace StarPawn.Bootstrap
                     string.IsNullOrEmpty(contentRoot)
                         ? new BuiltinSkillTreeSource().Get()
                         : new JsonSkillTreeSource(contentRoot).Get()),
+                Shop = new FakeShopService(
+                    string.IsNullOrEmpty(contentRoot)
+                        ? new BuiltinShopSource().Get()
+                        : new JsonShopSource(contentRoot).Get()),
                 Collection = new FakeCollectionService()
             };
             return new CampaignFacade(services);

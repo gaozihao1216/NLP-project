@@ -214,6 +214,12 @@ namespace StarPawn.Combat.Contracts
     }
 
     /// <summary>
+    /// 炮座在舰上的职能：主炮吃技能树的「主炮强化」，副炮吃「副炮齐射」。
+    /// 旧配置未写 role 时按主炮处理，保证历史数据与技能树只有一个口径。
+    /// </summary>
+    public enum TurretRole { Main = 0, Secondary = 1 }
+
+    /// <summary>
     /// 技能单位职能分类：区分巡逻/制导/标记/护航，决定可装配的炮台与行为分支。
     /// 数据层字段；按职能的行为差异尚未接入。
     /// </summary>
@@ -550,6 +556,8 @@ namespace StarPawn.Combat.Contracts
         public readonly float HomingRangeKm;
         /// <summary>热标记强度 0..1（行为未实现，仅存数据）。非标记枪为 0。</summary>
         public readonly float HeatMarkStrength01;
+        /// <summary>炮座职能：主炮 / 副炮。默认主炮，兼容旧配置。</summary>
+        public readonly TurretRole Role;
 
         public TurretProfile(string id,
             float mountRightKm, float mountUpKm, float mountForwardKm,
@@ -557,7 +565,8 @@ namespace StarPawn.Combat.Contracts
             float reloadSeconds, float damage, float shellVelocityKps, float maxRangeKm,
             DamageChannel channel, WeaponKind kind = WeaponKind.Cannon, float chargeSeconds = 0f,
             TurretPlatform? platform = null, TurretMountPort mountPort = TurretMountPort.Unspecified,
-            float guidedFlightKm = 0f, float homingRangeKm = 0f, float heatMarkStrength01 = 0f)
+            float guidedFlightKm = 0f, float homingRangeKm = 0f, float heatMarkStrength01 = 0f,
+            TurretRole role = TurretRole.Main)
         {
             Id = string.IsNullOrEmpty(id) ? "gun" : id;
             MountRightKm = mountRightKm;
@@ -579,6 +588,7 @@ namespace StarPawn.Combat.Contracts
             GuidedFlightKm = Math.Max(0f, guidedFlightKm);
             HomingRangeKm = Math.Max(0f, homingRangeKm);
             HeatMarkStrength01 = heatMarkStrength01 < 0f ? 0f : (heatMarkStrength01 > 1f ? 1f : heatMarkStrength01);
+            Role = role;
         }
 
         /// <summary>旧配置未写 platform 时的推导：仅用于让历史配置继续工作。</summary>

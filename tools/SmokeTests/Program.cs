@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using StarPawn.Application;
 using StarPawn.Bootstrap;
 using StarPawn.Combat.Content;
@@ -569,7 +570,8 @@ internal static class Program
             Combat = new StarPawn.Combat.Domain.FakeCombatRuntime(),
             // 配置源用内置镜像：契约测试不该依赖磁盘上 content 是否存在。
             Ships = ShipCatalog.Builtin,
-            Advisor = new StarPawn.Officer.Domain.RuleBasedOfficer()
+            Advisor = new StarPawn.Officer.Domain.RuleBasedOfficer(),
+            Shop = new FakeShopService(new BuiltinShopSource().Get())
         };
         facade = new CampaignFacade(s);
         return s;
@@ -675,6 +677,7 @@ internal static class Program
             if (x.Channel != y.Channel) d.Add(p + ".channel " + x.Channel + "≠" + y.Channel);
             if (x.Platform != y.Platform) d.Add(p + ".platform " + x.Platform + "≠" + y.Platform);
             if (x.MountPort != y.MountPort) d.Add(p + ".mountPort " + x.MountPort + "≠" + y.MountPort);
+            if (x.Role != y.Role) d.Add(p + ".role " + x.Role + "≠" + y.Role);
             Num(p + ".guidedFlightKm", x.GuidedFlightKm, y.GuidedFlightKm);
             Num(p + ".homingRangeKm", x.HomingRangeKm, y.HomingRangeKm);
             Num(p + ".heatMark", x.HeatMarkStrength01, y.HeatMarkStrength01);
@@ -1126,7 +1129,8 @@ internal static class Program
             Countermeasures = CountermeasureCatalog.Builtin,
             Advisor = new StarPawn.Officer.Domain.RuleBasedOfficer(),
             EquipmentUpgrades = new FakeEquipmentUpgradeService(definition),
-            SkillTree = new FakeSkillTreeService(new BuiltinSkillTreeSource().Get())
+            SkillTree = new FakeSkillTreeService(new BuiltinSkillTreeSource().Get()),
+            Shop = new FakeShopService(new BuiltinShopSource().Get())
         };
     }
 
@@ -1193,14 +1197,11 @@ internal static class Program
             else
             {
                 escortCount++;
-                if (target.Upgrades.Length != 7) rowsOk = false;
-                foreach (var row in target.Upgrades)
-                    if (row.FlagshipOnly || row.DimensionId == "engine" || row.DimensionId == "control")
-                        rowsOk = false;
+                rowsOk = false;
             }
         }
-        Check("武器库按单舰列出全部24艘（4主舰+20护航舰）",
-            view.Ships.Length == 24 && flagCount == 4 && escortCount == 20 && rowsOk &&
+        Check("武器库只列出4艘主舰（护航舰强化已并入技能树）",
+            view.Ships.Length == 4 && flagCount == 4 && escortCount == 0 && rowsOk &&
             flagSeed != null && flagSeed.Upgrades.Length == 9,
             "total=" + view.Ships.Length + " flags=" + flagCount + " escorts=" + escortCount +
             " rowsOk=" + rowsOk);
@@ -1233,43 +1234,37 @@ internal static class Program
             " cur=" + repairFlag.CurrentHull + " missing=" + repairFlag.MissingHull +
             " cost=" + repairFlag.AlloyCost);
 
-        // 护航舰逐舰升级：仅该舰获得强化，同分队其他护航舰保持原等级。
+        // 护航舰强化并入技能树：逐舰升级入口关闭，护航分支同时作用于全部护航舰。
         var escortId = new EntityId("ship.esc.001");
         var siblingId = new EntityId("ship.esc.ring.0.1");
         int cDeny = Credits(services), aDeny = Alloy(services);
         var escortDenied = facade.UpgradeEquipment(escortId, "engine");
-        Check("护航舰不能升级主舰专属项",
-            !escortDenied.Success && escortDenied.Error.Code == "UPGRADE_FLAGSHIP_ONLY" &&
+        var escortHullDenied = facade.UpgradeEquipment(escortId, "hull");
+        Check("护航舰不再逐舰升级，提示前往技能树",
+            !escortDenied.Success && escortDenied.Error.Code == "UPGRADE_ESCORT_VIA_SKILL_TREE" &&
+            !escortHullDenied.Success && escortHullDenied.Error.Code == "UPGRADE_ESCORT_VIA_SKILL_TREE" &&
             Credits(services) == cDeny && Alloy(services) == aDeny, escortDenied.Error.Code);
 
-        var escortHull = facade.UpgradeEquipment(escortId, "hull");
-        var escortGun = facade.UpgradeEquipment(escortId, "mainGun");
-        var view2 = facade.ReadEquipment();
-        var escortView = Array.Find(view2.Ships, s => s.ShipId.Equals(escortId));
-        var siblingView = Array.Find(view2.Ships, s => s.ShipId.Equals(siblingId));
-        Check("单舰升级只写入该舰，同分队其他护航舰不受影响",
-            escortHull.Success && escortGun.Success &&
-            UpgradeLevelOf(escortView, "hull") == 1 && UpgradeLevelOf(escortView, "mainGun") == 1 &&
-            UpgradeLevelOf(siblingView, "hull") == 0 && UpgradeLevelOf(siblingView, "mainGun") == 0,
-            "escort hull=" + UpgradeLevelOf(escortView, "hull") +
-            " mainGun=" + UpgradeLevelOf(escortView, "mainGun") +
-            " sibling hull=" + UpgradeLevelOf(siblingView, "hull"));
+        services.Economy.Grant(new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = 30 }, "测试");
+        bool escortTree = facade.UpgradeSkillNode("tree.command_core").Success &&
+            facade.UpgradeSkillNode("tree.escort_wing").Success &&
+            facade.UpgradeSkillNode("tree.escort_secondary").Success &&
+            facade.UpgradeSkillNode("tree.escort_main").Success &&
+            facade.UpgradeSkillNode("tree.escort_armor").Success;
+        Check("护航分支节点可学习（主炮 / 副炮 / 装甲）", escortTree);
 
-        // 已击毁舰船：保留在武器库并标记，但不可升级、维修、出击。
+        // 已击毁舰船：保留在仓库中但不可升级、维修、出击。
         var deadId = new EntityId("ship.esc.ring.0.2");
         services.Fleet.ApplyBattleDamage(new[]
         {
             new ShipDamageReport { ShipId = deadId, IsLost = true, HullAfter01 = 0f }
         });
-        var deadShipView = Array.Find(facade.ReadEquipment().Ships, s => s.ShipId.Equals(deadId));
         int cDead = Credits(services), aDead = Alloy(services);
         var deadUpgrade = facade.UpgradeEquipment(deadId, "hull");
         var deadRepair = facade.RepairShip(deadId);
         var preBattle = facade.ReadPreBattleView();
         var deadOption = Array.Find(preBattle.Ships, s => s.ShipId.Equals(deadId));
-        Check("已击毁舰保留在武器库但不可升级/维修/出击",
-            deadShipView != null && deadShipView.IsDestroyed && !deadShipView.IsInFleet &&
-            Array.TrueForAll(deadShipView.Upgrades, r => !r.CanUpgrade && !string.IsNullOrEmpty(r.Reason)) &&
+        Check("已击毁舰保留在仓库但不可升级/维修/出击",
             !deadUpgrade.Success && deadUpgrade.Error.Code == "SHIP_DESTROYED" &&
             !deadRepair.Success && deadRepair.Error.Code == "SHIP_DESTROYED" &&
             Credits(services) == cDead && Alloy(services) == aDead &&
@@ -1298,12 +1293,20 @@ internal static class Program
             " inherited=" + flagEntry.InheritedHull01);
 
         var destroyerBase = ShipCatalog.Builtin.Get("ship.d_destroyer");
+        // 护航编队 +5%、护航主炮 +10%（只吃主炮）、护航副炮 +12%（只吃副炮），
+        // 且同一套增益同时作用于同型的所有护航舰。
+        float escortGeneral = 1.05f * 1.05f; // 联合作战核心 + 护航编队
+        float escortMain = escortGeneral * 1.10f;
+        float escortSecondary = escortGeneral * 1.12f;
         bool escortsScaled = escortEntry != null && siblingEntry != null && !deadLaunched &&
-            Math.Abs(escortEntry.Stats.MaxHull - destroyerBase.MaxHull * 1.08f) < 0.05f &&
-            Math.Abs(escortEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage * 1.06f) < 0.01f &&
+            Math.Abs(escortEntry.Stats.MaxHull - destroyerBase.MaxHull) < 0.05f &&
+            Math.Abs(escortEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage * escortMain) < 0.01f &&
+            Math.Abs(escortEntry.Stats.Turrets[1].Damage - destroyerBase.Turrets[1].Damage * escortMain) < 0.01f &&
+            Math.Abs(escortEntry.Stats.Turrets[2].Damage - destroyerBase.Turrets[2].Damage * escortSecondary) < 0.01f &&
             Math.Abs(siblingEntry.Stats.MaxHull - destroyerBase.MaxHull) < 0.05f &&
-            Math.Abs(siblingEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage) < 0.01f;
-        Check("护航舰单舰升级只作用于该舰并进入战斗输入",
+            Math.Abs(siblingEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage * escortMain) < 0.01f &&
+            Math.Abs(siblingEntry.Stats.Turrets[2].Damage - destroyerBase.Turrets[2].Damage * escortSecondary) < 0.01f;
+        Check("护航分支增益同时作用于同型护航舰并进入战斗输入",
             escortsScaled && !deadLaunched,
             "escort=" + (escortEntry == null ? "null" :
                 "hull=" + escortEntry.Stats.MaxHull + " dmg=" + escortEntry.Stats.Turrets[0].Damage) +
@@ -1320,7 +1323,7 @@ internal static class Program
         Check("真实战斗运行时使用升级后的最大血量并保持当前血量",
             flagSnap != null && Math.Abs(flagSnap.MaxHull - 992f) < 0.05f &&
             Math.Abs(flagSnap.Hull - 400f) < 0.1f &&
-            escortSnap != null && Math.Abs(escortSnap.MaxHull - destroyerBase.MaxHull * 1.08f * 2.5f) < 0.1f,
+            escortSnap != null && Math.Abs(escortSnap.MaxHull - destroyerBase.MaxHull * 2.5f) < 0.1f,
             flagSnap == null ? "no-ship" : "hull=" + flagSnap.Hull + "/" + flagSnap.MaxHull +
             " escortMax=" + (escortSnap == null ? -1f : escortSnap.MaxHull));
 
@@ -1471,6 +1474,220 @@ internal static class Program
             " local=" + input.ThrustSetpoint);
     }
 
+    private static void TestShopAndEscortStorage()
+    {
+        var definition = new BuiltinEquipmentUpgradeSource().Get();
+
+        // 商店后端：余额足够时扣两种资源、写入仓库一艘护航舰。
+        var services = BuildEquipmentServices(definition, false);
+        var facade = new CampaignFacade(services);
+        services.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Credits, Amount = 1000 }, "测试");
+        services.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Alloy, Amount = 200 }, "测试");
+        var shop0 = facade.ReadShop();
+        int c0 = Credits(services), a0 = Alloy(services);
+        int shipsBefore = services.Fleet.Read().Ships.Length;
+        var buy = facade.BuyShopItem("shop.d_destroyer");
+        var fleetAfterBuy = services.Fleet.Read();
+        var boughtShip = Array.Find(fleetAfterBuy.Ships, s => !s.ShipId.Equals(new EntityId("ship.flag.001")) &&
+            !s.ShipId.Equals(new EntityId("ship.esc.001")));
+        Check("商店购买：校验通过后扣信用点与合金并写入仓库护航舰",
+            shop0 != null && buy.Success &&
+            Credits(services) == c0 - 300 && Alloy(services) == a0 - 60 &&
+            fleetAfterBuy.Ships.Length == shipsBefore + 1 && boughtShip != null &&
+            boughtShip.AssignedRole == StarPawn.Fleet.Contracts.SquadRole.Escort &&
+            boughtShip.IsInFleet && boughtShip.Readiness == ShipReadiness.Ready &&
+            facade.ReadEquipment().EscortStorageUsed == 2 &&
+            facade.ReadShop().EscortStorageUsed == 2,
+            buy.Error.Code + " ships=" + fleetAfterBuy.Ships.Length +
+            " credits=" + Credits(services) + " alloy=" + Alloy(services));
+
+        // 信用点不足：拒绝且不扣任何资源、不新增舰船。
+        int cDrain = Credits(services);
+        services.Economy.Pay(new ResourceAmount { Kind = ResourceKind.Credits, Amount = cDrain }, "测试");
+        int aPoor = Alloy(services);
+        int countPoor = services.Fleet.Read().Ships.Length;
+        var poor = facade.BuyShopItem("shop.a_patrol");
+        var poorView = facade.ReadShop();
+        var poorItem = Array.Find(poorView.Items, i => i.Id == "shop.a_patrol");
+        Check("商店余额不足：拒绝购买且不扣合金、不增加舰船",
+            !poor.Success && poor.Error.Code == "SHOP_CREDITS_INSUFFICIENT" &&
+            Alloy(services) == aPoor && services.Fleet.Read().Ships.Length == countPoor &&
+            poorItem != null && !poorItem.CanBuy && !string.IsNullOrEmpty(poorItem.Reason),
+            poor.Error.Code + " reason=" + (poorItem == null ? "null" : poorItem.Reason));
+
+        // 仓储上限：演示舰队 20 艘护航舰恰好达到基础容量 20，购买应被拒。
+        var fullServices = BuildEquipmentServices(definition, true);
+        var fullFacade = new CampaignFacade(fullServices);
+        fullServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Credits, Amount = 5000 }, "测试");
+        fullServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Alloy, Amount = 5000 }, "测试");
+        var fullShop = fullFacade.ReadShop();
+        int cFull = Credits(fullServices), aFull = Alloy(fullServices);
+        int shipsFull = fullServices.Fleet.Read().Ships.Length;
+        var fullBuy = fullFacade.BuyShopItem("shop.d_destroyer");
+        Check("护航仓储满额时拒绝购买且不扣资源",
+            fullShop != null && fullShop.EscortStorageUsed == 20 &&
+            fullShop.EscortStorageCapacity == FleetRules.BaseEscortStorageCapacity &&
+            fullShop.EscortStorageCapacity == 20 && !fullBuy.Success &&
+            fullBuy.Error.Code == "SHOP_STORAGE_FULL" &&
+            Credits(fullServices) == cFull && Alloy(fullServices) == aFull &&
+            fullServices.Fleet.Read().Ships.Length == shipsFull,
+            fullBuy.Error.Code + " used=" + (fullShop == null ? -1 : fullShop.EscortStorageUsed) +
+            "/" + (fullShop == null ? -1 : fullShop.EscortStorageCapacity));
+
+        // 学习「护航仓储」一级：容量 +5，原先被拒的购买随后成功。
+        fullServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = 10 }, "测试");
+        bool storageTree = fullFacade.UpgradeSkillNode("tree.command_core").Success &&
+            fullFacade.UpgradeSkillNode("tree.escort_wing").Success &&
+            fullFacade.UpgradeSkillNode("tree.escort_storage").Success;
+        var expandedShop = fullFacade.ReadShop();
+        var expandedBuy = fullFacade.BuyShopItem("shop.d_destroyer");
+        Check("技能树「护航仓储」提升仓库护航舰上限后商店可购买",
+            storageTree && expandedShop != null &&
+            expandedShop.EscortStorageCapacity == 25 &&
+            expandedShop.EscortStorageUsed == 20 &&
+            expandedBuy.Success &&
+            fullFacade.ReadShop().EscortStorageUsed == 21 &&
+            fullServices.Fleet.Read().Ships.Length == shipsFull + 1,
+            expandedBuy.Error.Code + " cap=" + (expandedShop == null ? -1 : expandedShop.EscortStorageCapacity));
+    }
+
+    private static void TestPreBattleFleetFormation()
+    {
+        var definition = new BuiltinEquipmentUpgradeSource().Get();
+        Check("舰队编成上限与战斗层分队上限一致",
+            FleetRules.MaxSquads == BattleRules.MaxSquads);
+
+        var poolServices = BuildEquipmentServices(definition, true);
+        var poolFacade = new CampaignFacade(poolServices);
+        var original = poolFacade.ReadPreBattleView();
+        var initialAssignments = new System.Collections.Generic.Dictionary<EntityId, int>();
+        foreach (var ship in original.Ships) initialAssignments.Add(ship.ShipId, ship.SquadIndex);
+        var plan = new EscortPlan(original);
+        int total = plan.Total;
+        Check("编队格拒绝超过单队上限或库存的输入",
+            plan.Allocate(new[] { 16, 0, 0, 0 }) == null && plan.Allocate(new[] { 15, 15, 15, 15 }) == null);
+        bool cleared = poolFacade.ApplyFormation(plan.Allocate(new int[4])).Success;
+        plan = new EscortPlan(poolFacade.ReadPreBattleView());
+        Check("全部清空保留舰册，储备舰不随主舰出击", cleared && total > 0 && plan.Reserve == total &&
+            plan.ActiveFlags == plan.ActiveShips && poolServices.Fleet.Read().Ships.Length == original.Ships.Length);
+        var flagshipIds = new System.Collections.Generic.List<EntityId> { plan.Flags[0].ShipId, plan.Flags[1].ShipId };
+        var partial = poolFacade.ReadPreBattleView(flagshipIds.ToArray());
+        partial.MaxShips = 7;
+        plan = new EscortPlan(partial);
+        var balanced = plan.Balanced();
+        Check("两支出战舰队平分五个护航位", balanced[0] == 3 && balanced[1] == 2 &&
+            balanced[2] == 0 && balanced[3] == 0 && poolFacade.ApplyFormation(plan.Allocate(balanced)).Success);
+        partial = poolFacade.ReadPreBattleView(flagshipIds.ToArray());
+        partial.MaxShips = 5;
+        plan = new EscortPlan(partial);
+        var deployment = plan.Deployment(flagshipIds);
+        Check("实际出击受携带上限约束且舰船不重复", deployment.Length == 5 &&
+            new System.Collections.Generic.HashSet<EntityId>(deployment).Count == 5 && plan.Reserve == total - 5);
+        var invalid = new System.Collections.Generic.Dictionary<EntityId,int> {
+            [flagshipIds[0]] = 1, [new EntityId("ship.esc.001")] = 2 };
+        Check("批量编成失败无部分写入", !poolFacade.ApplyFormation(invalid).Success &&
+            new EscortPlan(poolFacade.ReadPreBattleView()).Reserve == total - 5);
+        Check("恢复编成逐舰还原原始舰队", poolFacade.ApplyFormation(initialAssignments).Success &&
+            Array.TrueForAll(poolFacade.ReadPreBattleView().Ships, o => initialAssignments[o.ShipId] == o.SquadIndex));
+
+        // 演示舰队：护航舰可以在舰队之间自由调动，主舰调往已占用舰队时两舰互换。
+        var demo = BuildEquipmentServices(definition, true);
+        var demoFacade = new CampaignFacade(demo);
+        var escortId = new EntityId("ship.esc.001");
+        var movedEscort = demoFacade.AssignShipSquad(escortId, 1);
+        var escortOption = Array.Find(demoFacade.ReadPreBattleView().Ships,
+            s => s.ShipId.Equals(escortId));
+        Check("舰队编成：护航舰可调入另一支舰队",
+            movedEscort.Success && escortOption != null && escortOption.SquadIndex == 1,
+            movedEscort.Error.Code + " squad=" + (escortOption == null ? -1 : escortOption.SquadIndex));
+
+        var flag1 = new EntityId("ship.flag.demo.1");
+        var flag2 = new EntityId("ship.flag.demo.2");
+        var swap = demoFacade.AssignShipSquad(flag1, 2);
+        var swapped1 = Array.Find(demoFacade.ReadPreBattleView().Ships, s => s.ShipId.Equals(flag1));
+        var swapped2 = Array.Find(demoFacade.ReadPreBattleView().Ships, s => s.ShipId.Equals(flag2));
+        Check("舰队编成：主舰调入已有主舰的舰队时互换位置",
+            swap.Success && swapped1 != null && swapped2 != null &&
+            swapped1.SquadIndex == 2 && swapped2.SquadIndex == 1,
+            swap.Error.Code + " f1=" + (swapped1 == null ? -1 : swapped1.SquadIndex) +
+            " f2=" + (swapped2 == null ? -1 : swapped2.SquadIndex));
+
+        var deadEscort = new EntityId("ship.esc.ring.2.1");
+        demo.Fleet.ApplyBattleDamage(new[]
+        {
+            new ShipDamageReport { ShipId = deadEscort, IsLost = true, HullAfter01 = 0f }
+        });
+        var deadMove = demoFacade.AssignShipSquad(deadEscort, 0);
+        var badSquad = demoFacade.AssignShipSquad(flag1, StarPawn.Fleet.Contracts.FleetRules.MaxSquads);
+        Check("舰队编成：已击毁舰与越界舰队编号被拒",
+            !deadMove.Success && deadMove.Error.Code == "SHIP_DESTROYED" &&
+            !badSquad.Success && badSquad.Error.Code == "BAD_SQUAD",
+            deadMove.Error.Code + "/" + badSquad.Error.Code);
+
+        // 每支舰队最多 15 艘护航舰：演示舰队里把其他舰队的护航舰不断调入 0 号舰队，超限后拒绝。
+        var capServices = BuildEquipmentServices(definition, true);
+        var capFacade = new CampaignFacade(capServices);
+        int movedIn = 0, rejected = 0;
+        foreach (var ship in capServices.Fleet.Read().Ships)
+        {
+            if (ship == null || ship.AssignedRole != StarPawn.Fleet.Contracts.SquadRole.Escort) continue;
+            if (ship.SquadIndex == 0) continue;
+            var r = capFacade.AssignShipSquad(ship.ShipId, 0);
+            if (r.Success) movedIn++;
+            else if (r.Error.Code == "SQUAD_ESCORT_FULL") rejected++;
+        }
+        Check("舰队编成：单支舰队护航舰达到 15 艘后拒绝继续调入",
+            movedIn == 10 && rejected == 5, "moved=" + movedIn + " rejected=" + rejected);
+
+        // 自动开火是舰队级开关：非 0 号分队的护航舰同样按开关出战。
+        var afServices = BuildEquipmentServices(definition, true);
+        var afFacade = new CampaignFacade(afServices);
+        var afSpec = afFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.formation.autofire") },
+            AllyShipIds = new[]
+            {
+                new EntityId("ship.flag.demo.1"), new EntityId("ship.esc.demo.1")
+            },
+            MaxAllyShips = 6, MaxAllyFlagships = 2
+        });
+        FleetEntry afEscort = null;
+        foreach (var ally in afSpec.Allies)
+            if (ally.ShipId == new EntityId("ship.esc.demo.1")) afEscort = ally;
+        Check("舰队编成：任意分队的护航舰都继承舰队自动开火开关",
+            afEscort != null && afEscort.AutoFire,
+            afEscort == null ? "no-escort" : "autoFire=" + afEscort.AutoFire);
+
+        // 没有主舰的舰队：其中的护航舰不可出击，调入主舰或跟随到有主舰的舰队后恢复可出击。
+        var services = BuildEquipmentServices(definition, false);
+        var facade = new CampaignFacade(services);
+        var flagshipId = new EntityId("ship.flag.001");
+        var loneEscortId = new EntityId("ship.esc.001");
+        var flagMove = facade.AssignShipSquad(flagshipId, 1);
+        var orphanView = facade.ReadPreBattleView();
+        var orphan = Array.Find(orphanView.Ships, s => s.ShipId.Equals(loneEscortId));
+        Check("舰队编成：主舰调走后原舰队的护航舰标记为需主舰且不再出击",
+            flagMove.Success && orphan != null && !orphan.CanDeploy &&
+            orphan.StatusText == "需主舰" && orphan.Reason == "所在舰队未配置主舰" &&
+            !orphan.Selected,
+            "can=" + (orphan == null ? false : orphan.CanDeploy) +
+            " status=" + (orphan == null ? "null" : orphan.StatusText));
+
+        var escortMove = facade.AssignShipSquad(loneEscortId, 1);
+        var pairedView = facade.ReadPreBattleView();
+        var pairedEscort = Array.Find(pairedView.Ships, s => s.ShipId.Equals(loneEscortId));
+        var paired = facade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.formation.paired") },
+            MaxAllyShips = 6, MaxAllyFlagships = 2
+        });
+        Check("舰队编成：护航舰调入有主舰的舰队后恢复可出击并进入战斗",
+            escortMove.Success && pairedEscort != null && pairedEscort.CanDeploy &&
+            pairedEscort.Selected && paired.Allies.Length == 2,
+            escortMove.Error.Code + " can=" + (pairedEscort == null ? false : pairedEscort.CanDeploy) +
+            " allies=" + paired.Allies.Length);
+    }
+
     private static void TestSkillTreeAndPreBattle()
     {
         string shipsDir = FindContentShipsDir();
@@ -1479,21 +1696,23 @@ internal static class Program
         var diskTree = new JsonSkillTreeSource(root).Get();
         var builtinTree = new BuiltinSkillTreeSource().Get();
 
-        bool sameTree = diskTree.Nodes.Length == builtinTree.Nodes.Length && diskTree.Nodes.Length == 16;
+        bool sameTree = diskTree.Nodes.Length == builtinTree.Nodes.Length && diskTree.Nodes.Length == 21;
         for (int i = 0; sameTree && i < diskTree.Nodes.Length; i++)
         {
             var a = diskTree.Nodes[i];
             var b = builtinTree.Nodes[i];
             sameTree = a.Id == b.Id && a.Name == b.Name && a.Description == b.Description &&
                 a.IconId == b.IconId && a.Branch == b.Branch && a.ParentId == b.ParentId &&
-                a.Depth == b.Depth && a.MaxLevel == b.MaxLevel && a.MaxLevel == 1 &&
+                a.Depth == b.Depth && a.MaxLevel == b.MaxLevel &&
                 a.Effect == b.Effect &&
+                a.Scope == b.Scope && a.TargetRole == b.TargetRole &&
+                a.AmountPerLevel == b.AmountPerLevel &&
                 Math.Abs(a.PercentPerLevel - b.PercentPerLevel) < 1e-5f &&
-                a.Costs.Length == b.Costs.Length && a.Costs.Length == 1;
+                a.Costs.Length == b.Costs.Length && a.Costs.Length >= a.MaxLevel;
             for (int j = 0; sameTree && j < a.Costs.Length; j++)
                 sameTree = a.Costs[j] == b.Costs[j];
         }
-        Check("技能树配置：16节点一次性技能且内置镜像与JSON一致", sameTree);
+        Check("技能树配置：21节点（含护航分支）且内置镜像与JSON一致", sameTree);
 
         var branches = new HashSet<string>();
         int rootCount = 0, depth1Count = 0, depth2Count = 0, depth3Count = 0;
@@ -1501,7 +1720,7 @@ internal static class Program
         foreach (var node in diskTree.Nodes)
         {
             branches.Add(node.Branch);
-            if (node.MaxLevel != 1 || node.Costs.Length != 1 || node.Costs[0] <= 0) layered = false;
+            if (node.Costs.Length < node.MaxLevel || node.Costs[0] <= 0) layered = false;
             if (node.Depth == 0) depth1Count += 0;
             if (node.Depth == 1) depth1Count++;
             if (node.Depth == 2) depth2Count++;
@@ -1516,19 +1735,18 @@ internal static class Program
                 SkillNodeDefinition parent = null;
                 foreach (var candidate in diskTree.Nodes)
                     if (candidate.Id == node.ParentId) parent = candidate;
-                if (parent == null || parent.Depth + 1 != node.Depth ||
-                    node.Costs[0] <= parent.Costs[0]) layered = false;
+                if (parent == null || parent.Depth + 1 != node.Depth) layered = false;
             }
         }
-        Check("技能树单根4分支、每节点一次学习且深层消耗更多",
-            rootCount == 1 && branches.Count == 4 && depth1Count == 3 &&
-            depth2Count == 6 && depth3Count == 6 && layered,
+        Check("技能树单根5分支、护航分支可多级学习",
+            rootCount == 1 && branches.Count == 5 && depth1Count == 4 &&
+            depth2Count == 10 && depth3Count == 6 && layered,
             "roots=" + rootCount + " branches=" + branches.Count + " layers=" +
             depth1Count + "/" + depth2Count + "/" + depth3Count + " layered=" + layered);
 
         var boot = GameBootstrap.Create(true, root);
         Check("Bootstrap 注入技能树与武器库服务",
-            boot.ReadSkillTree() != null && boot.ReadSkillTree().Nodes.Length == 16 &&
+            boot.ReadSkillTree() != null && boot.ReadSkillTree().Nodes.Length == 21 &&
             boot.ReadSkillTree().SkillPoints == 0 && boot.ReadEquipment() != null &&
             boot.ReadEquipment().SkillPoints == 0,
             "tree=" + (boot.ReadSkillTree() == null ? "null" : boot.ReadSkillTree().Nodes.Length.ToString()));
@@ -1565,7 +1783,7 @@ internal static class Program
             "again=" + upRootAgain.Error.Code + " reload=" + upReload.Error.Code +
             " sp=" + SkillPoints(services));
 
-        // 全技能树：16 个一次性节点共消耗 49 点（1 + 3×2 + 6×3 + 6×4），增益进入全舰队战斗属性。
+        // 全技能树：21 个节点共消耗 69 点（原 49 点 + 护航分支 20 点），增益进入战斗属性。
         var bonusServices = BuildEquipmentServices(new BuiltinEquipmentUpgradeSource().Get(), true);
         bonusServices.SkillTree = new FakeSkillTreeService(builtinTree);
         var bonusFacade = new CampaignFacade(bonusServices);
@@ -1575,19 +1793,27 @@ internal static class Program
             "tree.command_core", "tree.firepower", "tree.hull", "tree.speed",
             "tree.reload", "tree.range", "tree.armor", "tree.shield",
             "tree.accuracy", "tree.cooldown", "tree.overcharge", "tree.precision",
-            "tree.reactive", "tree.aegis", "tree.firecontrol", "tree.overclock"
+            "tree.reactive", "tree.aegis", "tree.firecontrol", "tree.overclock",
+            "tree.escort_wing", "tree.escort_secondary", "tree.escort_main",
+            "tree.escort_armor", "tree.escort_storage"
         };
         bool maxOk = true;
+        var maxLevelById = new Dictionary<string, int>();
+        foreach (var def in builtinTree.Nodes) maxLevelById[def.Id] = def.MaxLevel;
         foreach (var nodeId in allNodes)
-            if (!bonusFacade.UpgradeSkillNode(nodeId).Success) maxOk = false;
+            for (int level = 0; level < maxLevelById[nodeId]; level++)
+                if (!bonusFacade.UpgradeSkillNode(nodeId).Success) maxOk = false;
         var repeatNode = bonusFacade.UpgradeSkillNode("tree.command_core");
         var fullTree = bonusFacade.ReadSkillTree();
         bool allMax = true;
-        foreach (var nodeId in allNodes) if (SkillNodeLevel(fullTree, nodeId) != 1) allMax = false;
-        Check("技能树全部16个节点可一次性学满并累计扣除49点",
+        foreach (var nodeId in allNodes)
+            if (SkillNodeLevel(fullTree, nodeId) != maxLevelById[nodeId]) allMax = false;
+        Check("技能树全部21个节点可学满并累计扣除69点",
             maxOk && allMax && repeatNode.Error.Code == "SKILL_NODE_MAX_LEVEL" &&
-            SkillPoints(bonusServices) == 151 &&
-            fullTree.SkillPoints == 151 && bonusFacade.ReadEquipment().SkillPoints == 151,
+            SkillPoints(bonusServices) == 131 &&
+            fullTree.SkillPoints == 131 && bonusFacade.ReadEquipment().SkillPoints == 131 &&
+            bonusFacade.ReadEquipment().EscortStorageCapacity ==
+                FleetRules.BaseEscortStorageCapacity + 15,
             "sp=" + SkillPoints(bonusServices) + " repeat=" + repeatNode.Error.Code);
 
         var bonusSpec = bonusFacade.LaunchBattle(new BattleLaunchRequest
@@ -1613,6 +1839,9 @@ internal static class Program
         const float accAdd = 0.03f + 0.04f;
         const float armorAdd = 0.05f + 0.06f;
         const float shieldAdd = 0.05f + 0.06f;
+        const float escortWingMul = 1.05f;
+        const float escortMainMul = escortWingMul * 1.10f;
+        const float escortSecondaryMul = escortWingMul * 1.12f;
         bool flagBonusOk = bonusFlag != null &&
             Math.Abs(bonusFlag.Stats.MaxHull - cruiser.MaxHull * hullMul) < 0.05f &&
             Math.Abs(bonusFlag.Stats.MaxSpeedKps - cruiser.MaxSpeedKps * speedMul) < 0.01f &&
@@ -1626,13 +1855,18 @@ internal static class Program
         bool escortBonusOk = bonusEscort != null &&
             Math.Abs(bonusEscort.Stats.MaxHull - destroyer.MaxHull * hullMul) < 0.05f &&
             Math.Abs(bonusEscort.Stats.MaxSpeedKps - destroyer.MaxSpeedKps * speedMul) < 0.01f &&
-            Math.Abs(bonusEscort.Stats.GunDamage - destroyer.GunDamage * damageMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.GunDamage - destroyer.GunDamage * damageMul * escortWingMul) < 0.01f &&
             Math.Abs(bonusEscort.Stats.ReloadSeconds - destroyer.ReloadSeconds * reloadMul) < 0.001f &&
             Math.Abs(bonusEscort.Stats.GunRangeKm - destroyer.GunRangeKm * rangeMul) < 0.01f &&
-            Math.Abs(bonusEscort.Stats.Turrets[0].Damage - destroyer.Turrets[0].Damage * damageMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.Turrets[0].Damage -
+                destroyer.Turrets[0].Damage * damageMul * escortMainMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.Turrets[2].Damage -
+                destroyer.Turrets[2].Damage * damageMul * escortSecondaryMul) < 0.01f &&
             Math.Abs(bonusEscort.Stats.Turrets[0].MaxRangeKm - destroyer.Turrets[0].MaxRangeKm * rangeMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.Armor.BeamDr -
+                Math.Min(0.95f, destroyer.Armor.BeamDr + armorAdd + 0.05f)) < 0.001f &&
             Math.Abs(bonusEscort.SkillCooldownMultiplier - cooldownMul) < 0.001f;
-        Check("技能树增益对主舰与护航舰全部生效并进入战斗属性",
+        Check("技能树舰队增益与护航分支分别作用于主舰与护航舰（主副炮分开）",
             flagBonusOk && escortBonusOk,
             "flag=" + flagBonusOk + " escort=" + escortBonusOk +
             (bonusFlag == null ? " no-flag" : " hull=" + bonusFlag.Stats.MaxHull + " spd=" + bonusFlag.Stats.MaxSpeedKps) +
@@ -2266,13 +2500,13 @@ internal static class Program
             (afterBattle.NodeId == "ch1.debrief_win" || afterBattle.NodeId == "ch1.debrief_loss"),
             settled.Error.Code + " node=" + afterBattle.NodeId);
         var mapAfterBattle = facade.ReadStarMap();
-        Check("每场战斗结算固定获得1点技能点并同步到星图", settled.Success &&
-            SkillPoints(s) == 1 && mapAfterBattle != null && mapAfterBattle.SkillPoints == 1,
+        Check("战斗胜利结算获得3点技能点并同步到星图", settled.Success &&
+            SkillPoints(s) == 3 && mapAfterBattle != null && mapAfterBattle.SkillPoints == 3,
             "sp=" + SkillPoints(s) + " map=" + (mapAfterBattle != null ? mapAfterBattle.SkillPoints : -1));
         var repeat = facade.SettleBattle(spec.BattleId);
         string branchNode = afterBattle.NodeId;
         Check("重复结算不重走剧情", !repeat.Success && facade.ReadStory().NodeId == branchNode &&
-            SkillPoints(s) == 1, repeat.Error.Code + " sp=" + SkillPoints(s));
+            SkillPoints(s) == 3, repeat.Error.Code + " sp=" + SkillPoints(s));
         bool allBattleLimits = true;
         foreach (var pair in definition.Nodes)
         {
@@ -2647,6 +2881,8 @@ internal static class Program
         TestCombatLaunchInterface();
         TestEquipmentAndCollection();
         TestEquipmentUpgradeRework();
+        TestShopAndEscortStorage();
+        TestPreBattleFleetFormation();
         TestSkillTreeAndPreBattle();
         TestRepair();
         TestMiningMiniGame();

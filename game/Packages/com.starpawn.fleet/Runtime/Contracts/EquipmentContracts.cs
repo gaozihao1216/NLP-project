@@ -1,6 +1,7 @@
 // 武器库升级契约：逐舰升级维度、成本、视图与服务接口；
 // 以及技能树、技能点和战前选舰视图。状态只记录等级；战斗启动时换算成战斗属性。
 using System;
+using System.Collections.Generic;
 using StarPawn.Foundation;
 
 namespace StarPawn.Fleet.Contracts
@@ -44,6 +45,8 @@ namespace StarPawn.Fleet.Contracts
         public string Effect;
         /// <summary>升级卡片图标 ID（复用战斗图标库）。</summary>
         public string IconId;
+        /// <summary>卡片分组（火力 / 防护 / 机动 / 指挥），只影响界面分组。</summary>
+        public string Category;
         /// <summary>仅主舰可升级。</summary>
         public bool FlagshipOnly;
         /// <summary>第 i 项成本对应从 i 级升到 i+1 级。</summary>
@@ -65,6 +68,7 @@ namespace StarPawn.Fleet.Contracts
         public string Description;
         public string Effect;
         public string IconId;
+        public string Category;
         public bool FlagshipOnly;
         public int Level;
         public int MaxLevel;
@@ -116,6 +120,10 @@ namespace StarPawn.Fleet.Contracts
         public int Credits;
         public int Alloy;
         public int SkillPoints;
+        /// <summary>仓库中已存储的可用护航舰数量。</summary>
+        public int EscortStorageUsed;
+        /// <summary>仓库中可存储的护航舰数量上限（基础值 + 技能树护航仓储）。</summary>
+        public int EscortStorageCapacity;
         public ShipUpgradeView[] Ships = new ShipUpgradeView[0];
     }
 
@@ -142,6 +150,12 @@ namespace StarPawn.Fleet.Contracts
 
     // ---- 技能树 ----
 
+    /// <summary>技能节点作用域：全舰队 / 仅护航舰 / 仅主舰。</summary>
+    public enum SkillScope { Fleet = 0, Escort = 1, Flagship = 2 }
+
+    /// <summary>技能节点限定的炮座职能。</summary>
+    public enum SkillTargetRole { All = 0, Main = 1, Secondary = 2 }
+
     public sealed class SkillNodeDefinition
     {
         public string Id;
@@ -155,6 +169,12 @@ namespace StarPawn.Fleet.Contracts
         public float PercentPerLevel;
         /// <summary>效果键：damage / reload / range / hull / armor / shield / speed / accuracy / cooldown。</summary>
         public string Effect;
+        /// <summary>作用到哪些舰船，缺省 Fleet。</summary>
+        public SkillScope Scope = SkillScope.Fleet;
+        /// <summary>限定炮座职能，缺省 All。</summary>
+        public SkillTargetRole TargetRole = SkillTargetRole.All;
+        /// <summary>整数型效果的每级数值（例如护航仓储 +5 艘/级）。</summary>
+        public int AmountPerLevel;
         public int[] Costs = new int[0];
     }
 
@@ -178,6 +198,9 @@ namespace StarPawn.Fleet.Contracts
         public int MaxLevel;
         public float PercentPerLevel;
         public string Effect;
+        public SkillScope Scope;
+        public SkillTargetRole TargetRole;
+        public int AmountPerLevel;
         public int NextCost;
         public bool Unlocked;
         public bool CanUpgrade;
@@ -193,10 +216,12 @@ namespace StarPawn.Fleet.Contracts
         public SkillNodeView[] Nodes = new SkillNodeView[0];
     }
 
-    /// <summary>技能树对全舰队所有我方舰船生效的属性增益。</summary>
-    public sealed class SkillTreeBonus
+    /// <summary>一组同作用域、同炮座职能的技能增益。倍率与加法分开累计。</summary>
+    public sealed class SkillBonusSet
     {
         public float DamageMultiplier = 1f;
+        public float MainDamageMultiplier = 1f;
+        public float SecondaryDamageMultiplier = 1f;
         public float ReloadMultiplier = 1f;
         public float RangeMultiplier = 1f;
         public float HullMultiplier = 1f;
@@ -205,6 +230,43 @@ namespace StarPawn.Fleet.Contracts
         public float AccuracyAdd;
         public float ArmorAdd;
         public float ShieldAdd;
+
+        public static SkillBonusSet Combine(SkillBonusSet a, SkillBonusSet b)
+        {
+            if (a == null && b == null) return new SkillBonusSet();
+            if (a == null) return b;
+            if (b == null) return a;
+            return new SkillBonusSet
+            {
+                DamageMultiplier = a.DamageMultiplier * b.DamageMultiplier,
+                MainDamageMultiplier = a.MainDamageMultiplier * b.MainDamageMultiplier,
+                SecondaryDamageMultiplier = a.SecondaryDamageMultiplier * b.SecondaryDamageMultiplier,
+                ReloadMultiplier = a.ReloadMultiplier * b.ReloadMultiplier,
+                RangeMultiplier = a.RangeMultiplier * b.RangeMultiplier,
+                HullMultiplier = a.HullMultiplier * b.HullMultiplier,
+                SpeedMultiplier = a.SpeedMultiplier * b.SpeedMultiplier,
+                CooldownMultiplier = a.CooldownMultiplier * b.CooldownMultiplier,
+                AccuracyAdd = a.AccuracyAdd + b.AccuracyAdd,
+                ArmorAdd = a.ArmorAdd + b.ArmorAdd,
+                ShieldAdd = a.ShieldAdd + b.ShieldAdd
+            };
+        }
+    }
+
+    /// <summary>技能树增益：全舰队、护航舰、主舰三组，按角色取并集。</summary>
+    public sealed class SkillTreeBonus
+    {
+        public SkillBonusSet Fleet = new SkillBonusSet();
+        public SkillBonusSet Escort = new SkillBonusSet();
+        public SkillBonusSet Flagship = new SkillBonusSet();
+        /// <summary>技能树提供的护航舰仓储容量增量（每级 +N 艘）。</summary>
+        public int EscortStorageCapacityDelta;
+        /// <summary>角色增益 = 全舰队增益 × 角色专属增益。</summary>
+        public SkillBonusSet ForRole(SquadRole role)
+        {
+            return SkillBonusSet.Combine(Fleet,
+                role == SquadRole.Flagship ? Flagship : Escort);
+        }
     }
 
     public interface ISkillTreeSource
@@ -231,6 +293,7 @@ namespace StarPawn.Fleet.Contracts
         public int SquadIndex;
         public string ShipClass;
         public bool IsFlagship;
+        public bool IsInFleet;
         public bool IsDestroyed;
         public bool CanDeploy;
         public bool Selected;
@@ -246,5 +309,106 @@ namespace StarPawn.Fleet.Contracts
         public int MaxShips;
         public int MaxFlagships;
         public PreBattleShipOption[] Ships = new PreBattleShipOption[0];
+    }
+    // 编成按数量编辑，提交和结算仍使用真实舰船 ID。
+    public sealed class EscortPlan
+    {
+        public const int Limit = Fleet.MaxEscortCount;
+        public readonly PreBattleShipOption[] Flags = new PreBattleShipOption[FleetRules.MaxSquads];
+        public readonly int[] Counts = new int[FleetRules.MaxSquads];
+        public readonly int[] Deployed = new int[FleetRules.MaxSquads];
+        public readonly int Total, Reserve, ActiveFlags, ActiveShips;
+        private readonly List<PreBattleShipOption> _escorts = new List<PreBattleShipOption>();
+        private readonly int _maxShips;
+
+        public EscortPlan(PreBattleView view)
+        {
+            _maxShips = view.MaxShips;
+            foreach (var ship in view.Ships)
+            {
+                if (ship == null) continue;
+                int i = ship.SquadIndex;
+                if (ship.IsFlagship)
+                {
+                    if (i < 0 || i >= Flags.Length) continue;
+                    if (Flags[i] == null || ship.CanDeploy || Flags[i].IsDestroyed) Flags[i] = ship;
+                    if (ship.Selected && ship.CanDeploy) { ActiveFlags++; ActiveShips++; }
+                }
+                else if (ship.IsInFleet && !ship.IsDestroyed && ship.HullIntegrity01 > 0)
+                {
+                    _escorts.Add(ship);
+                    Total++;
+                    if (i < 0) Reserve++;
+                    else
+                    {
+                        Counts[i]++;
+                        if (ship.Selected && ship.CanDeploy) { Deployed[i]++; ActiveShips++; }
+                    }
+                }
+            }
+        }
+
+        public int[] Balanced()
+        {
+            var counts = (int[])Counts.Clone();
+            int available = Reserve;
+            for (int i = 0; i < counts.Length; i++)
+                if (Flags[i]?.Selected == true) { available += counts[i]; counts[i] = 0; }
+            available = Math.Min(available, Math.Max(0, _maxShips - ActiveFlags));
+            for (int slot = 0; slot < Limit && available > 0; slot++)
+                for (int i = 0; i < counts.Length && available > 0; i++)
+                    if (Flags[i]?.Selected == true) { counts[i]++; available--; }
+            return counts;
+        }
+
+        private static int BestFirst(PreBattleShipOption a, PreBattleShipOption b)
+        {
+            int order = b.HullIntegrity01.CompareTo(a.HullIntegrity01);
+            return order != 0 ? order : string.CompareOrdinal(a.ShipId.ToString(), b.ShipId.ToString());
+        }
+
+        public Dictionary<EntityId, int> Allocate(int[] counts)
+        {
+            if (counts == null || counts.Length != Counts.Length) return null;
+            int remaining = Total;
+            foreach (int n in counts)
+            {
+                if (n < 0 || n > Limit || n > remaining) return null;
+                remaining -= n;
+            }
+            var result = new Dictionary<EntityId, int>();
+            var needed = (int[])counts.Clone();
+            var pool = new List<PreBattleShipOption>();
+            _escorts.Sort(BestFirst);
+            foreach (var ship in _escorts)
+            {
+                int i = ship.SquadIndex;
+                if (i >= 0 && needed[i] > 0) { needed[i]--; continue; }
+                pool.Add(ship);
+            }
+            int next = 0;
+            foreach (var ship in pool)
+            {
+                while (next < needed.Length && needed[next] == 0) next++;
+                int destination = next < needed.Length ? next : FleetRules.EscortReserve;
+                if (destination >= 0) needed[next]--;
+                if (ship.SquadIndex != destination) result.Add(ship.ShipId, destination);
+            }
+            return result;
+        }
+
+        public EntityId[] Deployment(List<EntityId> flags)
+        {
+            var ids = new List<EntityId>(flags);
+            _escorts.Sort(BestFirst);
+            foreach (var ship in _escorts)
+            {
+                if (ids.Count >= _maxShips) break;
+                if (ship.SquadIndex < 0 || !ship.CanDeploy) continue;
+                var flag = Flags[ship.SquadIndex];
+                if (flag != null && flags.Contains(flag.ShipId)) ids.Add(ship.ShipId);
+            }
+            return ids.ToArray();
+        }
     }
 }

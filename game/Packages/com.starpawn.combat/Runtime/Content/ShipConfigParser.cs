@@ -227,11 +227,15 @@ namespace StarPawn.Combat.Content
                     float homingRange = (float)tn.OptNonNeg("homingRangeKm", 0d);
                     float heatMark = (float)tn.OptNum("heatMarkStrength01", 0d);
                     if (heatMark < 0d || heatMark > 1d) log.Add(tn.Path + ".heatMarkStrength01 必须在 [0,1]");
+                    TurretRole role;
+                    string roleText = tn.OptStr("role", "main");
+                    if (!TryTurretRole(roleText, out role))
+                        log.Add(tn.Path + ".role 只能是 main 或 secondary，当前 " + roleText);
 
                     turretList.Add(new TurretProfile(tid, mr, mu, mf,
                         yawCenter, yawHalf, pitchMin, pitchMax,
                         tReload, tDamage, tVelocity, tRange, channel, weaponKind, charge,
-                        platform, mountPort, guidedFlight, homingRange, (float)heatMark));
+                        platform, mountPort, guidedFlight, homingRange, (float)heatMark, role));
                 }
             }
 
@@ -327,6 +331,16 @@ namespace StarPawn.Combat.Content
                 case "Ventral": port = TurretMountPort.Ventral; return true;
                 case "Unspecified": port = TurretMountPort.Unspecified; return true;
                 default: port = TurretMountPort.Unspecified; return false;
+            }
+        }
+
+        private static bool TryTurretRole(string text, out TurretRole role)
+        {
+            switch ((text ?? "").Trim().ToLowerInvariant())
+            {
+                case "main": role = TurretRole.Main; return true;
+                case "secondary": role = TurretRole.Secondary; return true;
+                default: role = TurretRole.Main; return false;
             }
         }
 

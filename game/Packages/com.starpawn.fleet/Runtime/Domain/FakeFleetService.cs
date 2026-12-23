@@ -80,7 +80,7 @@ namespace StarPawn.Fleet.Domain
                 {
                     if (flagship.IsEmpty) flagship = s.ShipId;
                 }
-                else escorts.Add(s.ShipId);
+                else if (escorts.Count < FleetModel.MaxEscortCount) escorts.Add(s.ShipId);
             }
             _fleet = new FleetModel(new EntityId("fleet.player.001"), flagship, escorts, 5f, true);
         }
@@ -100,7 +100,7 @@ namespace StarPawn.Fleet.Domain
                 };
             }
             var formation = new List<EntityId>();
-            foreach (var s in _ships) if (s.IsInFleet && s.Readiness != ShipReadiness.Destroyed) formation.Add(s.ShipId);
+            foreach (var s in _ships) if (s.IsInFleet && s.SquadIndex != FleetRules.EscortReserve && s.Readiness != ShipReadiness.Destroyed) formation.Add(s.ShipId);
             return new FleetSnapshot { Ships = ships, Formation = formation.ToArray(), Fleet = _fleet.Clone() };
         }
 
@@ -109,6 +109,125 @@ namespace StarPawn.Fleet.Domain
             foreach (var s in _ships)
                 if (s.ShipId == shipId) { s.AssignedRole = role; return CommandResult.Ok(); }
             return CommandResult.Fail("SHIP_NOT_FOUND", "舰船不存在");
+        }
+
+        /// <summary>
+        /// 仓库入库：复制一份状态并重建当前舰队模型。容量与付款由应用层校验；
+        /// 这里只拒绝空对象、空/重复编号，避免坏数据进入永久舰册。
+        /// </summary>
+        public CommandResult AddShip(OwnedShipState ship)
+        {
+            if (ship == null) return CommandResult.Fail("INVALID_SHIP", "舰船不能为空");
+            if (ship.ShipId.IsEmpty) return CommandResult.Fail("INVALID_SHIP", "舰船编号不能为空");
+            foreach (var existing in _ships)
+                if (existing.ShipId == ship.ShipId)
+                    return CommandResult.Fail("SHIP_ALREADY_OWNED", "舰船已存在: " + ship.ShipId);
+            int squad = ship.SquadIndex;
+            if (ship.AssignedRole != SquadRole.Flagship && _ships.FindAll(s => s.IsInFleet &&
+                s.AssignedRole != SquadRole.Flagship && s.Readiness != ShipReadiness.Destroyed &&
+                s.SquadIndex == squad).Count >= FleetModel.MaxEscortCount)
+                squad = FleetRules.EscortReserve;
+            _ships.Add(new OwnedShipState
+            {
+                ShipId = ship.ShipId,
+                DefinitionId = ship.DefinitionId,
+                Name = ship.Name,
+                HullIntegrity01 = ship.HullIntegrity01,
+                IsInFleet = ship.IsInFleet,
+                AssignedRole = ship.AssignedRole,
+                SquadIndex = squad,
+                Readiness = ship.Readiness
+            });
+            RebuildFleet();
+            return CommandResult.Ok();
+        }
+
+        /// <summary>
+        /// 战前编成：把舰船调入指定舰队。主舰调往已有主舰的舰队时两舰互换，
+        /// 这样 4 支舰队全满时也能调整旗舰归属；护航舰按每队 15 艘校验。
+        /// </summary>
+        // 先验证最终编成，再一次性写入。满编舰队也可以互换，不经过临时超员状态。
+        public CommandResult ApplyFormation(Dictionary<EntityId, int> assignments)
+        {
+            if (assignments == null) return CommandResult.Fail("INVALID_FORMATION", "缺少舰队编成");
+            int matched = 0;
+            var flags = new bool[FleetRules.MaxSquads];
+            var counts = new int[FleetRules.MaxSquads];
+            foreach (var ship in _ships)
+            {
+                if (!ship.IsInFleet || ship.Readiness == ShipReadiness.Destroyed) continue;
+                int squad = ship.SquadIndex;
+                if (assignments.TryGetValue(ship.ShipId, out var requested))
+                {
+                    squad = requested;
+                    matched++;
+                }
+                bool flag = ship.AssignedRole == SquadRole.Flagship;
+                if (!flag && squad == FleetRules.EscortReserve) continue;
+                if (squad < 0 || squad >= flags.Length) return CommandResult.Fail("BAD_SQUAD", "舰队编号无效");
+                if (flag)
+                {
+                    if (flags[squad]) return CommandResult.Fail("FLAGSHIP_FULL", "每支舰队只能配置一艘主舰");
+                    flags[squad] = true;
+                }
+                else if (++counts[squad] > FleetModel.MaxEscortCount)
+                    return CommandResult.Fail("SQUAD_ESCORT_FULL", "护航舰数量超过分队上限");
+            }
+            if (matched != assignments.Count) return CommandResult.Fail("INVALID_SHIP", "舰册已变化，请重新编成");
+            foreach (var ship in _ships)
+                if (assignments.TryGetValue(ship.ShipId, out var destination)) ship.SquadIndex = destination;
+            RebuildFleet();
+            return CommandResult.Ok();
+        }
+
+        public CommandResult AssignSquad(EntityId shipId, int squadIndex)
+        {
+            if (squadIndex < 0 || squadIndex >= FleetRules.MaxSquads)
+                return CommandResult.Fail("BAD_SQUAD",
+                    "舰队编号必须为 1–" + FleetRules.MaxSquads);
+            OwnedShipState target = null;
+            foreach (var s in _ships)
+                if (s != null && s.ShipId == shipId) { target = s; break; }
+            if (target == null) return CommandResult.Fail("SHIP_NOT_FOUND", "舰船不存在");
+            if (target.Readiness == ShipReadiness.Destroyed)
+                return CommandResult.Fail("SHIP_DESTROYED", "已击毁舰船无法重新编队");
+            if (!target.IsInFleet)
+                return CommandResult.Fail("SHIP_NOT_IN_FLEET", "该舰不在可编成舰册中");
+            if (target.SquadIndex == squadIndex) return CommandResult.Ok();
+
+            if (target.AssignedRole == SquadRole.Flagship)
+            {
+                OwnedShipState occupant = null;
+                foreach (var other in _ships)
+                {
+                    if (other == null || ReferenceEquals(other, target)) continue;
+                    if (other.AssignedRole != SquadRole.Flagship || other.SquadIndex != squadIndex) continue;
+                    if (!other.IsInFleet || other.Readiness == ShipReadiness.Destroyed) continue;
+                    occupant = other;
+                    break;
+                }
+                if (occupant != null) occupant.SquadIndex = target.SquadIndex;
+                target.SquadIndex = squadIndex;
+                RebuildFleet();
+                return CommandResult.Ok();
+            }
+
+            int escortCount = 0;
+            foreach (var other in _ships)
+            {
+                if (other == null || ReferenceEquals(other, target)) continue;
+                if (other.SquadIndex != squadIndex) continue;
+                if (other.AssignedRole == SquadRole.Flagship) continue;
+                if (!other.IsInFleet || other.Readiness == ShipReadiness.Destroyed) continue;
+                escortCount++;
+            }
+            if (escortCount >= FleetModel.MaxEscortCount)
+                return CommandResult.Fail("SQUAD_ESCORT_FULL",
+                    "舰队 " + (squadIndex + 1) + " 的护航舰已达上限 " + FleetModel.MaxEscortCount + " 艘");
+
+            target.SquadIndex = squadIndex;
+            RebuildFleet();
+            return CommandResult.Ok();
         }
 
         public CommandResult SetFormation(EntityId[] shipIds)

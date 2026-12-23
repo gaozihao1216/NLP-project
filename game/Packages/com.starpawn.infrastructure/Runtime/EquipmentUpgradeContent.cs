@@ -57,6 +57,7 @@ namespace StarPawn.Infrastructure
                     PercentPerLevel = GetFloat(dimValue, "percentPerLevel", path),
                     Effect = GetString(dimValue, "effect", path),
                     IconId = GetString(dimValue, "iconId", path),
+                    Category = GetString(dimValue, "category", path),
                     FlagshipOnly = GetBool(dimValue, "flagshipOnly", path)
                 };
                 if (string.IsNullOrEmpty(dim.Effect)) dim.Effect = dim.Id;
@@ -151,23 +152,23 @@ namespace StarPawn.Infrastructure
                 Name = "舰体改装目录",
                 Dimensions = new[]
                 {
-                    Dim("hull", "装甲强化", "每级提升舰体生命值上限 8%，已损失的生命不会恢复。", "hull", "status.shield", 3, 0.08f,
+                    Dim("hull", "装甲强化", "每级提升舰体生命值上限 8%，已损失的生命不会恢复。", "hull", "status.shield", 3, 0.08f, "防护",
                         false, C(20, 40), C(30, 60), C(40, 80)),
-                    Dim("mainGun", "主炮校准", "每级提升舰上全部炮座伤害 6%。", "damage", "weapon.cannon", 3, 0.06f,
+                    Dim("mainGun", "主炮校准", "每级提升舰上全部炮座伤害 6%。", "damage", "weapon.cannon", 3, 0.06f, "火力",
                         false, C(25, 50), C(35, 70), C(50, 100)),
-                    Dim("reload", "自动装填", "每级缩短全部炮座装填时间 5%。", "reload", "weapon.secondary", 3, 0.05f,
+                    Dim("reload", "自动装填", "每级缩短全部炮座装填时间 5%。", "reload", "weapon.secondary", 3, 0.05f, "火力",
                         false, C(20, 45), C(30, 65), C(40, 90)),
-                    Dim("range", "火控射程", "每级提升全部炮座射程与火控锁定距离 5%。", "range", "weapon.beam", 3, 0.05f,
+                    Dim("range", "火控射程", "每级提升全部炮座射程与火控锁定距离 5%。", "range", "weapon.beam", 3, 0.05f, "火力",
                         false, C(25, 55), C(35, 80), C(50, 110)),
-                    Dim("accuracy", "弹道校准", "每级提升射击精度 0.02（降低散布）。", "accuracy", "sensor.active", 3, 0.02f,
+                    Dim("accuracy", "弹道校准", "每级提升射击精度 0.02（降低散布）。", "accuracy", "sensor.active", 3, 0.02f, "火力",
                         false, C(20, 40), C(30, 60), C(40, 80)),
-                    Dim("armor", "复合装甲", "每级提升光束与动能装甲减伤 3%。", "armor", "status.shield", 3, 0.03f,
+                    Dim("armor", "复合装甲", "每级提升光束与动能装甲减伤 3%。", "armor", "status.shield", 3, 0.03f, "防护",
                         false, C(20, 45), C(30, 65), C(45, 90)),
-                    Dim("shield", "护盾电容", "每级提升护盾三面减伤 3%。", "shield", "status.shield", 3, 0.03f,
+                    Dim("shield", "护盾电容", "每级提升护盾三面减伤 3%。", "shield", "status.shield", 3, 0.03f, "防护",
                         false, C(25, 55), C(35, 80), C(50, 110)),
-                    Dim("engine", "动力系统改造", "每级提升最大速度 5%（仅主舰）。", "speed", "status.propulsion", 3, 0.05f,
+                    Dim("engine", "动力系统改造", "每级提升最大速度 5%（仅主舰）。", "speed", "status.propulsion", 3, 0.05f, "机动",
                         true, C(15, 30), C(25, 50), C(35, 70)),
-                    Dim("control", "战术链路", "每级降低技能与对抗措施冷却 8%（仅主舰）。", "cooldown", "skill.wingman", 3, 0.08f,
+                    Dim("control", "战术链路", "每级降低技能与对抗措施冷却 8%（仅主舰）。", "cooldown", "skill.wingman", 3, 0.08f, "指挥",
                         true, C(30, 60), C(45, 90), C(60, 120))
                 }
             };
@@ -176,7 +177,8 @@ namespace StarPawn.Infrastructure
         private static UpgradeCost C(int alloy, int credits) => new UpgradeCost { Alloy = alloy, Credits = credits };
 
         private static UpgradeDimensionDefinition Dim(string id, string name, string description,
-            string effect, string iconId, int maxLevel, float percent, bool flagshipOnly, params UpgradeCost[] costs)
+            string effect, string iconId, int maxLevel, float percent, string category, bool flagshipOnly,
+            params UpgradeCost[] costs)
         {
             return new UpgradeDimensionDefinition
             {
@@ -185,6 +187,7 @@ namespace StarPawn.Infrastructure
                 Description = description,
                 Effect = effect,
                 IconId = iconId,
+                Category = category,
                 MaxLevel = maxLevel,
                 PercentPerLevel = percent,
                 FlagshipOnly = flagshipOnly,
@@ -238,7 +241,10 @@ namespace StarPawn.Infrastructure
                     Depth = GetInt(node, "depth", path),
                     MaxLevel = GetInt(node, "maxLevel", path),
                     PercentPerLevel = GetFloat(node, "percentPerLevel", path),
-                    Effect = RequireStr(node, "effect", path + ".nodes")
+                    Effect = RequireStr(node, "effect", path + ".nodes"),
+                    Scope = ParseScope(GetStr(node, "scope", path)),
+                    TargetRole = ParseTargetRole(GetStr(node, "targetRole", path)),
+                    AmountPerLevel = GetIntOptional(node, "amountPerLevel", path)
                 };
                 if (!ids.Add(n.Id)) throw new FormatException(path + ": 技能节点 id 重复: " + n.Id);
                 if (n.MaxLevel < 1) throw new FormatException(path + ": " + n.Id + ".maxLevel 必须 ≥ 1");
@@ -287,6 +293,43 @@ namespace StarPawn.Infrastructure
             return v.GetInt32();
         }
 
+        private static int GetIntOptional(ContentJsonValue obj, string key, string where)
+        {
+            ContentJsonValue v;
+            if (!obj.TryGetProperty(key, out v)) return 0;
+            if (v.ValueKind != ContentJsonKind.Number)
+                throw new FormatException(where + ": " + key + " 必须是数字");
+            return v.GetInt32();
+        }
+
+        private static SkillScope ParseScope(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return SkillScope.Fleet;
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "fleet": return SkillScope.Fleet;
+                case "escort": return SkillScope.Escort;
+                case "flagship": return SkillScope.Flagship;
+                default:
+                    throw new FormatException("未知技能作用域 scope: " + text +
+                        "（只能是 fleet / escort / flagship）");
+            }
+        }
+
+        private static SkillTargetRole ParseTargetRole(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return SkillTargetRole.All;
+            switch (text.Trim().ToLowerInvariant())
+            {
+                case "all": return SkillTargetRole.All;
+                case "main": return SkillTargetRole.Main;
+                case "secondary": return SkillTargetRole.Secondary;
+                default:
+                    throw new FormatException("未知技能目标炮位 targetRole: " + text +
+                        "（只能是 all / main / secondary）");
+            }
+        }
+
         private static float GetFloat(ContentJsonValue obj, string key, string where)
         {
             ContentJsonValue v;
@@ -325,7 +368,12 @@ namespace StarPawn.Infrastructure
                     Node("tree.reactive", "反应装甲", "加装反应防护层，进一步提升全舰队装甲减伤。", "signal.optical", "防护", "tree.armor", 3, 1, 0.06f, "armor", 4),
                     Node("tree.aegis", "神盾力场", "重构护盾力场，进一步提升全舰队护盾三面减伤。", "status.shield", "防护", "tree.shield", 3, 1, 0.06f, "shield", 4),
                     Node("tree.firecontrol", "火控预测", "接入预测算法，进一步提升全舰队射击精度。", "sensor.active", "机动", "tree.accuracy", 3, 1, 0.04f, "accuracy", 4),
-                    Node("tree.overclock", "能量超频", "放宽能源阀值，进一步缩短全舰队技能与对抗措施冷却。", "skill.guidance_wingman", "机动", "tree.cooldown", 3, 1, 0.10f, "cooldown", 4)
+                    Node("tree.overclock", "能量超频", "放宽能源阀值，进一步缩短全舰队技能与对抗措施冷却。", "skill.guidance_wingman", "机动", "tree.cooldown", 3, 1, 0.10f, "cooldown", 4),
+                    ScopedNode("tree.escort_wing", "护航编队", "建立护航舰协同链路，解锁护航分支并提升护航舰伤害。", "skill.wingman", "tree.command_core", 1, 1, 0.05f, "damage", SkillScope.Escort, SkillTargetRole.All, 0, 2),
+                    ScopedNode("tree.escort_secondary", "副炮齐射", "统一护航舰副炮射击诸元，提升护航舰副炮伤害。", "weapon.secondary", "tree.escort_wing", 2, 1, 0.12f, "damage", SkillScope.Escort, SkillTargetRole.Secondary, 0, 3),
+                    ScopedNode("tree.escort_main", "主炮强化", "强化护航舰主炮供弹与瞄准，提升护航舰主炮伤害。", "weapon.cannon", "tree.escort_wing", 2, 1, 0.10f, "damage", SkillScope.Escort, SkillTargetRole.Main, 0, 3),
+                    ScopedNode("tree.escort_armor", "护航装甲", "为护航舰加装轻型复合装甲，提升护航舰装甲减伤。", "status.shield", "tree.escort_wing", 2, 1, 0.05f, "armor", SkillScope.Escort, SkillTargetRole.All, 0, 3),
+                    ScopedNode("tree.escort_storage", "护航仓储", "扩建护航舰机库与维护坞，每级提升仓库中可存储的护航舰数量 5 艘。", "ship.hull_fill_mask", "tree.escort_wing", 2, 3, 0f, "escortStorage", SkillScope.Escort, SkillTargetRole.All, 5, 2, 3, 4)
                 }
             };
         }
@@ -333,11 +381,28 @@ namespace StarPawn.Infrastructure
         private static SkillNodeDefinition Node(string id, string name, string description, string iconId,
             string branch, string parent, int depth, int maxLevel, float percent, string effect, params int[] costs)
         {
+            return ScopedNode(id, name, description, iconId, parent, depth, maxLevel, percent, effect,
+                SkillScope.Fleet, SkillTargetRole.All, 0, costs, branch);
+        }
+
+        private static SkillNodeDefinition ScopedNode(string id, string name, string description, string iconId,
+            string parent, int depth, int maxLevel, float percent, string effect,
+            SkillScope scope, SkillTargetRole targetRole, int amountPerLevel, params int[] costs)
+        {
+            return ScopedNode(id, name, description, iconId, parent, depth, maxLevel, percent, effect,
+                scope, targetRole, amountPerLevel, costs, "护航");
+        }
+
+        private static SkillNodeDefinition ScopedNode(string id, string name, string description, string iconId,
+            string parent, int depth, int maxLevel, float percent, string effect,
+            SkillScope scope, SkillTargetRole targetRole, int amountPerLevel, int[] costs, string branch)
+        {
             return new SkillNodeDefinition
             {
                 Id = id, Name = name, Description = description, IconId = iconId,
                 Branch = branch, ParentId = parent, Depth = depth, MaxLevel = maxLevel,
-                PercentPerLevel = percent, Effect = effect, Costs = costs
+                PercentPerLevel = percent, Effect = effect, Scope = scope,
+                TargetRole = targetRole, AmountPerLevel = amountPerLevel, Costs = costs
             };
         }
     }

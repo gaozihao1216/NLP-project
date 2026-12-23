@@ -1,9 +1,6 @@
-// 陨石视觉：低模球占位，半径直接取快照（RadiusKm），血量越低越暗。
-// 每个 ID 派生一个固定随机姿态与色偏，保证同一局里石块有差别且可复现。
-
+using System;
 using UnityEngine;
 using StarPawn.Combat.Contracts;
-using StarPawn.Foundation;
 using EntityId = StarPawn.Foundation.EntityId;
 
 namespace StarPawn.Presentation
@@ -19,20 +16,24 @@ namespace StarPawn.Presentation
             ObstacleId = s.ObstacleId;
             gameObject.name = "Obstacle." + s.ObstacleId;
 
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            body.name = "Body";
+            var body = new GameObject("Body");
             body.transform.SetParent(transform, false);
-            body.transform.localScale = Vector3.one;
-            Collider col = body.GetComponent<Collider>();
-            if (col != null) col.enabled = false;
-            MeshRenderer r = body.GetComponent<MeshRenderer>();
-            if (r != null) r.material.color = _baseColor = PickColor(s.ObstacleId.ToString());
-
-            // 视觉姿态固定但各不相同；不做翻滚（设定：完全静止）。
-            int hash = s.ObstacleId.ToString().GetHashCode();
-            body.transform.localRotation = Quaternion.Euler(hash % 360, (hash / 7) % 360, (hash / 13) % 360);
-            body.transform.localScale = Vector3.one;
-
+            string id = s.ObstacleId.ToString();
+            // BattleId 每次开局都会改变，只用稳定的石块序号和战场坐标派生形状。
+            int marker = id.LastIndexOf(".rock.", StringComparison.Ordinal);
+            int seed = 17;
+            unchecked
+            {
+                foreach (char c in marker < 0 ? id : id.Substring(marker)) seed = seed * 31 + c;
+                seed = ((seed * 31 + (int)(s.X * 100)) * 31 + (int)(s.Y * 100)) * 31 + (int)(s.Z * 100);
+            }
+            var rng = new System.Random(seed);
+            _mesh = RockGeometry.Build(rng);
+            body.AddComponent<MeshFilter>().sharedMesh = _mesh;
+            body.transform.localRotation = Quaternion.Euler(rng.Next(360), rng.Next(360), rng.Next(360));
+            _baseColor = Color.Lerp(new Color(0.39f, 0.40f, 0.43f), new Color(0.56f, 0.47f, 0.37f), (float)rng.NextDouble());
+            _material = new Material(Resources.Load<Shader>("StarPawnRock") ?? Shader.Find("Standard"));
+            body.AddComponent<MeshRenderer>().sharedMaterial = _material;
             Sync(s);
         }
 
@@ -48,19 +49,21 @@ namespace StarPawn.Presentation
             }
             gameObject.SetActive(true);
 
-            MeshRenderer r = GetComponentInChildren<MeshRenderer>();
-            if (r != null)
+            if (_lastHealth != s.Health01)
             {
-                r.material.color = Color.Lerp(Color.black, _baseColor, 0.35f + 0.65f * Mathf.Clamp01(s.Health01));
+                _lastHealth = s.Health01;
+                _material.color = Color.Lerp(Color.black, _baseColor, 0.35f + 0.65f * Mathf.Clamp01(s.Health01));
             }
         }
 
-        private static Color PickColor(string seed)
+        private float _lastHealth = float.NaN;
+        private Mesh _mesh;
+        private Material _material;
+
+        private void OnDestroy()
         {
-            int hash = seed.GetHashCode();
-            float hue = (hash % 100) / 100f * 0.08f; // 灰棕到灰之间微差
-            Color c = Color.Lerp(new Color(0.42f, 0.37f, 0.31f), new Color(0.5f, 0.48f, 0.45f), hue);
-            return c;
+            if (_mesh != null) Destroy(_mesh);
+            if (_material != null) Destroy(_material);
         }
     }
 }

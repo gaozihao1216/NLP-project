@@ -8,6 +8,7 @@
       "description": "每级提升舰体生命值上限 8%，已损失的生命不会恢复。",
       "effect": "hull",
       "iconId": "status.shield",
+      "category": "防护",
       "maxLevel": 3,
       "percentPerLevel": 0.08,
       "costs": [
@@ -22,6 +23,7 @@
       "description": "每级提升舰上全部炮座伤害 6%。",
       "effect": "damage",
       "iconId": "weapon.cannon",
+      "category": "火力",
       "maxLevel": 3,
       "percentPerLevel": 0.06,
       "costs": [
@@ -36,6 +38,7 @@
       "description": "每级缩短全部炮座装填时间 5%。",
       "effect": "reload",
       "iconId": "weapon.secondary",
+      "category": "火力",
       "maxLevel": 3,
       "percentPerLevel": 0.05,
       "costs": [
@@ -50,6 +53,7 @@
       "description": "每级提升全部炮座射程与火控锁定距离 5%。",
       "effect": "range",
       "iconId": "weapon.beam",
+      "category": "火力",
       "maxLevel": 3,
       "percentPerLevel": 0.05,
       "costs": [
@@ -64,6 +68,7 @@
       "description": "每级提升射击精度 0.02（降低散布）。",
       "effect": "accuracy",
       "iconId": "sensor.active",
+      "category": "火力",
       "maxLevel": 3,
       "percentPerLevel": 0.02,
       "costs": [
@@ -78,6 +83,7 @@
       "description": "每级提升光束与动能装甲减伤 3%。",
       "effect": "armor",
       "iconId": "status.shield",
+      "category": "防护",
       "maxLevel": 3,
       "percentPerLevel": 0.03,
       "costs": [
@@ -92,6 +98,7 @@
       "description": "每级提升护盾三面减伤 3%。",
       "effect": "shield",
       "iconId": "status.shield",
+      "category": "防护",
       "maxLevel": 3,
       "percentPerLevel": 0.03,
       "costs": [
@@ -106,6 +113,7 @@
       "description": "每级提升最大速度 5%（仅主舰）。",
       "effect": "speed",
       "iconId": "status.propulsion",
+      "category": "机动",
       "maxLevel": 3,
       "percentPerLevel": 0.05,
       "flagshipOnly": true,
@@ -121,6 +129,7 @@
       "description": "每级降低技能与对抗措施冷却 8%（仅主舰）。",
       "effect": "cooldown",
       "iconId": "skill.wingman",
+      "category": "指挥",
       "maxLevel": 3,
       "percentPerLevel": 0.08,
       "flagshipOnly": true,

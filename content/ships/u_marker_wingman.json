@@ -50,6 +50,7 @@
         "weaponKind": "HeatMarker",
         "platform": "HeatMarkerGun",
         "mountPort": "Bow",
+        "role": "main",
         "range": 600,
         "reloadSeconds": 8,
         "heatMarkStrength01": 0.6

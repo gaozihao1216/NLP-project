@@ -6,6 +6,8 @@
   "seed": 20261122,
   "objective": "DestroyAll",
   "timeLimitSeconds": 300,
+  "maxAllyShips": 6,
+  "maxAllyFlagships": 2,
   "scanAtStart": true,
   "allies": [
     {

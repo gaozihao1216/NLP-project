@@ -1,0 +1,78 @@
+{
+  "id": "battlefield.kaila_orbit",
+  "name": "凯拉外环碎星带",
+  "centerKm": [
+    0.0,
+    0.0,
+    300.0
+  ],
+  "radiusKm": 440.0,
+  "seed": 2026122201,
+  "obstacles": [
+    {
+      "id": "rock.kaila.01",
+      "positionKm": [
+        -79.0,
+        -49.2,
+        200.7
+      ],
+      "radiusKm": 5.3
+    },
+    {
+      "id": "rock.kaila.02",
+      "positionKm": [
+        -164.4,
+        43.7,
+        412.2
+      ],
+      "radiusKm": 16.4
+    },
+    {
+      "id": "rock.kaila.03",
+      "positionKm": [
+        -106.2,
+        -8.0,
+        212.8
+      ],
+      "radiusKm": 14.0
+    },
+    {
+      "id": "rock.kaila.04",
+      "positionKm": [
+        -50.0,
+        -64.4,
+        217.2
+      ],
+      "radiusKm": 8.0
+    },
+    {
+      "id": "rock.kaila.05",
+      "positionKm": [
+        229.9,
+        -81.9,
+        501.8
+      ],
+      "radiusKm": 15.8
+    },
+    {
+      "id": "rock.kaila.06",
+      "positionKm": [
+        147.2,
+        -77.5,
+        430.6
+      ],
+      "radiusKm": 6.7
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "wp.kaila.flank",
+      "label": "外环集结点",
+      "positionKm": [
+        -56.4,
+        42.5,
+        452.2
+      ]
+    }
+  ]
+}

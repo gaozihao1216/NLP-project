@@ -1,0 +1,114 @@
+{
+  "id": "battlefield.luoxia_mine",
+  "name": "洛霞双矿簇",
+  "centerKm": [
+    0.0,
+    0.0,
+    300.0
+  ],
+  "radiusKm": 440.0,
+  "seed": 2026122203,
+  "obstacles": [
+    {
+      "id": "rock.luoxia.01",
+      "positionKm": [
+        155.5,
+        -19.9,
+        508.6
+      ],
+      "radiusKm": 9.3
+    },
+    {
+      "id": "rock.luoxia.02",
+      "positionKm": [
+        -133.2,
+        -39.0,
+        288.6
+      ],
+      "radiusKm": 5.5
+    },
+    {
+      "id": "rock.luoxia.03",
+      "positionKm": [
+        181.0,
+        -62.7,
+        351.3
+      ],
+      "radiusKm": 9.7
+    },
+    {
+      "id": "rock.luoxia.04",
+      "positionKm": [
+        120.3,
+        -67.1,
+        439.4
+      ],
+      "radiusKm": 10.8
+    },
+    {
+      "id": "rock.luoxia.05",
+      "positionKm": [
+        -138.2,
+        27.2,
+        525.8
+      ],
+      "radiusKm": 8.8
+    },
+    {
+      "id": "rock.luoxia.06",
+      "positionKm": [
+        -119.9,
+        29.3,
+        328.6
+      ],
+      "radiusKm": 6.7
+    },
+    {
+      "id": "rock.luoxia.07",
+      "positionKm": [
+        107.2,
+        -33.2,
+        346.5
+      ],
+      "radiusKm": 9.8
+    },
+    {
+      "id": "rock.luoxia.08",
+      "positionKm": [
+        -82.2,
+        22.3,
+        218.1
+      ],
+      "radiusKm": 9.8
+    },
+    {
+      "id": "rock.luoxia.09",
+      "positionKm": [
+        -188.6,
+        -69.0,
+        519.2
+      ],
+      "radiusKm": 4.9
+    },
+    {
+      "id": "rock.luoxia.10",
+      "positionKm": [
+        131.4,
+        64.4,
+        506.9
+      ],
+      "radiusKm": 9.6
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "wp.luoxia.flank",
+      "label": "矿区切口",
+      "positionKm": [
+        -61.9,
+        56.0,
+        326.8
+      ]
+    }
+  ]
+}

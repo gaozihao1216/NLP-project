@@ -222,6 +222,10 @@ namespace UnityEngine
     {
         public static Event current { get; set; } = new Event();
         public EventType type { get; set; } = EventType.Repaint;
+        public Vector2 mousePosition { get; set; }
+        public Vector2 delta { get; set; }
+        public int button { get; set; }
+        public void Use() { }
     }
 
     public static class Time
@@ -553,7 +557,10 @@ namespace UnityEngine
     public static class GUI
     {
         public static Color color { get; set; } = Color.white;
+        public static Color backgroundColor { get; set; } = Color.white;
         public static GUISkin skin { get; set; } = new GUISkin();
+        public static void BeginGroup(Rect position) { }
+        public static void EndGroup() { }
         public static bool Button(Rect rect, string text) => false;
         public static bool Button(Rect rect, string text, GUIStyle style) => false;
         public static void Box(Rect rect, string text) { }

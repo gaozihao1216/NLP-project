@@ -4,8 +4,10 @@
   "dimensions": [
     {
       "id": "hull",
-      "name": "装备强化",
+      "name": "装甲强化",
       "description": "每级提升舰体生命值上限 8%，已损失的生命不会恢复。",
+      "effect": "hull",
+      "iconId": "status.shield",
       "maxLevel": 3,
       "percentPerLevel": 0.08,
       "costs": [
@@ -16,8 +18,10 @@
     },
     {
       "id": "mainGun",
-      "name": "主炮强化",
-      "description": "每级提升主炮伤害 6%。",
+      "name": "主炮校准",
+      "description": "每级提升舰上全部炮座伤害 6%。",
+      "effect": "damage",
+      "iconId": "weapon.cannon",
       "maxLevel": 3,
       "percentPerLevel": 0.06,
       "costs": [
@@ -27,9 +31,81 @@
       ]
     },
     {
+      "id": "reload",
+      "name": "自动装填",
+      "description": "每级缩短全部炮座装填时间 5%。",
+      "effect": "reload",
+      "iconId": "weapon.secondary",
+      "maxLevel": 3,
+      "percentPerLevel": 0.05,
+      "costs": [
+        { "alloy": 20, "credits": 45 },
+        { "alloy": 30, "credits": 65 },
+        { "alloy": 40, "credits": 90 }
+      ]
+    },
+    {
+      "id": "range",
+      "name": "火控射程",
+      "description": "每级提升全部炮座射程与火控锁定距离 5%。",
+      "effect": "range",
+      "iconId": "weapon.beam",
+      "maxLevel": 3,
+      "percentPerLevel": 0.05,
+      "costs": [
+        { "alloy": 25, "credits": 55 },
+        { "alloy": 35, "credits": 80 },
+        { "alloy": 50, "credits": 110 }
+      ]
+    },
+    {
+      "id": "accuracy",
+      "name": "弹道校准",
+      "description": "每级提升射击精度 0.02（降低散布）。",
+      "effect": "accuracy",
+      "iconId": "sensor.active",
+      "maxLevel": 3,
+      "percentPerLevel": 0.02,
+      "costs": [
+        { "alloy": 20, "credits": 40 },
+        { "alloy": 30, "credits": 60 },
+        { "alloy": 40, "credits": 80 }
+      ]
+    },
+    {
+      "id": "armor",
+      "name": "复合装甲",
+      "description": "每级提升光束与动能装甲减伤 3%。",
+      "effect": "armor",
+      "iconId": "status.shield",
+      "maxLevel": 3,
+      "percentPerLevel": 0.03,
+      "costs": [
+        { "alloy": 20, "credits": 45 },
+        { "alloy": 30, "credits": 65 },
+        { "alloy": 45, "credits": 90 }
+      ]
+    },
+    {
+      "id": "shield",
+      "name": "护盾电容",
+      "description": "每级提升护盾三面减伤 3%。",
+      "effect": "shield",
+      "iconId": "status.shield",
+      "maxLevel": 3,
+      "percentPerLevel": 0.03,
+      "costs": [
+        { "alloy": 25, "credits": 55 },
+        { "alloy": 35, "credits": 80 },
+        { "alloy": 50, "credits": 110 }
+      ]
+    },
+    {
       "id": "engine",
       "name": "动力系统改造",
       "description": "每级提升最大速度 5%（仅主舰）。",
+      "effect": "speed",
+      "iconId": "status.propulsion",
       "maxLevel": 3,
       "percentPerLevel": 0.05,
       "flagshipOnly": true,
@@ -41,8 +117,10 @@
     },
     {
       "id": "control",
-      "name": "控制系统升级",
-      "description": "每级降低技能冷却 8%（仅主舰）。",
+      "name": "战术链路",
+      "description": "每级降低技能与对抗措施冷却 8%（仅主舰）。",
+      "effect": "cooldown",
+      "iconId": "skill.wingman",
       "maxLevel": 3,
       "percentPerLevel": 0.08,
       "flagshipOnly": true,

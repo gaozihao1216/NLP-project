@@ -6,7 +6,7 @@ namespace StarPawn.Economy.Domain
 {
     public sealed class FakeEconomyService : IEconomyService, IStateCheckpoint
     {
-        private int _credits = 1000, _alloy = 200, _energy = 500, _rare = 50;
+        private int _credits = 1000, _alloy = 200, _energy = 500, _rare = 50, _skillPoints = 0;
         private readonly bool _highCommandCoversSupply;
         public FakeEconomyService(bool highCommandCoversSupply) { _highCommandCoversSupply = highCommandCoversSupply; }
 
@@ -16,7 +16,8 @@ namespace StarPawn.Economy.Domain
                 new ResourceAmount { Kind = ResourceKind.Credits, Amount = _credits },
                 new ResourceAmount { Kind = ResourceKind.Alloy, Amount = _alloy },
                 new ResourceAmount { Kind = ResourceKind.Energy, Amount = _energy },
-                new ResourceAmount { Kind = ResourceKind.RareMetal, Amount = _rare }
+                new ResourceAmount { Kind = ResourceKind.RareMetal, Amount = _rare },
+                new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = _skillPoints }
             },
             CanPaySupply = _highCommandCoversSupply || _credits >= 20
         };
@@ -42,22 +43,34 @@ namespace StarPawn.Economy.Domain
             return Pay(new ResourceAmount { Kind = ResourceKind.Credits, Amount = supplyCost }, "补给");
         }
 
-        private int Get(ResourceKind k) => k == ResourceKind.Credits ? _credits
-            : k == ResourceKind.Alloy ? _alloy : k == ResourceKind.Energy ? _energy : _rare;
+        private int Get(ResourceKind k)
+        {
+            switch (k)
+            {
+                case ResourceKind.Credits: return _credits;
+                case ResourceKind.Alloy: return _alloy;
+                case ResourceKind.Energy: return _energy;
+                case ResourceKind.RareMetal: return _rare;
+                case ResourceKind.SkillPoints: return _skillPoints;
+                default: return 0;
+            }
+        }
         private bool Can(ResourceKind k, int a) => Get(k) >= a;
         private void Deduct(ResourceKind k, int a) { switch (k) {
             case ResourceKind.Credits: _credits -= a; break; case ResourceKind.Alloy: _alloy -= a; break;
-            case ResourceKind.Energy: _energy -= a; break; case ResourceKind.RareMetal: _rare -= a; break; } }
+            case ResourceKind.Energy: _energy -= a; break; case ResourceKind.RareMetal: _rare -= a; break;
+            case ResourceKind.SkillPoints: _skillPoints -= a; break; } }
         private void Add(ResourceKind k, int a) { switch (k) {
             case ResourceKind.Credits: _credits += a; break; case ResourceKind.Alloy: _alloy += a; break;
-            case ResourceKind.Energy: _energy += a; break; case ResourceKind.RareMetal: _rare += a; break; } }
+            case ResourceKind.Energy: _energy += a; break; case ResourceKind.RareMetal: _rare += a; break;
+            case ResourceKind.SkillPoints: _skillPoints += a; break; } }
 
-        public object CaptureState() => new int[] { _credits, _alloy, _energy, _rare };
+        public object CaptureState() => new int[] { _credits, _alloy, _energy, _rare, _skillPoints };
         public void RestoreState(object state)
         {
             var a = state as int[];
-            if (a == null || a.Length != 4) return;
-            _credits = a[0]; _alloy = a[1]; _energy = a[2]; _rare = a[3];
+            if (a == null || a.Length != 5) return;
+            _credits = a[0]; _alloy = a[1]; _energy = a[2]; _rare = a[3]; _skillPoints = a[4];
         }
     }
 }

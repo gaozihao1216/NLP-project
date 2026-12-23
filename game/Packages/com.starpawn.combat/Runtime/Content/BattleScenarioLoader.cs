@@ -52,6 +52,8 @@ namespace StarPawn.Combat.Content
                     p.String("id"), p.String("label"), p.Vector("positionKm"))).ToArray(),
                 ScanAtStart = scenario.Boolean("scanAtStart"),
                 Objective = new BattleObjective { Kind = objective, TimeLimitSeconds = scenario.Positive("timeLimitSeconds") },
+                MaxAllyShips = scenario.PositiveInteger("maxAllyShips"),
+                MaxAllyFlagships = scenario.OptionalInteger("maxAllyFlagships", 0),
                 RandomSeed = seed ?? scenario.Integer("seed"), FixedStep = 1f / 30f,
                 SkillUnits = skills?.All, Countermeasures = countermeasures?.All
             };
@@ -90,6 +92,7 @@ namespace StarPawn.Combat.Content
                 "@" + Vector(e.Spawn.X, e.Spawn.Y, e.Spawn.Z) + "/" + Vector(e.Spawn.Yaw, e.Spawn.Pitch, e.Spawn.Roll);
             return spec.ScenarioId + " system=" + (spec.TargetSystemId.IsEmpty ? "(none)" : spec.TargetSystemId.ToString()) +
                 " starlight=" + Number(spec.Starlight01) + " seed=" + spec.RandomSeed + " dt=" + Number(spec.FixedStep) +
+                " maxAllies=" + spec.MaxAllyShips + "/" + spec.MaxAllyFlagships +
                 " objective=" + spec.Objective.Kind + "/" + Number(spec.Objective.TimeLimitSeconds) +
                 " bounds=" + Vector(spec.BattlefieldCenterKm.X, spec.BattlefieldCenterKm.Y, spec.BattlefieldCenterKm.Z) + "/" + Number(spec.BattlefieldRadiusKm) +
                 " allies=" + string.Join(";", spec.Allies.Select(Ship)) + " enemies=" + string.Join(";", spec.Enemies.Select(Ship)) +
@@ -135,6 +138,18 @@ namespace StarPawn.Combat.Content
             public bool Boolean(string key) => Get(key) is bool b ? b : throw Invalid(key, "预期布尔值");
             public int Integer(string key) => Get(key) is double n && n >= int.MinValue && n <= int.MaxValue && Math.Truncate(n) == n
                 ? (int)n : throw Invalid(key, "预期整数");
+            public int PositiveInteger(string key)
+            {
+                int n = Integer(key);
+                return n > 0 ? n : throw Invalid(key, "预期正整数");
+            }
+            public int OptionalInteger(string key, int fallback)
+            {
+                if (!_fields.TryGetValue(key, out object value)) return fallback;
+                if (value is double n && !double.IsNaN(n) && !double.IsInfinity(n) &&
+                    n >= 0 && n <= int.MaxValue && Math.Truncate(n) == n) return (int)n;
+                throw Invalid(key, "预期非负整数");
+            }
             private float Number(string key, object value) => value is double n && !double.IsNaN(n) && Math.Abs(n) <= float.MaxValue
                 ? (float)n : throw Invalid(key, "预期有限数值");
             public float Positive(string key)

@@ -48,6 +48,12 @@ internal static class Program
         return -1;
     }
 
+    private static int SkillPoints(GameServices s)
+    {
+        foreach (var b in s.Economy.Read().Balances) if (b.Kind == ResourceKind.SkillPoints) return b.Amount;
+        return -1;
+    }
+
     private static void FinishBattle(GameServices s, CampaignFacade f, EntityId battleId)
     {
         for (int i = 0; i < 10; i++) f.StepBattle();
@@ -701,7 +707,7 @@ internal static class Program
             var shipId = fleet.Ships[0].ShipId;
             var upgrade = f.UpgradeEquipment(shipId, "hull");
             var levels = s.EquipmentUpgrades.ReadLevels(shipId);
-            Check("升级服务可按舰读取全部装备维度", levels != null && levels.Length == 4 &&
+            Check("升级服务可按舰读取全部装备维度", levels != null && levels.Length == 9 &&
                 Array.Exists(levels, r => r.DimensionId == "hull" && r.Level == 1) &&
                 Array.Exists(levels, r => r.DimensionId == "control" && r.Level == 0),
                 levels == null ? "null" : levels.Length.ToString());
@@ -722,7 +728,7 @@ internal static class Program
                 }
             Check("我方装备升级等级/类型进入战斗输入",
                 upgrade.Success && ally != null && ally.Equipment != null &&
-                ally.Equipment.Length == 4 && hasHull && hasZero,
+                ally.Equipment.Length == 9 && hasHull && hasZero,
                 "upgrade=" + upgrade.Success + " equip=" +
                 (ally != null && ally.Equipment != null ? ally.Equipment.Length : -1));
             Check("战斗运行时收到我方装备数据",
@@ -1013,8 +1019,13 @@ internal static class Program
         string root = Directory.GetParent(shipsDir).FullName;
 
         var definition = new JsonEquipmentUpgradeSource(root).Get();
-        Check("装备升级配置可读取", definition.Id == "equipment.upgrades" && definition.Dimensions.Length == 4 &&
+        Check("装备升级配置可读取", definition.Id == "equipment.upgrades" && definition.Dimensions.Length == 9 &&
             Array.Exists(definition.Dimensions, d => d.Id == "hull" && d.MaxLevel == 3) &&
+            Array.Exists(definition.Dimensions, d => d.Id == "reload" && d.Effect == "reload") &&
+            Array.Exists(definition.Dimensions, d => d.Id == "range" && d.Effect == "range") &&
+            Array.Exists(definition.Dimensions, d => d.Id == "accuracy" && d.Effect == "accuracy") &&
+            Array.Exists(definition.Dimensions, d => d.Id == "armor" && d.Effect == "armor") &&
+            Array.Exists(definition.Dimensions, d => d.Id == "shield" && d.Effect == "shield") &&
             Array.Exists(definition.Dimensions, d => d.Id == "engine" && d.FlagshipOnly) &&
             Array.Exists(definition.Dimensions, d => d.Id == "control" && d.FlagshipOnly),
             definition.Dimensions.Length.ToString());
@@ -1106,13 +1117,33 @@ internal static class Program
             Navigation = new StarPawn.Navigation.Domain.FakeNavigationService(new EntityId("sys.kaila")),
             Fleet = new FakeFleetService(demoSquads, 5),
             Economy = new FakeEconomyService(false),
+            Progression = new StarPawn.Progression.Domain.FakeProgressionService(),
+            Relations = new StarPawn.Relations.Domain.FakeRelationsService(),
             Narrative = new StarPawn.Narrative.Domain.FakeNarrativeRuntime(),
             Combat = new CombatRuntime(),
             Ships = ships,
             SkillUnits = SkillUnitCatalog.Builtin(ships),
             Countermeasures = CountermeasureCatalog.Builtin,
-            EquipmentUpgrades = new FakeEquipmentUpgradeService(definition)
+            Advisor = new StarPawn.Officer.Domain.RuleBasedOfficer(),
+            EquipmentUpgrades = new FakeEquipmentUpgradeService(definition),
+            SkillTree = new FakeSkillTreeService(new BuiltinSkillTreeSource().Get())
         };
+    }
+
+    private static int UpgradeLevelOf(ShipUpgradeView ship, string dimensionId)
+    {
+        if (ship == null || ship.Upgrades == null) return -1;
+        foreach (var row in ship.Upgrades)
+            if (row != null && row.DimensionId == dimensionId) return row.Level;
+        return -1;
+    }
+
+    private static int SkillNodeLevel(SkillTreeView tree, string nodeId)
+    {
+        if (tree == null || tree.Nodes == null) return -1;
+        foreach (var node in tree.Nodes)
+            if (node != null && node.Id == nodeId) return node.Level;
+        return -1;
     }
 
     private static void TestEquipmentUpgradeRework()
@@ -1124,7 +1155,7 @@ internal static class Program
         var builtin = new BuiltinEquipmentUpgradeSource().Get();
 
         bool same = disk.Dimensions.Length == builtin.Dimensions.Length &&
-            disk.Dimensions.Length == 4;
+            disk.Dimensions.Length == 9;
         for (int i = 0; same && i < disk.Dimensions.Length; i++)
         {
             var a = disk.Dimensions[i];
@@ -1132,13 +1163,14 @@ internal static class Program
             same = a.Id == b.Id && a.Name == b.Name && a.Description == b.Description &&
                 a.MaxLevel == b.MaxLevel && a.MaxLevel == 3 &&
                 Math.Abs(a.PercentPerLevel - b.PercentPerLevel) < 1e-5f &&
+                a.Effect == b.Effect && a.IconId == b.IconId &&
                 a.FlagshipOnly == b.FlagshipOnly &&
                 a.Costs.Length == b.Costs.Length &&
                 Array.TrueForAll(a.Costs, c => c.Alloy > 0 && c.Credits > 0);
             for (int j = 0; same && j < a.Costs.Length; j++)
                 same = a.Costs[j].Alloy == b.Costs[j].Alloy && a.Costs[j].Credits == b.Costs[j].Credits;
         }
-        Check("装备升级配置：4项满级3级且内置镜像与JSON一致", same);
+        Check("装备升级配置：9项满级3级且内置镜像与JSON一致", same);
 
         var services = BuildEquipmentServices(builtin, true);
         var facade = new CampaignFacade(services);
@@ -1146,38 +1178,32 @@ internal static class Program
         services.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Alloy, Amount = 5000 }, "测试");
 
         var view = facade.ReadEquipment();
-        int flagCount = 0, groupCount = 0;
-        ShipUpgradeView flagSeed = null, groupSeed = null;
+        int flagCount = 0, escortCount = 0;
+        bool rowsOk = true;
+        ShipUpgradeView flagSeed = null;
         foreach (var target in view.Ships)
         {
-            if (target.IsGroup)
+            if (target == null || target.IsGroup || target.MemberCount != 1) { rowsOk = false; continue; }
+            if (target.AssignedRole == StarPawn.Fleet.Contracts.SquadRole.Flagship)
             {
-                groupCount++;
-                if (target.SquadIndex == 0) groupSeed = target;
+                flagCount++;
+                if (target.Upgrades.Length != 9) rowsOk = false;
+                if (target.SquadIndex == 0) flagSeed = target;
             }
             else
             {
-                flagCount++;
-                if (target.SquadIndex == 0) flagSeed = target;
+                escortCount++;
+                if (target.Upgrades.Length != 7) rowsOk = false;
+                foreach (var row in target.Upgrades)
+                    if (row.FlagshipOnly || row.DimensionId == "engine" || row.DimensionId == "control")
+                        rowsOk = false;
             }
         }
-        Check("装备页按4主舰+4护航舰组给出8个升级对象",
-            view.Ships.Length == 8 && flagCount == 4 && groupCount == 4,
-            "total=" + view.Ships.Length + " flags=" + flagCount + " groups=" + groupCount);
-        Check("主舰4个升级项、护航舰组2个升级项且整组5艘统一",
-            flagSeed != null && flagSeed.Upgrades.Length == 4 && !flagSeed.IsGroup &&
-            groupSeed != null && groupSeed.IsGroup && groupSeed.MemberCount == 5 &&
-            groupSeed.Upgrades.Length == 2 &&
-            groupSeed.Upgrades[0].DimensionId == "hull" &&
-            groupSeed.Upgrades[1].DimensionId == "mainGun",
-            groupSeed == null ? "no-group" : "group rows=" + groupSeed.Upgrades.Length +
-            " members=" + groupSeed.MemberCount);
-
-        int c0 = Credits(services), a0 = Alloy(services);
-        var groupDenied = facade.UpgradeEquipment(groupSeed.ShipId, "engine");
-        Check("护航舰组不能升级主舰专属项",
-            !groupDenied.Success && groupDenied.Error.Code == "UPGRADE_FLAGSHIP_ONLY" &&
-            Credits(services) == c0 && Alloy(services) == a0, groupDenied.Error.Code);
+        Check("武器库按单舰列出全部24艘（4主舰+20护航舰）",
+            view.Ships.Length == 24 && flagCount == 4 && escortCount == 20 && rowsOk &&
+            flagSeed != null && flagSeed.Upgrades.Length == 9,
+            "total=" + view.Ships.Length + " flags=" + flagCount + " escorts=" + escortCount +
+            " rowsOk=" + rowsOk);
 
         // 装备强化：满级为 3 级，且提升上限不会恢复已损失的生命。
         var flagId = new EntityId("ship.flag.001");
@@ -1185,13 +1211,18 @@ internal static class Program
         {
             new ShipDamageReport { ShipId = flagId, IsLost = false, HullAfter01 = 0.5f }
         });
-        bool threeHullOk = true;
-        for (int i = 0; i < 3; i++)
-            if (!facade.UpgradeEquipment(flagId, "hull").Success) threeHullOk = false;
+        int firstCredits = Credits(services), firstAlloy = Alloy(services);
+        var firstHull = facade.UpgradeEquipment(flagId, "hull");
+        Check("升级真实扣两种资源", firstHull.Success &&
+            Credits(services) == firstCredits - 40 && Alloy(services) == firstAlloy - 20,
+            "credits " + firstCredits + "→" + Credits(services) + ", alloy " + firstAlloy + "→" + Alloy(services));
+        bool restHullOk = true;
+        for (int i = 0; i < 2; i++)
+            if (!facade.UpgradeEquipment(flagId, "hull").Success) restHullOk = false;
         int cMax = Credits(services), aMax = Alloy(services);
         var fourthHull = facade.UpgradeEquipment(flagId, "hull");
         Check("每项满级为3级且再升级被拒",
-            threeHullOk && !fourthHull.Success && fourthHull.Error.Code == "UPGRADE_MAX_LEVEL" &&
+            restHullOk && !fourthHull.Success && fourthHull.Error.Code == "UPGRADE_MAX_LEVEL" &&
             Credits(services) == cMax && Alloy(services) == aMax, fourthHull.Error.Code);
 
         var repairFlag = Array.Find(facade.ReadRepairView().Ships, x => x.ShipId.Equals(flagId));
@@ -1202,35 +1233,63 @@ internal static class Program
             " cur=" + repairFlag.CurrentHull + " missing=" + repairFlag.MissingHull +
             " cost=" + repairFlag.AlloyCost);
 
-        // 护航舰组升级：同分队 5 艘护航舰的属性统一提高，并真正进入战斗层。
-        var groupHull = facade.UpgradeEquipment(groupSeed.ShipId, "hull");
-        var groupGun = facade.UpgradeEquipment(groupSeed.ShipId, "mainGun");
-        bool groupViewOk = true;
-        foreach (var target in facade.ReadEquipment().Ships)
-            if (target.IsGroup && target.SquadIndex == 0)
-            {
-                foreach (var row in target.Upgrades)
-                    if ((row.DimensionId == "hull" || row.DimensionId == "mainGun") && row.Level != 1)
-                        groupViewOk = false;
-            }
-        Check("护航舰组统一升级写入整组等级", groupHull.Success && groupGun.Success && groupViewOk,
-            groupHull.Error.Code + "/" + groupGun.Error.Code);
+        // 护航舰逐舰升级：仅该舰获得强化，同分队其他护航舰保持原等级。
+        var escortId = new EntityId("ship.esc.001");
+        var siblingId = new EntityId("ship.esc.ring.0.1");
+        int cDeny = Credits(services), aDeny = Alloy(services);
+        var escortDenied = facade.UpgradeEquipment(escortId, "engine");
+        Check("护航舰不能升级主舰专属项",
+            !escortDenied.Success && escortDenied.Error.Code == "UPGRADE_FLAGSHIP_ONLY" &&
+            Credits(services) == cDeny && Alloy(services) == aDeny, escortDenied.Error.Code);
+
+        var escortHull = facade.UpgradeEquipment(escortId, "hull");
+        var escortGun = facade.UpgradeEquipment(escortId, "mainGun");
+        var view2 = facade.ReadEquipment();
+        var escortView = Array.Find(view2.Ships, s => s.ShipId.Equals(escortId));
+        var siblingView = Array.Find(view2.Ships, s => s.ShipId.Equals(siblingId));
+        Check("单舰升级只写入该舰，同分队其他护航舰不受影响",
+            escortHull.Success && escortGun.Success &&
+            UpgradeLevelOf(escortView, "hull") == 1 && UpgradeLevelOf(escortView, "mainGun") == 1 &&
+            UpgradeLevelOf(siblingView, "hull") == 0 && UpgradeLevelOf(siblingView, "mainGun") == 0,
+            "escort hull=" + UpgradeLevelOf(escortView, "hull") +
+            " mainGun=" + UpgradeLevelOf(escortView, "mainGun") +
+            " sibling hull=" + UpgradeLevelOf(siblingView, "hull"));
+
+        // 已击毁舰船：保留在武器库并标记，但不可升级、维修、出击。
+        var deadId = new EntityId("ship.esc.ring.0.2");
+        services.Fleet.ApplyBattleDamage(new[]
+        {
+            new ShipDamageReport { ShipId = deadId, IsLost = true, HullAfter01 = 0f }
+        });
+        var deadShipView = Array.Find(facade.ReadEquipment().Ships, s => s.ShipId.Equals(deadId));
+        int cDead = Credits(services), aDead = Alloy(services);
+        var deadUpgrade = facade.UpgradeEquipment(deadId, "hull");
+        var deadRepair = facade.RepairShip(deadId);
+        var preBattle = facade.ReadPreBattleView();
+        var deadOption = Array.Find(preBattle.Ships, s => s.ShipId.Equals(deadId));
+        Check("已击毁舰保留在武器库但不可升级/维修/出击",
+            deadShipView != null && deadShipView.IsDestroyed && !deadShipView.IsInFleet &&
+            Array.TrueForAll(deadShipView.Upgrades, r => !r.CanUpgrade && !string.IsNullOrEmpty(r.Reason)) &&
+            !deadUpgrade.Success && deadUpgrade.Error.Code == "SHIP_DESTROYED" &&
+            !deadRepair.Success && deadRepair.Error.Code == "SHIP_DESTROYED" &&
+            Credits(services) == cDead && Alloy(services) == aDead &&
+            deadOption != null && deadOption.IsDestroyed && !deadOption.CanDeploy && !deadOption.Selected &&
+            deadOption.StatusText == "已击毁",
+            "upgrade=" + deadUpgrade.Error.Code + " repair=" + deadRepair.Error.Code +
+            " option=" + (deadOption == null ? "null" : deadOption.StatusText));
 
         var spec = facade.LaunchBattle(new BattleLaunchRequest
         {
             EnemyShipIds = new[] { new EntityId("enemy.rework.hull") }
         });
-        FleetEntry flagEntry = null;
-        FleetEntry escortEntry = null;
-        int squad0Escorts = 0;
+        FleetEntry flagEntry = null, escortEntry = null, siblingEntry = null;
+        bool deadLaunched = false;
         foreach (var ally in spec.Allies)
         {
             if (ally.ShipId == flagId) flagEntry = ally;
-            if (ally.Role == CombatSquadRole.Escort && ally.SquadIndex == 0)
-            {
-                squad0Escorts++;
-                if (escortEntry == null) escortEntry = ally;
-            }
+            if (ally.ShipId == escortId) escortEntry = ally;
+            if (ally.ShipId == siblingId) siblingEntry = ally;
+            if (ally.ShipId == deadId) deadLaunched = true;
         }
         Check("战斗输入携带真实升级后的血量上限与未恢复的当前血量",
             flagEntry != null && Math.Abs(flagEntry.Stats.MaxHull - 992f) < 0.01f &&
@@ -1239,35 +1298,42 @@ internal static class Program
             " inherited=" + flagEntry.InheritedHull01);
 
         var destroyerBase = ShipCatalog.Builtin.Get("ship.d_destroyer");
-        bool escortsScaled = squad0Escorts == 5 && escortEntry != null &&
+        bool escortsScaled = escortEntry != null && siblingEntry != null && !deadLaunched &&
             Math.Abs(escortEntry.Stats.MaxHull - destroyerBase.MaxHull * 1.08f) < 0.05f &&
-            Math.Abs(escortEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage * 1.06f) < 0.01f;
-        Check("护航舰组升级对全分队5艘护航舰统一生效",
-            escortsScaled,
-            "count=" + squad0Escorts +
-            (escortEntry != null ? " hull=" + escortEntry.Stats.MaxHull +
-                " dmg=" + escortEntry.Stats.Turrets[0].Damage : " no-escort"));
+            Math.Abs(escortEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage * 1.06f) < 0.01f &&
+            Math.Abs(siblingEntry.Stats.MaxHull - destroyerBase.MaxHull) < 0.05f &&
+            Math.Abs(siblingEntry.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage) < 0.01f;
+        Check("护航舰单舰升级只作用于该舰并进入战斗输入",
+            escortsScaled && !deadLaunched,
+            "escort=" + (escortEntry == null ? "null" :
+                "hull=" + escortEntry.Stats.MaxHull + " dmg=" + escortEntry.Stats.Turrets[0].Damage) +
+            " sibling=" + (siblingEntry == null ? "null" : siblingEntry.Stats.MaxHull.ToString()) +
+            " deadLaunched=" + deadLaunched);
 
         var snap0 = services.Combat.ReadSnapshot();
-        ShipSnapshot flagSnap = null;
+        ShipSnapshot flagSnap = null, escortSnap = null;
         foreach (var sn in snap0.Ships)
+        {
             if (sn.ShipId == flagId) flagSnap = sn;
+            if (sn.ShipId == escortId) escortSnap = sn;
+        }
         Check("真实战斗运行时使用升级后的最大血量并保持当前血量",
             flagSnap != null && Math.Abs(flagSnap.MaxHull - 992f) < 0.05f &&
-            Math.Abs(flagSnap.Hull - 400f) < 0.1f,
-            flagSnap == null ? "no-ship" : "hull=" + flagSnap.Hull + "/" + flagSnap.MaxHull);
+            Math.Abs(flagSnap.Hull - 400f) < 0.1f &&
+            escortSnap != null && Math.Abs(escortSnap.MaxHull - destroyerBase.MaxHull * 1.08f * 2.5f) < 0.1f,
+            flagSnap == null ? "no-ship" : "hull=" + flagSnap.Hull + "/" + flagSnap.MaxHull +
+            " escortMax=" + (escortSnap == null ? -1f : escortSnap.MaxHull));
 
-        // 动力与控制系统：仅主舰可升级，且实际改写战斗层最大速度与技能冷却。
+        // 全部 9 个维度：每项满级后都真实改写战斗属性；主舰专属项不影响其他主舰。
         var powerServices = BuildEquipmentServices(builtin, true);
         var powerFacade = new CampaignFacade(powerServices);
         powerServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Credits, Amount = 5000 }, "测试");
         powerServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.Alloy, Amount = 5000 }, "测试");
         bool powerOk = true;
+        string[] allDims = { "hull", "mainGun", "reload", "range", "accuracy", "armor", "shield", "engine", "control" };
         for (int i = 0; i < 3; i++)
-        {
-            if (!powerFacade.UpgradeEquipment(flagId, "engine").Success) powerOk = false;
-            if (!powerFacade.UpgradeEquipment(flagId, "control").Success) powerOk = false;
-        }
+            foreach (var dim in allDims)
+                if (!powerFacade.UpgradeEquipment(flagId, dim).Success) powerOk = false;
         var powerSpec = powerFacade.LaunchBattle(new BattleLaunchRequest
         {
             EnemyShipIds = new[] { new EntityId("enemy.rework.power") }
@@ -1279,24 +1345,50 @@ internal static class Program
             if (ally.ShipId == new EntityId("ship.flag.demo.1")) otherFlag = ally;
         }
         var cruiser = ShipCatalog.Builtin.Get("ship.g_cruiser");
-        Check("动力系统改造仅主舰获得最大速度加成",
-            powerOk && powerFlag != null &&
+        var powerTurret = cruiser.Turrets[0];
+        bool allStatEffects = powerOk && powerFlag != null &&
+            Math.Abs(powerFlag.Stats.MaxHull - cruiser.MaxHull * 1.24f) < 0.05f &&
             Math.Abs(powerFlag.Stats.MaxSpeedKps - cruiser.MaxSpeedKps * 1.15f) < 0.01f &&
-            otherFlag != null && Math.Abs(otherFlag.Stats.MaxSpeedKps - cruiser.MaxSpeedKps) < 1e-4f,
+            Math.Abs(powerFlag.Stats.GunDamage - cruiser.GunDamage * 1.18f) < 0.01f &&
+            Math.Abs(powerFlag.Stats.ReloadSeconds - cruiser.ReloadSeconds * 0.85f) < 0.001f &&
+            Math.Abs(powerFlag.Stats.GunRangeKm - cruiser.GunRangeKm * 1.15f) < 0.01f &&
+            Math.Abs(powerFlag.Stats.Turrets[0].Damage - powerTurret.Damage * 1.18f) < 0.01f &&
+            Math.Abs(powerFlag.Stats.Turrets[0].ReloadSeconds - powerTurret.ReloadSeconds * 0.85f) < 0.001f &&
+            Math.Abs(powerFlag.Stats.Turrets[0].MaxRangeKm - powerTurret.MaxRangeKm * 1.15f) < 0.01f &&
+            Math.Abs(powerFlag.Stats.Accuracy01 - Math.Min(0.99f, cruiser.Accuracy01 + 0.06f)) < 0.001f &&
+            Math.Abs(powerFlag.Stats.Armor.BeamDr - Math.Min(0.95f, cruiser.Armor.BeamDr + 0.09f)) < 0.001f &&
+            Math.Abs(powerFlag.Stats.Armor.KineticDr - Math.Min(0.95f, cruiser.Armor.KineticDr + 0.09f)) < 0.001f &&
+            Math.Abs(powerFlag.Stats.Shield.FrontDr - Math.Min(0.95f, cruiser.Shield.FrontDr + 0.09f)) < 0.001f &&
+            Math.Abs(powerFlag.SkillCooldownMultiplier - 0.76f) < 0.001f;
+        Check("9项武器库升级全部真实进入战斗属性",
+            allStatEffects,
             powerFlag == null ? "no-flag" :
-                "flagSpeed=" + powerFlag.Stats.MaxSpeedKps +
-                " other=" + (otherFlag == null ? -1f : otherFlag.Stats.MaxSpeedKps));
+                "hull=" + powerFlag.Stats.MaxHull + " speed=" + powerFlag.Stats.MaxSpeedKps +
+                " dmg=" + powerFlag.Stats.GunDamage + " reload=" + powerFlag.Stats.ReloadSeconds +
+                " range=" + powerFlag.Stats.GunRangeKm + " acc=" + powerFlag.Stats.Accuracy01 +
+                " armor=" + powerFlag.Stats.Armor.BeamDr + " shield=" + powerFlag.Stats.Shield.FrontDr +
+                " cd=" + powerFlag.SkillCooldownMultiplier);
+
+        Check("舰队改装只作用于被升级的舰船",
+            powerFlag != null && otherFlag != null &&
+            Math.Abs(otherFlag.Stats.MaxSpeedKps - destroyerBase.MaxSpeedKps) < 1e-4f &&
+            Math.Abs(otherFlag.Stats.Turrets[0].Damage - destroyerBase.Turrets[0].Damage) < 0.01f &&
+            Math.Abs(otherFlag.Stats.Turrets[0].ReloadSeconds - destroyerBase.Turrets[0].ReloadSeconds) < 1e-4f &&
+            Math.Abs(otherFlag.SkillCooldownMultiplier - 1f) < 0.001f,
+            otherFlag == null ? "no-other" :
+                "otherSpeed=" + otherFlag.Stats.MaxSpeedKps +
+                " otherDmg=" + otherFlag.Stats.Turrets[0].Damage +
+                " otherCd=" + otherFlag.SkillCooldownMultiplier);
 
         var powerSnap = powerServices.Combat.ReadSnapshot();
         ShipSnapshot powerFlagSnap = null;
         foreach (var sn in powerSnap.Ships)
             if (sn.ShipId == flagId) powerFlagSnap = sn;
-        Check("控制系统升级进入战斗层并缩短主舰技能冷却倍率",
+        Check("真实战斗运行时应用技能冷却倍率",
             powerOk && powerFlag != null && powerFlagSnap != null &&
-            Math.Abs(powerFlag.SkillCooldownMultiplier - 0.76f) < 0.001f &&
-            Math.Abs(powerFlagSnap.MaxSpeedKps - cruiser.MaxSpeedKps * 1.15f) < 0.01f &&
-            otherFlag != null && Math.Abs(otherFlag.SkillCooldownMultiplier - 1f) < 0.001f,
-            powerFlag == null ? "no-flag" : "mult=" + powerFlag.SkillCooldownMultiplier);
+            Math.Abs(powerFlagSnap.MaxHull - cruiser.MaxHull * 1.24f) < 0.05f &&
+            Math.Abs(powerFlagSnap.MaxSpeedKps - cruiser.MaxSpeedKps * 1.15f) < 0.01f,
+            powerFlag == null ? "no-flag" : "maxHull=" + (powerFlagSnap == null ? -1f : powerFlagSnap.MaxHull));
 
         var deploy = powerServices.Combat.Submit(new DeploySkillUnitCommand
         {
@@ -1308,11 +1400,12 @@ internal static class Program
         var skillSnap = powerServices.Combat.ReadSnapshot();
         bool markerFound = false, otherMarkerFound = false;
         float markerCooldown = -1f, otherMarkerCooldown = -1f;
+        var otherMarkerOwner = new EntityId("ship.flag.demo.3");
         foreach (var skill in skillSnap.ShipSkills)
         {
             if (skill.DefinitionId != "skill.marker_wingman") continue;
             if (skill.OwnerShipId == flagId) { markerFound = true; markerCooldown = skill.CooldownSeconds; }
-            if (skill.OwnerShipId == new EntityId("ship.flag.demo.1"))
+            if (skill.OwnerShipId == otherMarkerOwner)
             { otherMarkerFound = true; otherMarkerCooldown = skill.CooldownSeconds; }
         }
         Check("控制系统升级真正缩短战斗层技能冷却",
@@ -1376,6 +1469,388 @@ internal static class Program
             "first=" + firstThrust + " away=" + keptWhileAway +
             " back=" + (flag1Back == null ? -1f : flag1Back.ThrustSetpoint) +
             " local=" + input.ThrustSetpoint);
+    }
+
+    private static void TestSkillTreeAndPreBattle()
+    {
+        string shipsDir = FindContentShipsDir();
+        if (shipsDir == null) return;
+        string root = Directory.GetParent(shipsDir).FullName;
+        var diskTree = new JsonSkillTreeSource(root).Get();
+        var builtinTree = new BuiltinSkillTreeSource().Get();
+
+        bool sameTree = diskTree.Nodes.Length == builtinTree.Nodes.Length && diskTree.Nodes.Length == 16;
+        for (int i = 0; sameTree && i < diskTree.Nodes.Length; i++)
+        {
+            var a = diskTree.Nodes[i];
+            var b = builtinTree.Nodes[i];
+            sameTree = a.Id == b.Id && a.Name == b.Name && a.Description == b.Description &&
+                a.IconId == b.IconId && a.Branch == b.Branch && a.ParentId == b.ParentId &&
+                a.Depth == b.Depth && a.MaxLevel == b.MaxLevel && a.MaxLevel == 1 &&
+                a.Effect == b.Effect &&
+                Math.Abs(a.PercentPerLevel - b.PercentPerLevel) < 1e-5f &&
+                a.Costs.Length == b.Costs.Length && a.Costs.Length == 1;
+            for (int j = 0; sameTree && j < a.Costs.Length; j++)
+                sameTree = a.Costs[j] == b.Costs[j];
+        }
+        Check("技能树配置：16节点一次性技能且内置镜像与JSON一致", sameTree);
+
+        var branches = new HashSet<string>();
+        int rootCount = 0, depth1Count = 0, depth2Count = 0, depth3Count = 0;
+        bool layered = true;
+        foreach (var node in diskTree.Nodes)
+        {
+            branches.Add(node.Branch);
+            if (node.MaxLevel != 1 || node.Costs.Length != 1 || node.Costs[0] <= 0) layered = false;
+            if (node.Depth == 0) depth1Count += 0;
+            if (node.Depth == 1) depth1Count++;
+            if (node.Depth == 2) depth2Count++;
+            if (node.Depth == 3) depth3Count++;
+            if (node.Depth == 0)
+            {
+                rootCount++;
+                if (!string.IsNullOrEmpty(node.ParentId) || node.Costs[0] != 1) layered = false;
+            }
+            else
+            {
+                SkillNodeDefinition parent = null;
+                foreach (var candidate in diskTree.Nodes)
+                    if (candidate.Id == node.ParentId) parent = candidate;
+                if (parent == null || parent.Depth + 1 != node.Depth ||
+                    node.Costs[0] <= parent.Costs[0]) layered = false;
+            }
+        }
+        Check("技能树单根4分支、每节点一次学习且深层消耗更多",
+            rootCount == 1 && branches.Count == 4 && depth1Count == 3 &&
+            depth2Count == 6 && depth3Count == 6 && layered,
+            "roots=" + rootCount + " branches=" + branches.Count + " layers=" +
+            depth1Count + "/" + depth2Count + "/" + depth3Count + " layered=" + layered);
+
+        var boot = GameBootstrap.Create(true, root);
+        Check("Bootstrap 注入技能树与武器库服务",
+            boot.ReadSkillTree() != null && boot.ReadSkillTree().Nodes.Length == 16 &&
+            boot.ReadSkillTree().SkillPoints == 0 && boot.ReadEquipment() != null &&
+            boot.ReadEquipment().SkillPoints == 0,
+            "tree=" + (boot.ReadSkillTree() == null ? "null" : boot.ReadSkillTree().Nodes.Length.ToString()));
+
+        // 技能树校验：一次性节点、未解锁/点数不足/未知节点都拒绝且不扣点。
+        var services = BuildEquipmentServices(new BuiltinEquipmentUpgradeSource().Get(), true);
+        services.SkillTree = new FakeSkillTreeService(builtinTree);
+        var facade = new CampaignFacade(services);
+        int sp0 = SkillPoints(services);
+        var none = facade.UpgradeSkillNode("tree.command_core");
+        Check("技能点不足时拒绝学习技能节点", sp0 == 0 && !none.Success &&
+            none.Error.Code == "SKILL_POINTS_INSUFFICIENT" && SkillPoints(services) == 0,
+            none.Error.Code);
+        services.Economy.Grant(new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = 3 }, "测试");
+        var locked = facade.UpgradeSkillNode("tree.reload");
+        var unknown = facade.UpgradeSkillNode("tree.unknown");
+        Check("前置未解锁或未知技能节点被拒且不扣点", !locked.Success &&
+            locked.Error.Code == "SKILL_NODE_LOCKED" && !unknown.Success &&
+            unknown.Error.Code == "SKILL_NODE_UNKNOWN" && SkillPoints(services) == 3 &&
+            facade.ReadEquipment().SkillPoints == 3,
+            locked.Error.Code + "/" + unknown.Error.Code);
+        var upRoot = facade.UpgradeSkillNode("tree.command_core");
+        var upRootAgain = facade.UpgradeSkillNode("tree.command_core");
+        var upFire = facade.UpgradeSkillNode("tree.firepower");
+        int spAfterFire = SkillPoints(services);
+        var upReload = facade.UpgradeSkillNode("tree.reload");
+        Check("技能节点只可学习一次，扣除点数且点数不足时整笔回滚",
+            upRoot.Success && upRootAgain.Error.Code == "SKILL_NODE_MAX_LEVEL" &&
+            upFire.Success && spAfterFire == 0 && !upReload.Success &&
+            upReload.Error.Code == "SKILL_POINTS_INSUFFICIENT" && SkillPoints(services) == 0 &&
+            SkillNodeLevel(facade.ReadSkillTree(), "tree.command_core") == 1 &&
+            SkillNodeLevel(facade.ReadSkillTree(), "tree.firepower") == 1 &&
+            SkillNodeLevel(facade.ReadSkillTree(), "tree.reload") == 0,
+            "again=" + upRootAgain.Error.Code + " reload=" + upReload.Error.Code +
+            " sp=" + SkillPoints(services));
+
+        // 全技能树：16 个一次性节点共消耗 49 点（1 + 3×2 + 6×3 + 6×4），增益进入全舰队战斗属性。
+        var bonusServices = BuildEquipmentServices(new BuiltinEquipmentUpgradeSource().Get(), true);
+        bonusServices.SkillTree = new FakeSkillTreeService(builtinTree);
+        var bonusFacade = new CampaignFacade(bonusServices);
+        bonusServices.Economy.Grant(new ResourceAmount { Kind = ResourceKind.SkillPoints, Amount = 200 }, "测试");
+        string[] allNodes =
+        {
+            "tree.command_core", "tree.firepower", "tree.hull", "tree.speed",
+            "tree.reload", "tree.range", "tree.armor", "tree.shield",
+            "tree.accuracy", "tree.cooldown", "tree.overcharge", "tree.precision",
+            "tree.reactive", "tree.aegis", "tree.firecontrol", "tree.overclock"
+        };
+        bool maxOk = true;
+        foreach (var nodeId in allNodes)
+            if (!bonusFacade.UpgradeSkillNode(nodeId).Success) maxOk = false;
+        var repeatNode = bonusFacade.UpgradeSkillNode("tree.command_core");
+        var fullTree = bonusFacade.ReadSkillTree();
+        bool allMax = true;
+        foreach (var nodeId in allNodes) if (SkillNodeLevel(fullTree, nodeId) != 1) allMax = false;
+        Check("技能树全部16个节点可一次性学满并累计扣除49点",
+            maxOk && allMax && repeatNode.Error.Code == "SKILL_NODE_MAX_LEVEL" &&
+            SkillPoints(bonusServices) == 151 &&
+            fullTree.SkillPoints == 151 && bonusFacade.ReadEquipment().SkillPoints == 151,
+            "sp=" + SkillPoints(bonusServices) + " repeat=" + repeatNode.Error.Code);
+
+        var bonusSpec = bonusFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.skilltree") }
+        });
+        var flagId = new EntityId("ship.flag.001");
+        var escortId = new EntityId("ship.esc.001");
+        FleetEntry bonusFlag = null, bonusEscort = null;
+        foreach (var ally in bonusSpec.Allies)
+        {
+            if (ally.ShipId == flagId) bonusFlag = ally;
+            if (ally.ShipId == escortId) bonusEscort = ally;
+        }
+        var cruiser = ShipCatalog.Builtin.Get("ship.g_cruiser");
+        var destroyer = ShipCatalog.Builtin.Get("ship.d_destroyer");
+        const float damageMul = 1.05f * 1.08f * 1.12f;
+        const float reloadMul = 0.92f;
+        const float rangeMul = 1.08f * 1.12f;
+        const float hullMul = 1.08f;
+        const float speedMul = 1.08f;
+        const float cooldownMul = 0.92f * 0.90f;
+        const float accAdd = 0.03f + 0.04f;
+        const float armorAdd = 0.05f + 0.06f;
+        const float shieldAdd = 0.05f + 0.06f;
+        bool flagBonusOk = bonusFlag != null &&
+            Math.Abs(bonusFlag.Stats.MaxHull - cruiser.MaxHull * hullMul) < 0.05f &&
+            Math.Abs(bonusFlag.Stats.MaxSpeedKps - cruiser.MaxSpeedKps * speedMul) < 0.01f &&
+            Math.Abs(bonusFlag.Stats.GunDamage - cruiser.GunDamage * damageMul) < 0.01f &&
+            Math.Abs(bonusFlag.Stats.ReloadSeconds - cruiser.ReloadSeconds * reloadMul) < 0.001f &&
+            Math.Abs(bonusFlag.Stats.GunRangeKm - cruiser.GunRangeKm * rangeMul) < 0.01f &&
+            Math.Abs(bonusFlag.Stats.Accuracy01 - Math.Min(0.99f, cruiser.Accuracy01 + accAdd)) < 0.001f &&
+            Math.Abs(bonusFlag.Stats.Armor.BeamDr - Math.Min(0.95f, cruiser.Armor.BeamDr + armorAdd)) < 0.001f &&
+            Math.Abs(bonusFlag.Stats.Shield.RearDr - Math.Min(0.95f, cruiser.Shield.RearDr + shieldAdd)) < 0.001f &&
+            Math.Abs(bonusFlag.SkillCooldownMultiplier - cooldownMul) < 0.001f;
+        bool escortBonusOk = bonusEscort != null &&
+            Math.Abs(bonusEscort.Stats.MaxHull - destroyer.MaxHull * hullMul) < 0.05f &&
+            Math.Abs(bonusEscort.Stats.MaxSpeedKps - destroyer.MaxSpeedKps * speedMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.GunDamage - destroyer.GunDamage * damageMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.ReloadSeconds - destroyer.ReloadSeconds * reloadMul) < 0.001f &&
+            Math.Abs(bonusEscort.Stats.GunRangeKm - destroyer.GunRangeKm * rangeMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.Turrets[0].Damage - destroyer.Turrets[0].Damage * damageMul) < 0.01f &&
+            Math.Abs(bonusEscort.Stats.Turrets[0].MaxRangeKm - destroyer.Turrets[0].MaxRangeKm * rangeMul) < 0.01f &&
+            Math.Abs(bonusEscort.SkillCooldownMultiplier - cooldownMul) < 0.001f;
+        Check("技能树增益对主舰与护航舰全部生效并进入战斗属性",
+            flagBonusOk && escortBonusOk,
+            "flag=" + flagBonusOk + " escort=" + escortBonusOk +
+            (bonusFlag == null ? " no-flag" : " hull=" + bonusFlag.Stats.MaxHull + " spd=" + bonusFlag.Stats.MaxSpeedKps) +
+            (bonusEscort == null ? " no-escort" : " escHull=" + bonusEscort.Stats.MaxHull));
+
+        var bonusSnap = bonusServices.Combat.ReadSnapshot();
+        ShipSnapshot bonusFlagSnap = null, bonusEscortSnap = null;
+        bool cooldownSnapOk = false;
+        foreach (var sn in bonusSnap.Ships)
+        {
+            if (sn.ShipId == flagId) bonusFlagSnap = sn;
+            if (sn.ShipId == escortId) bonusEscortSnap = sn;
+        }
+        foreach (var skill in bonusSnap.ShipSkills)
+            if (skill.OwnerShipId == escortId && skill.DefinitionId == "skill.wingman" &&
+                Math.Abs(skill.CooldownSeconds - 20f * cooldownMul) < 0.01f)
+                cooldownSnapOk = true;
+        Check("技能树增益进入真实战斗运行时（含护航舰血量与全舰技能冷却）",
+            bonusFlagSnap != null && bonusEscortSnap != null && cooldownSnapOk &&
+            Math.Abs(bonusFlagSnap.MaxHull - cruiser.MaxHull * hullMul) < 0.05f &&
+            Math.Abs(bonusEscortSnap.MaxHull - destroyer.MaxHull * hullMul * 2.5f) < 0.1f &&
+            Math.Abs(bonusEscortSnap.MaxSpeedKps - destroyer.MaxSpeedKps * speedMul) < 0.01f,
+            "flagHull=" + (bonusFlagSnap == null ? -1f : bonusFlagSnap.MaxHull) +
+            " escortHull=" + (bonusEscortSnap == null ? -1f : bonusEscortSnap.MaxHull) +
+            " cdOk=" + cooldownSnapOk);
+
+        // 维修视图同样采用技能树血量增益（主舰 800×1.08，护航舰 300×2.5×1.08）。
+        var bonusRepair = bonusFacade.ReadRepairView();
+        var repairFlagBonus = Array.Find(bonusRepair.Ships, x => x.ShipId.Equals(flagId));
+        var repairEscortBonus = Array.Find(bonusRepair.Ships, x => x.ShipId.Equals(escortId));
+        Check("技能树血量增益同步到维修视图",
+            repairFlagBonus != null && repairFlagBonus.MaxHull == 864 &&
+            repairEscortBonus != null && repairEscortBonus.MaxHull == 810,
+            "flag=" + (repairFlagBonus == null ? -1 : repairFlagBonus.MaxHull) +
+            " escort=" + (repairEscortBonus == null ? -1 : repairEscortBonus.MaxHull));
+
+        // 战前选舰：剧情战斗数据中的携带上限、默认预选与显式选择。
+        var storyServices = BuildEquipmentServices(new JsonEquipmentUpgradeSource(root).Get(), true);
+        storyServices.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(
+            new JsonStoryDefinitionSource(root).Get());
+        storyServices.StarMaps = new JsonStarMapSource(root);
+        storyServices.Battlefields = new JsonBattlefieldSource(root);
+        storyServices.SkillTree = new FakeSkillTreeService(diskTree);
+        storyServices.Rewards = new JsonMissionRewardSource(root);
+        var storyFacade = new CampaignFacade(storyServices);
+        storyFacade.StartCampaign();
+        storyFacade.ChooseStoryOption(new StoryChoiceId("obey"));
+        storyFacade.ChooseStoryOption(new StoryChoiceId("accept_sortie"));
+
+        var pre = storyFacade.ReadPreBattleView();
+        int pickedShips = 0, pickedFlagships = 0;
+        bool pickedReady = true, pickedPaired = true;
+        if (pre != null && pre.Ships != null)
+            foreach (var option in pre.Ships)
+            {
+                if (option == null || !option.Selected) continue;
+                pickedShips++;
+                if (option.IsFlagship) pickedFlagships++;
+                if (!option.CanDeploy) pickedReady = false;
+                if (!option.IsFlagship)
+                {
+                    bool hasFlagship = false;
+                    foreach (var flagship in pre.Ships)
+                        if (flagship != null && flagship.Selected && flagship.IsFlagship &&
+                            flagship.SquadIndex == option.SquadIndex) { hasFlagship = true; break; }
+                    if (!hasFlagship) pickedPaired = false;
+                }
+            }
+        Check("战前选舰视图读取剧情战斗携带上限并默认预选",
+            pre != null && pre.MaxShips == 6 && pre.MaxFlagships == 2 &&
+            pre.Ships != null && pre.Ships.Length == 24 &&
+            pickedShips == 6 && pickedFlagships == 2 && pickedReady && pickedPaired,
+            pre == null ? "null" : "max=" + pre.MaxShips + "/" + pre.MaxFlagships +
+            " picked=" + pickedShips + "/" + pickedFlagships +
+            " paired=" + pickedPaired + " total=" + (pre.Ships == null ? -1 : pre.Ships.Length));
+
+        var chosen = new[]
+        {
+            new EntityId("ship.flag.001"), new EntityId("ship.esc.001"), new EntityId("ship.esc.ring.0.1")
+        };
+        var chosenView = storyFacade.ReadPreBattleView(chosen);
+        int chosenSelected = 0, chosenFlagships = 0;
+        if (chosenView != null && chosenView.Ships != null)
+            foreach (var option in chosenView.Ships)
+            {
+                if (option == null || !option.Selected) continue;
+                chosenSelected++;
+                if (option.IsFlagship) chosenFlagships++;
+            }
+        Check("战前选舰按玩家已选舰船标记", chosenView != null &&
+            chosenSelected == 3 && chosenFlagships == 1,
+            "selected=" + chosenSelected + " flags=" + chosenFlagships);
+
+        var invalidPick = new[]
+        {
+            new EntityId("ship.flag.001"), new EntityId("ship.esc.ring.1.1")
+        };
+        var invalidView = storyFacade.ReadPreBattleView(invalidPick);
+        bool orphanEscortNotSelected = true, invalidFlagSelected = false;
+        if (invalidView != null && invalidView.Ships != null)
+            foreach (var option in invalidView.Ships)
+            {
+                if (option == null) continue;
+                if (option.ShipId.Equals(new EntityId("ship.esc.ring.1.1")) && option.Selected)
+                    orphanEscortNotSelected = false;
+                if (option.ShipId.Equals(new EntityId("ship.flag.001")) && option.Selected)
+                    invalidFlagSelected = true;
+            }
+        string orphanError = ErrorOf(() => storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.orphan") },
+            AllyShipIds = invalidPick, MaxAllyShips = 6, MaxAllyFlagships = 2
+        }));
+        Check("必须选择所属主舰才能选择护航舰（视图与开战都校验）",
+            orphanEscortNotSelected && invalidFlagSelected &&
+            orphanError != null && orphanError.Contains("主舰"),
+            "notSelected=" + orphanEscortNotSelected + " flag=" + invalidFlagSelected +
+            " err=" + (orphanError ?? "no-error"));
+
+        var launch = storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.selected") },
+            AllyShipIds = chosen,
+            MaxAllyShips = pre.MaxShips,
+            MaxAllyFlagships = pre.MaxFlagships
+        });
+        var chosenSet = new HashSet<EntityId>(chosen);
+        bool onlyChosen = true, denseOneSquad = true;
+        foreach (var ally in launch.Allies)
+        {
+            if (!chosenSet.Contains(ally.ShipId)) onlyChosen = false;
+            if (ally.SquadIndex != 0) denseOneSquad = false;
+        }
+        Check("战前选舰结果决定实际出战舰船、压缩分队编号并写入携带上限",
+            launch.Allies.Length == 3 && onlyChosen && denseOneSquad &&
+            launch.MaxAllyShips == 6 && launch.MaxAllyFlagships == 2 &&
+            BattleRules.ValidateSpec(launch).Success,
+            "allies=" + launch.Allies.Length + " dense=" + denseOneSquad +
+            " max=" + launch.MaxAllyShips + "/" + launch.MaxAllyFlagships);
+
+        var compactPick = new[]
+        {
+            new EntityId("ship.flag.demo.2"), new EntityId("ship.esc.demo.2"),
+            new EntityId("ship.esc.ring.2.1")
+        };
+        var compactSpec = storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.compact") },
+            AllyShipIds = compactPick, MaxAllyShips = 6, MaxAllyFlagships = 2
+        });
+        bool compactDense = compactSpec.Allies.Length == 3;
+        foreach (var ally in compactSpec.Allies)
+            if (ally.SquadIndex != 0) compactDense = false;
+        storyFacade.StepBattle();
+        var keyInput = new BattleInputController();
+        var inputFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(BattleInputController).GetField("_facade", inputFlags).SetValue(keyInput, storyFacade);
+        keyInput.SelectSquad(0);
+        keyInput.SelectSquad(1);
+        Check("只选1艘主舰时压缩为分队1，数字键2不会切到空白视角",
+            compactDense && keyInput.CurrentSquadIndex == 0 &&
+            !string.IsNullOrEmpty(keyInput.LastCommandError) &&
+            keyInput.LastCommandError.Contains("主舰"),
+            "dense=" + compactDense + " squad=" + keyInput.CurrentSquadIndex +
+            " err=" + (keyInput.LastCommandError ?? "null"));
+
+        var autoLaunch = storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.auto") },
+            MaxAllyShips = pre.MaxShips,
+            MaxAllyFlagships = pre.MaxFlagships
+        });
+        int autoFlagships = 0;
+        var autoFlagSquads = new HashSet<int>();
+        foreach (var ally in autoLaunch.Allies)
+            if (ally.Role == CombatSquadRole.Flagship)
+            {
+                autoFlagships++;
+                autoFlagSquads.Add(ally.SquadIndex);
+            }
+        bool autoDense = autoFlagSquads.Count == 2 &&
+            autoFlagSquads.Contains(0) && autoFlagSquads.Contains(1);
+        foreach (var ally in autoLaunch.Allies)
+            if (ally.Role != CombatSquadRole.Flagship && !autoFlagSquads.Contains(ally.SquadIndex))
+                autoDense = false;
+        Check("未显式选舰时按携带上限自动出战（先主舰后护航并压缩分队）",
+            autoLaunch.Allies.Length == 6 && autoFlagships == 2 && autoDense,
+            "allies=" + autoLaunch.Allies.Length + " flags=" + autoFlagships +
+            " dense=" + autoDense);
+
+        var launchableIds = new List<EntityId>();
+        foreach (var option in pre.Ships)
+            if (option != null && option.CanDeploy) launchableIds.Add(option.ShipId);
+        var seven = launchableIds.GetRange(0, 7).ToArray();
+        string tooMany = ErrorOf(() => storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.limit") },
+            AllyShipIds = seven, MaxAllyShips = 6, MaxAllyFlagships = 2
+        }));
+        var threeFlagships = new[]
+        {
+            new EntityId("ship.flag.001"), new EntityId("ship.flag.demo.1"), new EntityId("ship.flag.demo.2")
+        };
+        string tooManyFlagships = ErrorOf(() => storyFacade.LaunchBattle(new BattleLaunchRequest
+        {
+            EnemyShipIds = new[] { new EntityId("enemy.prebattle.flags") },
+            AllyShipIds = threeFlagships, MaxAllyShips = 6, MaxAllyFlagships = 2
+        }));
+        Check("显式选舰超过携带上限或主舰上限被拒",
+            tooMany != null && tooMany.Contains("超过上限") &&
+            tooManyFlagships != null && tooManyFlagships.Contains("超过上限"),
+            (tooMany ?? "no-error") + " | " + (tooManyFlagships ?? "no-error"));
+
+        var scenarioFacade = GameBootstrap.Create(true, root, scenarioId: BattleScenarioLoader.BorderRecon);
+        var scenarioPre = scenarioFacade.ReadPreBattleView();
+        Check("战斗场景数据包含携带上限并进入战前视图",
+            scenarioPre != null && scenarioPre.MaxShips == 6 && scenarioPre.MaxFlagships == 2,
+            scenarioPre == null ? "null" : scenarioPre.MaxShips + "/" + scenarioPre.MaxFlagships);
     }
 
     private static void TestRepair()
@@ -1738,6 +2213,20 @@ internal static class Program
         Check("战斗节点读取胜负分支", definition.Nodes["ch1.briefing_first"].Battle != null &&
             definition.Nodes["ch1.briefing_first"].Battle.OnVictory == "ch1.debrief_win" &&
             definition.Nodes["ch1.briefing_first"].Battle.OnDefeat == "ch1.debrief_loss");
+        var factionChoice = Array.Find(definition.Nodes["ch1.debrief_win"].Choices, c => c.Id == "court_faction");
+        Check("信用点奖励解析资源类别", factionChoice != null && Array.Exists(factionChoice.Effects,
+            e => e.Kind == "GrantResource" && e.ResourceKind == "Credits" && e.Amount == 150));
+        var meritChoice = Array.Find(definition.Nodes["ch1.loop_win"].Choices, c => c.Id == "take_merit");
+        Check("合金奖励解析为真实效果", meritChoice != null && Array.Exists(meritChoice.Effects,
+            e => e.Kind == "GrantResource" && e.ResourceKind == "Alloy" && e.Amount == 30));
+        var convoyBonus = Array.Find(definition.Nodes["ch1.convoy_win"].Choices, c => c.Id == "accept_bonus");
+        Check("感谢费解析为真实效果", convoyBonus != null && Array.Exists(convoyBonus.Effects,
+            e => e.Kind == "GrantResource" && e.ResourceKind == "Credits" && e.Amount == 200));
+        var convoyBattle = definition.Nodes["ch1.briefing_convoy"].Battle;
+        Check("护航胜利奖励解析为真实效果", convoyBattle != null && Array.Exists(convoyBattle.OnVictoryEffects,
+            e => e.Kind == "GrantResource" && e.ResourceKind == "Credits" && e.Amount == 300));
+        Check("剧情占位资源计数已移除", !definition.InitialCounters.ContainsKey("credits") &&
+            !definition.InitialCounters.ContainsKey("alloy"));
 
         var bootstrapFacade = GameBootstrap.Create(true, root, useStoryFlow: true);
         var bootstrapStart = bootstrapFacade.StartCampaign();
@@ -1751,11 +2240,14 @@ internal static class Program
         s = Build(out facade);
         s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(definition);
         s.StarMaps = new JsonStarMapSource(root);
+        s.Battlefields = new JsonBattlefieldSource(root);
         facade = new CampaignFacade(s);
         var started = facade.StartCampaign();
         Check("内容剧情初始化成功", started.Success && facade.ReadStory().NodeId == "ch1.intro", started.Error.Code);
         Check("剧情视图带章节与选项", facade.ReadStory().Choices.Length == 2 &&
             !string.IsNullOrEmpty(facade.ReadStory().Chapter));
+        Check("剧情计数不再混入信用点与合金", !Array.Exists(facade.ReadStory().Counters,
+            c => c.Id == "credits" || c.Id == "alloy"));
 
         var obey = facade.ChooseStoryOption(new StoryChoiceId("obey"));
         Check("新兵营分支推进", obey.Success && facade.ReadStory().NodeId == "ch1.bootcamp", obey.Error.Code);
@@ -1773,10 +2265,26 @@ internal static class Program
         Check("战后按胜负进入简报", settled.Success &&
             (afterBattle.NodeId == "ch1.debrief_win" || afterBattle.NodeId == "ch1.debrief_loss"),
             settled.Error.Code + " node=" + afterBattle.NodeId);
-
-        string branchNode = afterBattle.NodeId;
+        var mapAfterBattle = facade.ReadStarMap();
+        Check("每场战斗结算固定获得1点技能点并同步到星图", settled.Success &&
+            SkillPoints(s) == 1 && mapAfterBattle != null && mapAfterBattle.SkillPoints == 1,
+            "sp=" + SkillPoints(s) + " map=" + (mapAfterBattle != null ? mapAfterBattle.SkillPoints : -1));
         var repeat = facade.SettleBattle(spec.BattleId);
-        Check("重复结算不重走剧情", !repeat.Success && facade.ReadStory().NodeId == branchNode, repeat.Error.Code);
+        string branchNode = afterBattle.NodeId;
+        Check("重复结算不重走剧情", !repeat.Success && facade.ReadStory().NodeId == branchNode &&
+            SkillPoints(s) == 1, repeat.Error.Code + " sp=" + SkillPoints(s));
+        bool allBattleLimits = true;
+        foreach (var pair in definition.Nodes)
+        {
+            var node = pair.Value;
+            if (node != null && node.Battle != null && node.Battle.MaxAllyShips <= 0)
+                allBattleLimits = false;
+        }
+        Check("剧情战斗节点数据声明携带上限", afterBattle != null &&
+            definition.Nodes["ch1.briefing_first"].Battle != null &&
+            definition.Nodes["ch1.briefing_first"].Battle.MaxAllyShips == 6 &&
+            definition.Nodes["ch1.briefing_first"].Battle.MaxAllyFlagships == 2 &&
+            allBattleLimits, "battle nodes missing maxAllyShips");
 
         string debriefChoice = branchNode == "ch1.debrief_win" ? "report_merit" : "regroup";
         var debrief = facade.ChooseStoryOption(new StoryChoiceId(debriefChoice));
@@ -1809,6 +2317,15 @@ internal static class Program
             " trial=" + (trialCard != null && trialCard.Available));
         Check("星图航线邻接成立", starMap != null && Array.Exists(starMap.Nodes,
             n => n.SystemId == "sys.kaila" && Array.IndexOf(n.Neighbors, "sys.zhongzhou") >= 0));
+        var kailaNode = starMap != null ? Array.Find(starMap.Nodes, n => n.SystemId == "sys.kaila") : null;
+        Check("星图节点携带世界坐标与局部副本快照", kailaNode != null &&
+            (kailaNode.WorldX != 0f || kailaNode.WorldZ != 0f) &&
+            kailaNode.LocalBodies != null && kailaNode.LocalBodies.Length == 6 &&
+            !string.IsNullOrEmpty(kailaNode.StarClass) &&
+            kailaNode.BattlefieldId == "battlefield.kaila_orbit",
+            kailaNode == null ? "node=null" : "bodies=" + (kailaNode.LocalBodies != null ? kailaNode.LocalBodies.Length : -1));
+        Check("星图快照携带合金与世界星点参数", starMap != null && starMap.Alloy == Alloy(s) &&
+            starMap.WorldStarCount == 1600 && starMap.WorldSeed == 20261222);
 
         var lockedStart = facade.StartStarMapMission("officer_trial");
         Check("锁定任务不能从星图开始", !lockedStart.Success && lockedStart.Error.Code == "MISSION_LOCKED",
@@ -1821,6 +2338,15 @@ internal static class Program
 
         facade.PrepareStoryBattle();
         var loopSpec = facade.LaunchBattle(new[] { new EntityId("enemy.loop") });
+        BattlefieldLayoutDefinition kailaLayout;
+        new JsonBattlefieldSource(root).TryGet("battlefield.kaila_orbit", out kailaLayout);
+        Check("星图任务战斗绑定目标星系固定副本地图", kailaLayout != null &&
+            loopSpec.TargetSystemId == new EntityId("sys.kaila") &&
+            loopSpec.BattlefieldRadiusKm == kailaLayout.RadiusKm &&
+            loopSpec.Obstacles != null && loopSpec.Obstacles.Length == kailaLayout.Obstacles.Length &&
+            Math.Abs(loopSpec.Starlight01 - 0.75f) < 1e-3f,
+            "target=" + loopSpec.TargetSystemId + " obstacles=" +
+            (loopSpec.Obstacles != null ? loopSpec.Obstacles.Length : -1));
         FinishBattle(s, facade, loopSpec.BattleId);
         facade.SettleBattle(loopSpec.BattleId);
         string loopNode = facade.ReadStory().NodeId;
@@ -1837,15 +2363,221 @@ internal static class Program
         Check("重开后剧情回到入口", fresh.ReadStory().NodeId == "ch1.intro");
     }
 
+    private static void TestStoryResourceEffects()
+    {
+        var story = new StarPawn.Narrative.Contracts.StoryDefinition { StartNodeId = "start" };
+        story.Nodes["end"] = new StarPawn.Narrative.Contracts.StoryNodeDefinition
+        { Id = "end", Kind = "ending", Chapter = "测试", Text = "结束" };
+        story.Nodes["start"] = new StarPawn.Narrative.Contracts.StoryNodeDefinition
+        {
+            Id = "start", Kind = "dialogue", Chapter = "测试", Text = "资源效果测试",
+            Choices = new[]
+            {
+                new StarPawn.Narrative.Contracts.StoryChoiceDefinition
+                {
+                    Id = "grant", Text = "奖励", Next = "end",
+                    Effects = new[]
+                    {
+                        new StarPawn.Narrative.Contracts.StoryEffect
+                        { Kind = "GrantResource", ResourceKind = "Credits", Amount = 120 },
+                        new StarPawn.Narrative.Contracts.StoryEffect
+                        { Kind = "GrantResource", ResourceKind = "Alloy", Amount = 45 }
+                    }
+                },
+                new StarPawn.Narrative.Contracts.StoryChoiceDefinition
+                {
+                    Id = "legacy", Text = "旧配置", Next = "end",
+                    Effects = new[]
+                    {
+                        new StarPawn.Narrative.Contracts.StoryEffect
+                        { Kind = "GrantResource", Amount = 70 }
+                    }
+                },
+                new StarPawn.Narrative.Contracts.StoryChoiceDefinition
+                {
+                    Id = "bad", Text = "未知资源", Next = "end",
+                    Effects = new[]
+                    {
+                        new StarPawn.Narrative.Contracts.StoryEffect
+                        { Kind = "GrantResource", ResourceKind = "Uranium", Amount = 1 }
+                    }
+                },
+                new StarPawn.Narrative.Contracts.StoryChoiceDefinition
+                {
+                    Id = "skill", Text = "技能点", Next = "end",
+                    Effects = new[]
+                    {
+                        new StarPawn.Narrative.Contracts.StoryEffect
+                        { Kind = "GrantResource", ResourceKind = "SkillPoints", Amount = 3 }
+                    }
+                }
+            }
+        };
+
+        GameServices s;
+        CampaignFacade facade;
+        s = Build(out facade);
+        s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(story);
+        facade = new CampaignFacade(s);
+        Check("资源效果测试剧情启动", facade.StartCampaign().Success);
+        int credits0 = Credits(s), alloy0 = Alloy(s);
+        var granted = facade.ChooseStoryOption(new StoryChoiceId("grant"));
+        Check("剧情信用点与合金奖励真实入账", granted.Success &&
+            Credits(s) == credits0 + 120 && Alloy(s) == alloy0 + 45,
+            granted.Error.Code + " credits=" + Credits(s) + " alloy=" + Alloy(s));
+
+        s = Build(out facade);
+        s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(story);
+        facade = new CampaignFacade(s);
+        facade.StartCampaign();
+        credits0 = Credits(s); alloy0 = Alloy(s);
+        var legacy = facade.ChooseStoryOption(new StoryChoiceId("legacy"));
+        Check("未写资源类别时兼容为信用点", legacy.Success &&
+            Credits(s) == credits0 + 70 && Alloy(s) == alloy0, legacy.Error.Code);
+
+        s = Build(out facade);
+        s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(story);
+        facade = new CampaignFacade(s);
+        facade.StartCampaign();
+        credits0 = Credits(s); alloy0 = Alloy(s);
+        var bad = facade.ChooseStoryOption(new StoryChoiceId("bad"));
+        Check("未知资源类别被拒绝且不入账", !bad.Success && bad.Error.Code == "UNKNOWN_RESOURCE" &&
+            Credits(s) == credits0 && Alloy(s) == alloy0 && facade.ReadStory().NodeId == "start",
+            bad.Error.Code);
+
+        s = Build(out facade);
+        s.Narrative = new StarPawn.Narrative.Domain.DataDrivenNarrativeRuntime(story);
+        facade = new CampaignFacade(s);
+        facade.StartCampaign();
+        int skill0 = SkillPoints(s);
+        var skillGrant = facade.ChooseStoryOption(new StoryChoiceId("skill"));
+        Check("剧情技能点奖励真实入账", skillGrant.Success && SkillPoints(s) == skill0 + 3,
+            skillGrant.Error.Code + " sp=" + SkillPoints(s));
+    }
+
+    private static void TestFixedBattlefieldsAndWorldProjection()
+    {
+        string shipsDir = FindContentShipsDir();
+        if (shipsDir == null) { Check("固定战场测试需要 content 目录", false); return; }
+        string root = Directory.GetParent(shipsDir).FullName;
+
+        var battlefields = new JsonBattlefieldSource(root);
+        Check("固定战场快照全部加载", battlefields.All.Length == 7, battlefields.All.Length.ToString());
+        var signatures = new HashSet<string>();
+        bool allValid = true;
+        foreach (var layout in battlefields.All)
+        {
+            bool valid = layout.Obstacles != null && layout.Obstacles.Length > 0 && layout.RadiusKm > 0f;
+            foreach (var rock in layout.Obstacles)
+                if (Vec3.Distance(rock.PositionKm, layout.CenterKm) + rock.RadiusKm > layout.RadiusKm) valid = false;
+            allValid &= valid;
+            string sig = layout.RadiusKm.ToString("0.0") + "|" + layout.Obstacles.Length + "|";
+            foreach (var rock in layout.Obstacles)
+                sig += rock.PositionKm.X.ToString("0.0") + "," + rock.PositionKm.Y.ToString("0.0") + "," +
+                       rock.PositionKm.Z.ToString("0.0") + "@" + rock.RadiusKm.ToString("0.0") + ";";
+            if (!signatures.Add(sig)) allValid = false;
+        }
+        Check("固定副本地图两两不同且几何有效", allValid && signatures.Count == battlefields.All.Length,
+            "unique=" + signatures.Count + "/" + battlefields.All.Length);
+
+        var def = new JsonStarMapSource(root).Get();
+        var nodeBattlefields = new HashSet<string>();
+        bool nodesValid = true;
+        foreach (var node in def.Nodes)
+        {
+            BattlefieldLayoutDefinition nodeLayout;
+            bool ok = (node.WorldX != 0f || node.WorldZ != 0f) &&
+                !string.IsNullOrEmpty(node.StarClass) &&
+                !string.IsNullOrEmpty(node.BattlefieldId) &&
+                battlefields.TryGet(node.BattlefieldId, out nodeLayout);
+            nodesValid &= ok;
+            if (!string.IsNullOrEmpty(node.BattlefieldId)) nodeBattlefields.Add(node.BattlefieldId);
+        }
+        Check("每个星系节点绑定唯一固定副本地图", nodesValid && nodeBattlefields.Count == def.Nodes.Length &&
+            def.Nodes.Length == 6, "unique=" + nodeBattlefields.Count + "/" + def.Nodes.Length);
+
+        GameServices s;
+        CampaignFacade facade;
+        s = Build(out facade);
+        s.StarMaps = new JsonStarMapSource(root);
+        s.Battlefields = battlefields;
+        facade = new CampaignFacade(s);
+
+        var map = facade.ReadStarMap();
+        Check("星图快照包含世界星点参数与真实资源", map != null && map.Nodes.Length == 6 &&
+            map.WorldSeed == 20261222 && map.WorldStarCount == 1600 && map.Alloy == 200);
+        var kaila = map != null ? Array.Find(map.Nodes, n => n.SystemId == "sys.kaila") : null;
+        var zhongzhou = map != null ? Array.Find(map.Nodes, n => n.SystemId == "sys.zhongzhou") : null;
+        Check("星图节点局部星群映射到固定副本", kaila != null && zhongzhou != null &&
+            kaila.LocalBodies.Length == 6 && zhongzhou.LocalBodies.Length == 8 &&
+            Array.TrueForAll(kaila.LocalBodies, b => Math.Abs(b.OffsetX) <= 1f && Math.Abs(b.OffsetZ) <= 1f) &&
+            kaila.LocalBodies[0].OffsetX != zhongzhou.LocalBodies[0].OffsetX,
+            kaila == null ? "kaila=null" : kaila.LocalBodies.Length + "/" + (zhongzhou != null ? zhongzhou.LocalBodies.Length : -1));
+
+        BattlefieldLayoutDefinition zLayout;
+        battlefields.TryGet("battlefield.zhongzhou_gate", out zLayout);
+        BattlefieldLayoutDefinition lLayout;
+        battlefields.TryGet("battlefield.luanliu_turbulence", out lLayout);
+
+        var requestA = new BattleLaunchRequest
+        {
+            TargetSystemId = new EntityId("sys.zhongzhou"),
+            EnemyShipIds = new[] { new EntityId("e.1"), new EntityId("e.2"), new EntityId("e.3") }
+        };
+        var specA = facade.LaunchBattle(requestA);
+        var specA2 = facade.LaunchBattle(new BattleLaunchRequest
+        {
+            TargetSystemId = new EntityId("sys.zhongzhou"),
+            EnemyShipIds = new[] { new EntityId("e.1"), new EntityId("e.2"), new EntityId("e.3") }
+        });
+        Check("同一副本连续开战地图固定", specA.Obstacles != null && specA2.Obstacles != null &&
+            zLayout != null && specA.Obstacles.Length == zLayout.Obstacles.Length &&
+            specA.BattlefieldRadiusKm == zLayout.RadiusKm &&
+            Math.Abs(specA.Starlight01 - 0.30f) < 1e-3f &&
+            specA.Obstacles.Length == specA2.Obstacles.Length &&
+            ObstacleEqual(specA.Obstacles, specA2.Obstacles),
+            "count=" + (specA.Obstacles != null ? specA.Obstacles.Length : -1));
+
+        var specB = facade.LaunchBattle(new BattleLaunchRequest
+        {
+            TargetSystemId = new EntityId("sys.luanliu"),
+            EnemyShipIds = new[] { new EntityId("e.1"), new EntityId("e.2"), new EntityId("e.3") }
+        });
+        Check("不同星系副本地图不同", lLayout != null && specB.Obstacles != null &&
+            specB.Obstacles.Length == lLayout.Obstacles.Length &&
+            specB.Obstacles.Length != specA.Obstacles.Length &&
+            !ObstacleEqual(specA.Obstacles, specB.Obstacles) &&
+            specB.TargetSystemId == new EntityId("sys.luanliu"),
+            "countA=" + specA.Obstacles.Length + " countB=" + (specB.Obstacles != null ? specB.Obstacles.Length : -1));
+
+        Check("固定副本中心半径与快照一致", zLayout != null &&
+            specA.BattlefieldCenterKm.X == zLayout.CenterKm.X &&
+            specA.BattlefieldCenterKm.Z == zLayout.CenterKm.Z &&
+            specA.BattlefieldRadiusKm == zLayout.RadiusKm);
+    }
+
+    private static bool ObstacleEqual(BattlefieldObstacle[] a, BattlefieldObstacle[] b)
+    {
+        if (a == null || b == null || a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (a[i].Id != b[i].Id || a[i].PositionKm.X != b[i].PositionKm.X ||
+                a[i].PositionKm.Y != b[i].PositionKm.Y || a[i].PositionKm.Z != b[i].PositionKm.Z ||
+                a[i].RadiusKm != b[i].RadiusKm) return false;
+        return true;
+    }
+
     private static void Main()
     {
         Console.WriteLine("=== StarPawn 关键契约测试 ===\n");
 
         TestCampaignAndContent();
         TestStoryContentAndRuntime();
+        TestStoryResourceEffects();
+        TestFixedBattlefieldsAndWorldProjection();
         TestCombatLaunchInterface();
         TestEquipmentAndCollection();
         TestEquipmentUpgradeRework();
+        TestSkillTreeAndPreBattle();
         TestRepair();
         TestMiningMiniGame();
         TestCombatMathAndTargeting();

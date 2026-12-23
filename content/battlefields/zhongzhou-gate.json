@@ -1,0 +1,96 @@
+{
+  "id": "battlefield.zhongzhou_gate",
+  "name": "中州星门环带",
+  "centerKm": [
+    0.0,
+    0.0,
+    300.0
+  ],
+  "radiusKm": 440.0,
+  "seed": 2026122202,
+  "obstacles": [
+    {
+      "id": "rock.zhongzhou.01",
+      "positionKm": [
+        -63.5,
+        -62.1,
+        304.5
+      ],
+      "radiusKm": 13.3
+    },
+    {
+      "id": "rock.zhongzhou.02",
+      "positionKm": [
+        94.7,
+        55.3,
+        306.4
+      ],
+      "radiusKm": 16.8
+    },
+    {
+      "id": "rock.zhongzhou.03",
+      "positionKm": [
+        219.9,
+        21.1,
+        352.1
+      ],
+      "radiusKm": 8.0
+    },
+    {
+      "id": "rock.zhongzhou.04",
+      "positionKm": [
+        201.3,
+        29.9,
+        301.7
+      ],
+      "radiusKm": 7.1
+    },
+    {
+      "id": "rock.zhongzhou.05",
+      "positionKm": [
+        -157.3,
+        42.2,
+        389.1
+      ],
+      "radiusKm": 16.6
+    },
+    {
+      "id": "rock.zhongzhou.06",
+      "positionKm": [
+        -133.5,
+        -41.3,
+        378.3
+      ],
+      "radiusKm": 8.7
+    },
+    {
+      "id": "rock.zhongzhou.07",
+      "positionKm": [
+        -109.9,
+        51.4,
+        405.6
+      ],
+      "radiusKm": 13.2
+    },
+    {
+      "id": "rock.zhongzhou.08",
+      "positionKm": [
+        -93.1,
+        53.5,
+        371.3
+      ],
+      "radiusKm": 10.5
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "wp.zhongzhou.flank",
+      "label": "星门侧翼",
+      "positionKm": [
+        -130.4,
+        48.4,
+        460.7
+      ]
+    }
+  ]
+}

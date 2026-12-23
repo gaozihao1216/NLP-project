@@ -1,0 +1,60 @@
+{
+  "id": "battlefield.huiyu_outpost",
+  "name": "灰屿残骸带",
+  "centerKm": [
+    0.0,
+    0.0,
+    300.0
+  ],
+  "radiusKm": 440.0,
+  "seed": 2026122204,
+  "obstacles": [
+    {
+      "id": "rock.huiyu.01",
+      "positionKm": [
+        191.9,
+        -45.2,
+        331.3
+      ],
+      "radiusKm": 20.6
+    },
+    {
+      "id": "rock.huiyu.02",
+      "positionKm": [
+        -42.1,
+        -7.7,
+        318.9
+      ],
+      "radiusKm": 16.8
+    },
+    {
+      "id": "rock.huiyu.03",
+      "positionKm": [
+        -36.8,
+        66.9,
+        407.2
+      ],
+      "radiusKm": 22.7
+    },
+    {
+      "id": "rock.huiyu.04",
+      "positionKm": [
+        82.3,
+        71.1,
+        415.5
+      ],
+      "radiusKm": 21.0
+    }
+  ],
+  "waypoints": [
+    {
+      "id": "wp.huiyu.flank",
+      "label": "哨站阴影",
+      "positionKm": [
+        59.7,
+        54.1,
+        345.4
+      ]
+    }
+  ]
+}

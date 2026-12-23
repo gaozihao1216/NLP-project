@@ -79,10 +79,15 @@ namespace StarPawn.Bootstrap
                 TacticalHints = new RuleBasedOfficer() as StarPawn.Officer.Contracts.ITacticalHintProvider,
                 Rewards = string.IsNullOrEmpty(contentRoot) ? null : new JsonMissionRewardSource(contentRoot),
                 StarMaps = starMaps,
+                Battlefields = string.IsNullOrEmpty(contentRoot) ? null : new JsonBattlefieldSource(contentRoot),
                 EquipmentUpgrades = new FakeEquipmentUpgradeService(
                     string.IsNullOrEmpty(contentRoot)
                         ? new BuiltinEquipmentUpgradeSource().Get()
                         : new JsonEquipmentUpgradeSource(contentRoot).Get()),
+                SkillTree = new FakeSkillTreeService(
+                    string.IsNullOrEmpty(contentRoot)
+                        ? new BuiltinSkillTreeSource().Get()
+                        : new JsonSkillTreeSource(contentRoot).Get()),
                 Collection = new FakeCollectionService()
             };
             return new CampaignFacade(services);

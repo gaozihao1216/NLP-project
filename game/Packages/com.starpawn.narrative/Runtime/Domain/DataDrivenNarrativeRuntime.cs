@@ -7,13 +7,13 @@ namespace StarPawn.Narrative.Domain
 {
     /// <summary>
     /// 数据驱动剧情引擎：消费 Infrastructure 解析出的 StoryDefinition。
-    /// 占位计数器只在剧情内记账；真实经济/军功/关系仍以 StoryEffect 交回应用层执行。
+    /// 占位计数器只记录剧情进度；信用点/合金/军功属于真实事实，通过 StoryEffect 交回应用层执行。
     /// </summary>
     public sealed class DataDrivenNarrativeRuntime : INarrativeRuntime, IStateCheckpoint
     {
         private static readonly string[] PreferredCounters =
         {
-            "credits", "alloy", "merit", "renown", "suspicion", "sorties", "battlesWon", "battlesLost"
+            "merit", "renown", "suspicion", "sorties", "convoyRuns", "battlesWon", "battlesLost"
         };
 
         private readonly StoryDefinition _story;
@@ -116,7 +116,9 @@ namespace StarPawn.Narrative.Domain
                 {
                     MissionId = node.Battle.MissionId,
                     OnVictory = node.Battle.OnVictory,
-                    OnDefeat = node.Battle.OnDefeat
+                    OnDefeat = node.Battle.OnDefeat,
+                    MaxAllyShips = node.Battle.MaxAllyShips,
+                    MaxAllyFlagships = node.Battle.MaxAllyFlagships
                 };
             }
             return view;
@@ -206,7 +208,7 @@ namespace StarPawn.Narrative.Domain
         private void SyncFromFacts(NarrativeFacts facts)
         {
             if (facts == null) return;
-            _counters["credits"] = facts.Credits;
+            // 信用点/合金是真实经济资源，不再复制进剧情占位计数器。
             _counters["merit"] = facts.Merit;
             int wins = 0, losses = 0;
             if (facts.SubmittedBattles != null)
@@ -284,6 +286,7 @@ namespace StarPawn.Narrative.Domain
             {
                 if (counter == "merit") return facts.Merit;
                 if (counter == "credits") return facts.Credits;
+                if (counter == "alloy") return facts.Alloy;
                 if ((counter == "battlesWon" || counter == "battlesLost") && facts.SubmittedBattles != null)
                 {
                     int count = 0;
@@ -307,7 +310,7 @@ namespace StarPawn.Narrative.Domain
             foreach (var key in _counters.Keys)
                 if (!ids.Contains(key)) ids.Add(key);
             ids.Sort(StringComparer.Ordinal);
-            // 首选顺序用于 UI 固定展示，剩余键按字典序追加；这里只对追加部分排序，保持前八项稳定。
+            // 首选顺序用于 UI 固定展示，剩余键按字典序追加；这里只对追加部分排序，保持首选项稳定。
             var result = new List<StoryCounterView>();
             foreach (var preferred in PreferredCounters)
                 if (_counters.ContainsKey(preferred))

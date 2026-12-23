@@ -30,8 +30,17 @@ namespace StarPawn.Navigation.Contracts
         public string Kind;
         public string Description;
         public string Threat;
+        /// <summary>旧版归一化布局坐标，仅供无世界坐标的旧配置兜底。</summary>
         public float X;
         public float Y;
+        /// <summary>世界坐标（光分）。星图显示 X/Z 的 Y 轴投影，Y 仅表示高度。</summary>
+        public float WorldX;
+        public float WorldY;
+        public float WorldZ;
+        /// <summary>恒星光谱类型，如 G2V / K1III / M3V；用于星图星体颜色与尺度。</summary>
+        public string StarClass;
+        /// <summary>该星系局部副本对应的固定战场布局 ID（content/battlefields）。</summary>
+        public string BattlefieldId;
         /// <summary>恒星光照强度，战斗仿真通过 StarMapLightSource 读取。</summary>
         public float Starlight01;
         public string[] Neighbors = new string[0];
@@ -50,6 +59,8 @@ namespace StarPawn.Navigation.Contracts
         public string MissionId;
         public string StartChoiceId;
         public string TargetSystemId;
+        /// <summary>可选：覆盖目标星系节点上的固定副本地图 ID。</summary>
+        public string BattlefieldId;
         public string RequiredCounterId;
         public int RequiredCounterValue;
         public int RequiredMerit;
@@ -66,14 +77,28 @@ namespace StarPawn.Navigation.Contracts
         public string Subtitle;
         /// <summary>剧情回到这个节点时切到星图。</summary>
         public string HubNodeId;
+        /// <summary>世界星图背景快照的固定种子。</summary>
+        public int WorldSeed = 20261222;
+        public int WorldStarCount = 1600;
         public StarMapNodeDefinition[] Nodes = new StarMapNodeDefinition[0];
         public StarMapMissionDefinition[] Missions = new StarMapMissionDefinition[0];
+    }
+
+    /// <summary>局部副本天体在星系节点周围的归一化 X/Z 投影位置，来自固定战场快照。</summary>
+    public sealed class StarMapLocalBodyView
+    {
+        public string Id;
+        public float OffsetX;
+        public float OffsetY;
+        public float OffsetZ;
+        public float Radius01;
     }
 
     public sealed class StarMapNodeView : StarMapNodeDefinition
     {
         public bool IsCurrent;
         public bool IsVisited;
+        public StarMapLocalBodyView[] LocalBodies = new StarMapLocalBodyView[0];
     }
 
     public sealed class StarMapMissionView : StarMapMissionDefinition
@@ -92,8 +117,12 @@ namespace StarPawn.Navigation.Contracts
         public string HubNodeId;
         public EntityId CurrentSystemId;
         public int Credits;
+        public int Alloy;
+        public int SkillPoints;
         public int Merit;
         public int FleetShips;
+        public int WorldSeed;
+        public int WorldStarCount;
         public StarMapNodeView[] Nodes = new StarMapNodeView[0];
         public StarMapMissionView[] Missions = new StarMapMissionView[0];
     }

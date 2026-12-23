@@ -30,10 +30,12 @@ namespace StarPawn.Combat.Content
             bool hasSystem = scenario.TryString("systemId", out string systemText);
             if (hasSystem) systemId = new EntityId(systemText);
             float starlight01 = BattleRules.DefaultStarlight01;
+            StarMapLightSource mapLight = null;
             if (hasSystem)
             {
                 var light = starlight ?? new StarMapLightSource(root);
-                light.TryGet(systemId, out starlight01);
+                if (light.TryGet(systemId, out var value)) starlight01 = value;
+                mapLight = light as StarMapLightSource;
             }
             var spec = new BattleStartSpec
             {
@@ -57,6 +59,7 @@ namespace StarPawn.Combat.Content
                 RandomSeed = seed ?? scenario.Integer("seed"), FixedStep = 1f / 30f,
                 SkillUnits = skills?.All, Countermeasures = countermeasures?.All
             };
+            if (mapLight != null) spec.BindStarField(mapLight.FindPrimary(systemId), mapLight.ForBattle(systemId));
             var check = BattleRules.ValidateSpec(spec);
             if (!check.Success) throw new FormatException(scenario.Path + " / " + layout.Path + ": " + check.Error);
             return spec;

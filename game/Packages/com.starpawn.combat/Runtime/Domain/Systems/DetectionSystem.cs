@@ -156,7 +156,7 @@ namespace StarPawn.Combat.Domain.Systems
             var e = exposureShip.Stats.Detection;
             float follow = exposureShip == target ? 1f : BattleRules.EscortExposureFollowFactor;
             var optical = Score(p.OpticalSensor,
-                OpticalExposure(w, exposureShip, e, now) * follow, p.OpticalFalloffKm, dist) *
+                OpticalExposure(w, exposureShip, e, now, observer.Pos - target.Pos) * follow, p.OpticalFalloffKm, dist) *
                 occlusion.Optical;
             var thermal = Score(p.ThermalSensor,
                 ThermalExposure(exposureShip, e, now) * follow, p.ThermalFalloffKm, dist) *
@@ -245,12 +245,20 @@ namespace StarPawn.Combat.Domain.Systems
 
         /// <summary>光暴露：恒星光照只作用于这一路；尾焰与开火也抬高它。</summary>
         public static float OpticalExposure(CombatWorld w, CombatShip target, DetectionProfile p, float now)
+            => OpticalExposure(w, target, p, now, Vec3.Zero);
+
+        public static float OpticalExposure(CombatWorld w, CombatShip target, DetectionProfile p, float now,
+            Vec3 targetToObserver)
         {
             float starlight = w != null && w.Spec != null
                 ? Clamp01(w.Spec.Starlight01)
                 : BattleRules.DefaultStarlight01;
+            // 方向向量按各近星的辐照度加权，方向相反的光源会互相补光。
+            float phase = 1f;
+            if (w?.Spec != null)
+                phase += BattleRules.OpticalPhaseContrast * Vec3.Dot(targetToObserver.Normalized, w.Spec.WeightedLightDirection);
             float lit = p.OpticalBaseExposure *
-                (BattleRules.OpticalExposureFloor + BattleRules.OpticalExposureStarlightGain * starlight);
+                (BattleRules.OpticalExposureFloor + BattleRules.OpticalExposureStarlightGain * starlight * phase);
             return Clamp01(lit + DynamicExposure(target, now));
         }
 

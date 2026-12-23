@@ -43,6 +43,7 @@ namespace StarPawn.Navigation.Contracts
         public string BattlefieldId;
         /// <summary>恒星光照强度，战斗仿真通过 StarMapLightSource 读取。</summary>
         public float Starlight01;
+        public PrimaryStar PrimaryStar;
         public string[] Neighbors = new string[0];
     }
 
@@ -82,6 +83,27 @@ namespace StarPawn.Navigation.Contracts
         public int WorldStarCount = 1600;
         public StarMapNodeDefinition[] Nodes = new StarMapNodeDefinition[0];
         public StarMapMissionDefinition[] Missions = new StarMapMissionDefinition[0];
+
+        public float ClusterRadius(StarMapNodeDefinition node)
+        {
+            bool world = Array.Exists(Nodes, n => n != null &&
+                (n.WorldX != 0 || n.WorldY != 0 || n.WorldZ != 0));
+            (float x, float z) Center(StarMapNodeDefinition n) =>
+                world ? (n.WorldX, n.WorldZ) : (n.X * 100, n.Y * 100);
+            var center = Center(node);
+            return StellarCatalog.Radius(center.x, center.z,
+                Array.ConvertAll(Array.FindAll(Nodes, n => n != null), Center));
+        }
+
+        public void RefreshStarlight()
+        {
+            foreach (var node in Nodes)
+            {
+                if (node.PrimaryStar == null) continue;
+                var stars = StellarCatalog.Generate(WorldSeed, node.SystemId, ClusterRadius(node), node.PrimaryStar);
+                node.Starlight01 = new StellarLighting(stars).Light01;
+            }
+        }
     }
 
     /// <summary>局部副本天体在星系节点周围的归一化 X/Z 投影位置，来自固定战场快照。</summary>
@@ -94,8 +116,43 @@ namespace StarPawn.Navigation.Contracts
         public float Radius01;
     }
 
+    // 星系中心为原点，轴向与 WorldX/Y/Z 一致。数组下标是固定种子下的星点序号。
+    public readonly struct StellarPoint
+    {
+        public readonly float X, Y, Z; // 光分
+        public readonly float Brightness, Warmth; // 0..1
+        public readonly StellarBody Body;
+
+        public StellarPoint(StellarBody body) : this((float)body.X, (float)body.Y, (float)body.Z,
+            body.VisualBrightness, body.VisualWarmth) { Body = body; }
+
+        public StellarPoint(float x, float y, float z, float brightness, float warmth)
+        {
+            X = x; Y = y; Z = z; Brightness = brightness; Warmth = warmth; Body = null;
+        }
+    }
+
     public sealed class StarMapNodeView : StarMapNodeDefinition
     {
+        public string Morphology;
+        public float ClusterRadiusLightMinutes;
+        public StellarPoint[] Stars = Array.Empty<StellarPoint>();
+        public StellarLighting Lighting = StellarLighting.Empty;
+
+        // 星区图只压缩主星标注距离，保留 XZ 方位和原始 XYZ 物理数据。
+        public float PrimaryChartScale
+        {
+            get
+            {
+                var sun = PrimaryStar;
+                if (sun == null || ClusterRadiusLightMinutes <= 0) return 1f;
+                double distance = Math.Sqrt(sun.X * sun.X + sun.Z * sun.Z);
+                if (distance < 1e-6) return 1f;
+                double projected = Math.Max(0.34 * ClusterRadiusLightMinutes,
+                    Math.Min(distance, 0.65 * ClusterRadiusLightMinutes));
+                return (float)(projected / distance);
+            }
+        }
         public bool IsCurrent;
         public bool IsVisited;
         public StarMapLocalBodyView[] LocalBodies = new StarMapLocalBodyView[0];

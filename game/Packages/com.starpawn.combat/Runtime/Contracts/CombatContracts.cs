@@ -339,6 +339,28 @@ namespace StarPawn.Combat.Contracts
             => new OverloadProfile(bufferCapacity * 0.4f, 1.5f, bufferCapacity, 6f);
     }
 
+    /// <summary>战场中心相对坐标。仅选入 Lighting 的恒星参与光照，均不参与碰撞。</summary>
+    public readonly struct BattleStar
+    {
+        public readonly Vec3 OffsetKm;
+        public readonly float Brightness, Warmth;
+        public readonly StellarBody Body;
+
+        public BattleStar(StellarBody body)
+        {
+            Body = body;
+            const double km = DistanceUnits.KilometersPerLightMinute;
+            OffsetKm = new Vec3((float)((float)body.X * km), (float)((float)body.Y * km), (float)((float)body.Z * km));
+            Brightness = body.VisualBrightness;
+            Warmth = body.VisualWarmth;
+        }
+
+        public BattleStar(Vec3 offsetKm, float brightness, float warmth)
+        {
+            OffsetKm = offsetKm; Brightness = brightness; Warmth = warmth; Body = null;
+        }
+    }
+
     /// <summary>
     /// 战斗开始输入。只含解析后的数据，不含对战略模块的反向引用。
     /// 必须自包含：任务 ID 与星系锚点都在 spec 里，结算不依赖门面当时的当前任务。
@@ -358,6 +380,38 @@ namespace StarPawn.Combat.Contracts
         public EntityId OriginSystemId;
         /// <summary>交战星系。胜利后由结算工作流主张管辖，Combat 自己不改星图。</summary>
         public EntityId TargetSystemId;
+        public BattleStar[] BackgroundStars = Array.Empty<BattleStar>();
+        public StellarLighting Lighting { get; private set; } = StellarLighting.Empty;
+        public Vec3 WeightedLightDirection { get; private set; }
+        public static Vec3 DirectionTo(StellarBody star) =>
+            new Vec3((float)star.X, (float)star.Y, (float)star.Z).Normalized;
+        public PrimaryStar PrimaryStar { get; private set; }
+        /// <summary>从战场中心指向主星，光线传播方向与之相反。</summary>
+        public Vec3 ToPrimary { get; private set; }
+
+        public void BindPrimaryStar(PrimaryStar star)
+            => BindStarField(star, star == null ? Array.Empty<BattleStar>() : new[] { new BattleStar(star) });
+
+        public void BindStarField(PrimaryStar star, BattleStar[] stars)
+        {
+            if (star != null && star.SystemId != TargetSystemId)
+                throw new ArgumentException("主星与交战星系不一致", nameof(star));
+            var bodies = new List<StellarBody>(stars.Length);
+            foreach (var point in stars)
+            {
+                if (point.Body == null) continue;
+                if (point.Body.SystemId != TargetSystemId) throw new ArgumentException("恒星不属于目标星系");
+                bodies.Add(point.Body);
+            }
+            PrimaryStar = star;
+            ToPrimary = star == null ? Vec3.Zero : DirectionTo(star);
+            BackgroundStars = stars;
+            Lighting = bodies.Count == 0 ? StellarLighting.Empty : new StellarLighting(bodies.ToArray());
+            // 线性相位项可预合并。不可再归一化，多方向照明会削弱背光效果。
+            WeightedLightDirection = Vec3.Zero;
+            for (int i = 0; i < Lighting.Sources.Count; i++)
+                WeightedLightDirection += Lighting.Weight(i) * DirectionTo(Lighting.Sources[i]);
+        }
         public FleetEntry[] Allies;
         public FleetEntry[] Enemies;
         public string BattlefieldLayout;
@@ -370,7 +424,12 @@ namespace StarPawn.Combat.Contracts
         /// <summary>己方最多携带的主舰数量；0 表示不单独限制主舰数。</summary>
         public int MaxAllyFlagships;
         /// <summary>恒星光照强度 0..1，只作用于光暴露；缺省取中等光照。</summary>
-        public float Starlight01 = BattleRules.DefaultStarlight01;
+        private float _legacyStarlight = BattleRules.DefaultStarlight01;
+        public float Starlight01
+        {
+            get => Lighting.Sources.Count == 0 ? _legacyStarlight : Lighting.Light01;
+            set => _legacyStarlight = value;
+        }
         /// <summary>技能单位小队定义。空数组表示本场没有可部署的巡逻舰 / 僚机。</summary>
         public SkillUnitDefinition[] SkillUnits;
         /// <summary>对抗措施定义（热诱弹 / 电磁干扰）。空数组表示本场没有可用对抗措施。</summary>
@@ -387,6 +446,11 @@ namespace StarPawn.Combat.Contracts
             spec.BattleId = battleId;
             spec.OriginSystemId = system;
             spec.TargetSystemId = system;
+            if (system != TargetSystemId)
+            {
+                spec.BindPrimaryStar(null);
+                spec.BackgroundStars = Array.Empty<BattleStar>();
+            }
             return spec;
         }
     }
@@ -1752,6 +1816,8 @@ namespace StarPawn.Combat.Contracts
         public const float OpticalExposureFloor = 0.6f;
         /// <summary>恒星光照从 0 到 1 时额外叠加的光暴露比例。</summary>
         public const float OpticalExposureStarlightGain = 0.4f;
+        // 仅调制反射光项，侧视保持原强度，正面和背面分别增减 25%。
+        public const float OpticalPhaseContrast = 0.25f;
         /// <summary>护航舰跟随主舰暴露时的倍率；1 表示完全继承主舰暴露。</summary>
         public const float EscortExposureFollowFactor = 1f;
 

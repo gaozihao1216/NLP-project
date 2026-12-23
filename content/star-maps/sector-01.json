@@ -18,6 +18,14 @@
       "x": 0.46,
       "y": 0.54,
       "starClass": "G2V",
+      "primaryStar": {
+        "id": "star.kaila.a",
+        "name": "凯拉 A",
+        "slot": 33,
+        "radiusKm": 695700,
+        "temperatureK": 5772,
+        "offsetLightMinutes": [2.837229, 3.347512, -7.065470]
+      },
       "neighbors": [
         "sys.zhongzhou",
         "sys.huiyu",
@@ -38,6 +46,14 @@
       "x": 0.7,
       "y": 0.36,
       "starClass": "K1III",
+      "primaryStar": {
+        "id": "star.zhongzhou.a",
+        "name": "中州 A",
+        "slot": 15,
+        "radiusKm": 6960000,
+        "temperatureK": 4650,
+        "offsetLightMinutes": [-82.1934117, 14.5550833, 17.9798088]
+      },
       "neighbors": [
         "sys.kaila",
         "sys.luanliu"
@@ -57,11 +73,19 @@
       "x": 0.28,
       "y": 0.32,
       "starClass": "F5V",
+      "primaryStar": {
+        "id": "star.luoxia.a",
+        "name": "洛霞 A",
+        "slot": 16,
+        "radiusKm": 940000,
+        "temperatureK": 6550,
+        "offsetLightMinutes": [9.4411028, 10.3547579, 7.0046891]
+      },
       "neighbors": [
         "sys.kaila",
         "sys.luanliu"
       ],
-      "starlight01": 0.5,
+      "starlight01": 0.64,
       "battlefieldId": "battlefield.luoxia_mine"
     },
     {
@@ -76,11 +100,19 @@
       "x": 0.24,
       "y": 0.74,
       "starClass": "M3V",
+      "primaryStar": {
+        "id": "star.huiyu.a",
+        "name": "灰屿 A",
+        "slot": 28,
+        "radiusKm": 245000,
+        "temperatureK": 3400,
+        "offsetLightMinutes": [1.5666562, -0.5483297, -1.0574929]
+      },
       "neighbors": [
         "sys.kaila",
         "sys.beicang"
       ],
-      "starlight01": 0.5,
+      "starlight01": 0.2,
       "battlefieldId": "battlefield.huiyu_outpost"
     },
     {
@@ -95,11 +127,19 @@
       "x": 0.7,
       "y": 0.76,
       "starClass": "B7IV",
+      "primaryStar": {
+        "id": "star.beicang.a",
+        "name": "北沧 A",
+        "slot": 53,
+        "radiusKm": 2600000,
+        "temperatureK": 13000,
+        "offsetLightMinutes": [-51.7296732, 119.2656353, -61.7882207]
+      },
       "neighbors": [
         "sys.huiyu",
         "sys.kaila"
       ],
-      "starlight01": 0.5,
+      "starlight01": 0.9,
       "battlefieldId": "battlefield.beicang_fort"
     },
     {
@@ -114,11 +154,19 @@
       "x": 0.5,
       "y": 0.16,
       "starClass": "A2V",
+      "primaryStar": {
+        "id": "star.luanliu.a",
+        "name": "乱流 A",
+        "slot": 32,
+        "radiusKm": 1480000,
+        "temperatureK": 9000,
+        "offsetLightMinutes": [-24.3183713, -21.4233271, 47.4787249]
+      },
       "neighbors": [
         "sys.zhongzhou",
         "sys.luoxia"
       ],
-      "starlight01": 0.5,
+      "starlight01": 0.42,
       "battlefieldId": "battlefield.luanliu_turbulence"
     }
   ],

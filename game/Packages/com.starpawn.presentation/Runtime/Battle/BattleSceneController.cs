@@ -95,17 +95,20 @@ namespace StarPawn.Presentation
             !MapOpen && !ResultShown && !Input.GetKey(KeyCode.Escape) && !Input.GetKeyDown(KeyCode.M);
         public bool CanFire => ControlsActive && !_waitingForFireRelease;
 
+        private bool _startWithStory = true;
+
         /// <summary>
         /// 由组合根调用：创建场景总控并把门面交进来。
         /// facadeFactory 用于结束后按 Enter 重开（重新装配一套 CampaignFacade）。
         /// </summary>
         public static BattleSceneController Launch(CampaignFacade facade, Func<CampaignFacade> facadeFactory,
-            BattleIconAsset[] iconAssets = null)
+            BattleIconAsset[] iconAssets = null, bool startWithStory = true)
         {
             if (facade == null) throw new ArgumentNullException("facade");
             GameObject go = new GameObject("BattleSceneController");
             BattleSceneController c = go.AddComponent<BattleSceneController>();
             c._facade = facade;
+            c._startWithStory = startWithStory;
             c._facadeFactory = facadeFactory;
             c.Icons.Register(iconAssets);
             return c;
@@ -151,7 +154,8 @@ namespace StarPawn.Presentation
         {
             // Launch 在 AddComponent 返回后注入门面，Start 时依赖才已就绪。
             // 默认进入合并后的剧情/星图流程；需要从战斗沙盒直接开战时调用 StartBattle 即可。
-            StartCampaignFlow();
+            if (_startWithStory) StartCampaignFlow();
+            else StartBattle();
         }
 
         private static Camera BuildCamera()
@@ -176,6 +180,7 @@ namespace StarPawn.Presentation
         /// </summary>
         public void StartCampaignFlow()
         {
+            StarfieldBuilder.EndLighting();
             _battleRunning = false;
             _storyFlow = true;
             Result = null;
@@ -580,6 +585,7 @@ namespace StarPawn.Presentation
                 _pendingAllyShipIds = null;
             }
             else BattleSpec = _facade.LaunchDemoBattle();
+            StarfieldBuilder.ApplyEnvironment(BattleSpec);
             Snapshot = _facade.ReadBattleSnapshot();
             InputState.ResetFor(null);
             InputState.BindSnapshot(_facade, Snapshot);
@@ -657,6 +663,7 @@ namespace StarPawn.Presentation
         public void ReturnToStory()
         {
             if (_facade == null) return;
+            StarfieldBuilder.EndLighting();
             _battleRunning = false;
             Result = null;
             ResultShown = false;
@@ -823,6 +830,7 @@ namespace StarPawn.Presentation
             Icons.Dispose();
             if (Instance == this)
             {
+                StarfieldBuilder.EndLighting();
                 ReleasePointer();
                 Instance = null;
             }

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.application/Runtime/CampaignFacade.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)/../../game/Packages/com.starpawn.application/Runtime/StellarDistribution.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="Foundation.csproj" />

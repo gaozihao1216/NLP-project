@@ -107,6 +107,60 @@ namespace StarPawn.Foundation
         public static long ToLightMinutes(double kilometers) => (long)Math.Round(kilometers / KilometersPerLightMinute);
     }
 
+    /// <summary>恒星相对星系战场锚点的物理参数。光分偏移使用双精度，局部仿真不保存巨大绝对坐标。</summary>
+    public class StellarBody
+    {
+        public readonly EntityId Id, SystemId;
+        public readonly string Name, SpectralClass;
+        public readonly int Slot;
+        public static float NormalizeIrradiance(double wattsPerSquareMeter) =>
+            (float)Math.Min(1, 0.75 * wattsPerSquareMeter / 1361);
+
+        public readonly double RadiusKm, TemperatureK, LuminosityW;
+        public readonly double X, Y, Z; // 光分
+        public readonly double DistanceKm, IrradianceWm2, AngularRadiusRad;
+        public readonly float Light01, Warmth;
+        public readonly float VisualBrightness, VisualWarmth;
+
+        public StellarBody(string id, string system, string name, string spectralClass, int slot,
+            double radiusKm, double temperatureK, double x, double y, double z,
+            float? visualBrightness = null, float? visualWarmth = null)
+        {
+            Id = new EntityId(id);
+            SystemId = new EntityId(system);
+            Name = name;
+            SpectralClass = spectralClass;
+            Slot = slot;
+            RadiusKm = radiusKm;
+            TemperatureK = temperatureK;
+            X = x; Y = y; Z = z;
+            DistanceKm = Math.Sqrt(x * x + y * y + z * z) * DistanceUnits.KilometersPerLightMinute;
+            if (slot < 0 || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(spectralClass) ||
+                !(radiusKm > 0 && temperatureK > 0 && DistanceKm > radiusKm) || double.IsInfinity(DistanceKm))
+                throw new FormatException(id + " 恒星参数无效或战场位于恒星内部");
+
+            const double sigma = 5.670374419e-8; // W/(m²·K⁴)
+            LuminosityW = 4 * Math.PI * Math.Pow(radiusKm * 1000, 2) * sigma * Math.Pow(temperatureK, 4);
+            IrradianceWm2 = LuminosityW / (4 * Math.PI * Math.Pow(DistanceKm * 1000, 2));
+            if (!(IrradianceWm2 > 0) || double.IsInfinity(IrradianceWm2) || double.IsInfinity(LuminosityW))
+                throw new FormatException(id + " 辐照度超出范围");
+            AngularRadiusRad = Math.Asin(radiusKm / DistanceKm);
+            // 游戏标定：1361 W/m² 对应原凯拉 0.75。色调是美术映射，低温偏暖。
+            Light01 = NormalizeIrradiance(IrradianceWm2);
+            Warmth = (float)Math.Max(0, Math.Min(1, (10000 - temperatureK) / 7000));
+            VisualBrightness = visualBrightness ?? Light01;
+            VisualWarmth = visualWarmth ?? Warmth;
+        }
+    }
+
+    // 主星是有名称的战略地标，是否照亮战场由三维距离决定。
+    public sealed class PrimaryStar : StellarBody
+    {
+        public PrimaryStar(string id, string system, string name, string spectralClass, int slot,
+            double radiusKm, double temperatureK, double x, double y, double z)
+            : base(id, system, name, spectralClass, slot, radiusKm, temperatureK, x, y, z) { }
+    }
+
     /// <summary>确定性随机源。战斗可复现的前提，禁止直接用 UnityEngine.Random。</summary>
     public interface IRandomSource
     {

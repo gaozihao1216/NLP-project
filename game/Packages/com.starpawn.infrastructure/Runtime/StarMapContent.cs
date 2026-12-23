@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using StarPawn.Combat.Contracts;
+using StarPawn.Combat.Content;
 using StarPawn.Foundation;
 using StarPawn.Navigation.Contracts;
 
@@ -69,6 +70,7 @@ namespace StarPawn.Infrastructure
             {
                 float x = RequireSingle(node, "x", "star-map.nodes");
                 float y = RequireSingle(node, "y", "star-map.nodes");
+                var primary = StarMapLightSource.ParsePrimary(node.AsObject());
                 parsedNodes.Add(new StarMapNodeDefinition
                 {
                     SystemId = RequireString(node, "id", "star-map.nodes"),
@@ -83,7 +85,8 @@ namespace StarPawn.Infrastructure
                     WorldZ = TryGetSingle(node, "worldZ", out var wz) ? wz : (y - 0.5f) * 100f,
                     StarClass = GetString(node, "starClass"),
                     BattlefieldId = GetString(node, "battlefieldId"),
-                    Starlight01 = TryGetSingle(node, "starlight01", out var light) ? light : 0.6f,
+                    PrimaryStar = primary,
+                    Starlight01 = (TryGetSingle(node, "starlight01", out var light) ? light : 0.6f),
                     Neighbors = GetStrings(node, "neighbors")
                 });
             }
@@ -117,6 +120,7 @@ namespace StarPawn.Infrastructure
                 });
             }
             definition.Missions = parsedMissions.ToArray();
+            definition.RefreshStarlight();
             return definition;
         }
 
@@ -179,7 +183,7 @@ namespace StarPawn.Infrastructure
 
         private static StarMapDefinition Build()
         {
-            return new StarMapDefinition
+            var definition = new StarMapDefinition
             {
                 Id = "map.sector_01",
                 Title = "边境星区 · 第七巡逻区",
@@ -191,10 +195,10 @@ namespace StarPawn.Infrastructure
                 {
                     Node("sys.kaila", "凯拉星系", "home", "安全", -4f, 2.5f, 6f, "G2V", "battlefield.kaila_orbit", 0.75f, 0.46f, 0.54f, "sys.zhongzhou", "sys.huiyu", "sys.luoxia"),
                     Node("sys.zhongzhou", "中州星", "frontier", "低", 34f, -3f, -14f, "K1III", "battlefield.zhongzhou_gate", 0.30f, 0.70f, 0.36f, "sys.kaila", "sys.luanliu"),
-                    Node("sys.luoxia", "洛霞星", "colony", "低", -38f, 4f, -18f, "F5V", "battlefield.luoxia_mine", 0.50f, 0.28f, 0.32f, "sys.kaila", "sys.luanliu"),
-                    Node("sys.huiyu", "灰屿哨站", "outpost", "中", -42f, -6f, 30f, "M3V", "battlefield.huiyu_outpost", 0.50f, 0.24f, 0.74f, "sys.kaila", "sys.beicang"),
-                    Node("sys.beicang", "北沧要塞", "fortress", "中", 30f, 5f, 34f, "B7IV", "battlefield.beicang_fort", 0.50f, 0.70f, 0.76f, "sys.huiyu", "sys.kaila"),
-                    Node("sys.luanliu", "乱流带", "hazard", "高", 2f, -1.5f, -42f, "A2V", "battlefield.luanliu_turbulence", 0.50f, 0.50f, 0.16f, "sys.zhongzhou", "sys.luoxia")
+                    Node("sys.luoxia", "洛霞星", "colony", "低", -38f, 4f, -18f, "F5V", "battlefield.luoxia_mine", 0.64f, 0.28f, 0.32f, "sys.kaila", "sys.luanliu"),
+                    Node("sys.huiyu", "灰屿哨站", "outpost", "中", -42f, -6f, 30f, "M3V", "battlefield.huiyu_outpost", 0.20f, 0.24f, 0.74f, "sys.kaila", "sys.beicang"),
+                    Node("sys.beicang", "北沧要塞", "fortress", "中", 30f, 5f, 34f, "B7IV", "battlefield.beicang_fort", 0.90f, 0.70f, 0.76f, "sys.huiyu", "sys.kaila"),
+                    Node("sys.luanliu", "乱流带", "hazard", "高", 2f, -1.5f, -42f, "A2V", "battlefield.luanliu_turbulence", 0.42f, 0.50f, 0.16f, "sys.zhongzhou", "sys.luoxia")
                 },
                 Missions = new[]
                 {
@@ -216,17 +220,41 @@ namespace StarPawn.Infrastructure
                         "提交调离申请，进入调职结局", "另一条人生路线")
                 }
             };
+            definition.RefreshStarlight();
+            return definition;
+        }
+
+        private static PrimaryStar BuiltinPrimary(string id, string spectral)
+        {
+            switch (id)
+            {
+                case "sys.kaila": return new PrimaryStar("star.kaila.a", id, "凯拉 A", spectral,
+                    33, 695700, 5772, 2.837229, 3.347512, -7.065470);
+                case "sys.zhongzhou": return new PrimaryStar("star.zhongzhou.a", id, "中州 A", spectral,
+                    15, 6960000, 4650, -82.1934117, 14.5550833, 17.9798088);
+                case "sys.luoxia": return new PrimaryStar("star.luoxia.a", id, "洛霞 A", spectral,
+                    16, 940000, 6550, 9.4411028, 10.3547579, 7.0046891);
+                case "sys.huiyu": return new PrimaryStar("star.huiyu.a", id, "灰屿 A", spectral,
+                    28, 245000, 3400, 1.5666562, -0.5483297, -1.0574929);
+                case "sys.beicang": return new PrimaryStar("star.beicang.a", id, "北沧 A", spectral,
+                    53, 2600000, 13000, -51.7296732, 119.2656353, -61.7882207);
+                case "sys.luanliu": return new PrimaryStar("star.luanliu.a", id, "乱流 A", spectral,
+                    32, 1480000, 9000, -24.3183713, -21.4233271, 47.4787249);
+                default: return null;
+            }
         }
 
         private static StarMapNodeDefinition Node(string id, string name, string kind, string threat,
             float worldX, float worldY, float worldZ, string starClass, string battlefieldId, float starlight01,
             float x, float y, params string[] neighbors)
         {
+            var primary = BuiltinPrimary(id, starClass);
             return new StarMapNodeDefinition
             {
                 SystemId = id, Name = name, Kind = kind, Threat = threat,
                 WorldX = worldX, WorldY = worldY, WorldZ = worldZ,
                 StarClass = starClass, BattlefieldId = battlefieldId, Starlight01 = starlight01,
+                PrimaryStar = primary,
                 X = x, Y = y, Neighbors = neighbors
             };
         }

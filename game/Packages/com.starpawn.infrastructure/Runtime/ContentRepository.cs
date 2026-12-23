@@ -15,6 +15,7 @@ namespace StarPawn.Infrastructure
     internal readonly struct ContentJsonValue
     {
         private readonly object _value;
+        internal Dictionary<string, object> AsObject() => (Dictionary<string, object>)_value;
         private ContentJsonValue(object value) { _value = value; }
         public ContentJsonKind ValueKind => _value is Dictionary<string, object> ? ContentJsonKind.Object
             : _value is List<object> ? ContentJsonKind.Array

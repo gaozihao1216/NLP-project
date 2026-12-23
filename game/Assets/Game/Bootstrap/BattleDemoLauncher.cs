@@ -56,10 +56,10 @@ namespace StarPawn.Bootstrap
             int count = Mathf.Clamp(EscortCount, 3, 8);
             // 默认走合并后的剧情/星图流程；需要原关卡沙盒时把 UseFleetSandbox 设为 true。
             bool storyFlow = contentRoot != null && !UseFleetSandbox;
-            string scenario = storyFlow ? null : BattleScenarioLoader.BorderRecon;
+            string scenario = storyFlow || contentRoot == null ? null : BattleScenarioLoader.BorderRecon;
             CampaignFacade CreateFacade() => GameBootstrap.Create(true, contentRoot, demoSquads: scenario == null,
                 escortCount: count, scenarioId: scenario, useStoryFlow: storyFlow);
-            BattleSceneController.Launch(CreateFacade(), CreateFacade, icons);
+            BattleSceneController.Launch(CreateFacade(), CreateFacade, icons, storyFlow);
         }
 
         /// <summary>

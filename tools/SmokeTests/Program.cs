@@ -2327,6 +2327,68 @@ internal static class Program
         Check("星图快照携带合金与世界星点参数", starMap != null && starMap.Alloy == Alloy(s) &&
             starMap.WorldStarCount == 1600 && starMap.WorldSeed == 20261222);
 
+        var shapes = new System.Collections.Generic.HashSet<string>();
+        var definition3D = s.StarMaps.Get();
+        var builtins = new BuiltinStarMapSource().Get();
+        var starIds = new System.Collections.Generic.HashSet<EntityId>();
+        var starSource = new StarMapLightSource(root);
+        foreach (var node in starMap.Nodes)
+        {
+            shapes.Add(node.Morphology);
+            var local = StellarDistribution.ForBattle(definition3D, node.SystemId);
+            var primaryStar = node.PrimaryStar;
+            var builtinNode = Array.Find(builtins.Nodes, n => n.SystemId == node.SystemId);
+            var mirror = builtinNode.PrimaryStar;
+            var fromScenario = starSource.FindPrimary(new EntityId(node.SystemId));
+            Check("主星配置、关卡与内置镜像一致 " + node.SystemId, primaryStar != null &&
+                starIds.Add(primaryStar.Id) && primaryStar.SystemId.ToString() == node.SystemId &&
+                primaryStar.Id == mirror.Id && primaryStar.Id == fromScenario.Id &&
+                primaryStar.Slot == mirror.Slot && primaryStar.Slot < local.Length &&
+                primaryStar.X == mirror.X && primaryStar.Y == mirror.Y && primaryStar.Z == mirror.Z &&
+                primaryStar.TemperatureK == mirror.TemperatureK && primaryStar.RadiusKm == mirror.RadiusKm &&
+                primaryStar.Light01 == fromScenario.Light01);
+            var scenarioStars = starSource.ForBattle(primaryStar.SystemId);
+            var sorted = (BattleStar[])local.Clone();
+            Array.Sort(sorted, (a,b) => a.OffsetKm.Length.CompareTo(b.OffsetKm.Length));
+            bool nearest = node.Lighting.Sources.Count == 3 && scenarioStars.Length == local.Length;
+            double flux = 0;
+            for (int k = 0; k < 3 && nearest; k++)
+            {
+                nearest &= sorted[k].Body.Id == node.Lighting.Sources[k].Id;
+                flux += sorted[k].Body.IrradianceWm2;
+            }
+            Check("最近三颗恒星决定关卡和星图总光照 " + node.SystemId, nearest &&
+                node.Lighting.Includes(primaryStar.Slot) == (node.SystemId == "sys.huiyu") &&
+                starSource.TryGet(primaryStar.SystemId, out var level) && level == node.Starlight01 && level == builtinNode.Starlight01 &&
+                Math.Abs(flux - node.Lighting.IrradianceWm2) < 1e-6 &&
+                Math.Abs(level - Math.Min(1, flux * 0.75 / 1361)) < 1e-6);
+            bool valid = local.Length == node.Stars.Length && local.Length >= 64 &&
+                Array.Exists(node.Stars, p => p.Y > 0) && Array.Exists(node.Stars, p => p.Y < 0);
+            for (int i = 0; valid && i < local.Length; i++)
+            {
+                var p = node.Stars[i];
+                var v = local[i].OffsetKm;
+                const double km = DistanceUnits.KilometersPerLightMinute;
+                double chartRadius = Math.Sqrt(p.X * p.X + p.Z * p.Z) * node.PrimaryChartScale / node.ClusterRadiusLightMinutes;
+                bool inBounds = primaryStar.Slot == i
+                    ? chartRadius >= 0.3399 && chartRadius <= 0.6501 &&
+                      Math.Abs(v.Length - primaryStar.DistanceKm) / primaryStar.DistanceKm < 1e-6
+                    : p.X * p.X + p.Y * p.Y + p.Z * p.Z <= node.ClusterRadiusLightMinutes * node.ClusterRadiusLightMinutes;
+                var body = local[i].Body;
+                valid = inBounds && body != null && p.Body.Id == body.Id && body.Slot == i &&
+                    (i == primaryStar.Slot || starIds.Add(body.Id)) &&
+                    body.TemperatureK > 0 && body.RadiusKm > 0 && body.LuminosityW > 0 &&
+                    body.DistanceKm > body.RadiusKm && body.AngularRadiusRad > 0 &&
+                    scenarioStars[i].Body.Id == body.Id && scenarioStars[i].Body.IrradianceWm2 == body.IrradianceWm2 &&
+                    v.X == (float)(p.X * km) && v.Y == (float)(p.Y * km) && v.Z == (float)(p.Z * km) &&
+                    p.Brightness == local[i].Brightness && p.Warmth == local[i].Warmth;
+            }
+            Check("星图与战斗逐星坐标及外观一致 " + node.SystemId, valid);
+        }
+        Check("全星区 531 颗恒星的标识唯一", starIds.Count == 531);
+        Check("六个星系形态各异，未知星系无远景数据", shapes.Count == 6 &&
+            StellarDistribution.ForBattle(definition3D, "sys.unknown").Length == 0);
+
         var lockedStart = facade.StartStarMapMission("officer_trial");
         Check("锁定任务不能从星图开始", !lockedStart.Success && lockedStart.Error.Code == "MISSION_LOCKED",
             lockedStart.Error.Code);
@@ -2338,6 +2400,14 @@ internal static class Program
 
         facade.PrepareStoryBattle();
         var loopSpec = facade.LaunchBattle(new[] { new EntityId("enemy.loop") });
+        var sun = loopSpec.PrimaryStar;
+        Check("凯拉主星保留 ID 和战斗坐标，仅作背景", sun != null &&
+            sun.Id == new EntityId("star.kaila.a") && kailaNode.PrimaryStar.Id == sun.Id &&
+            sun.SystemId == loopSpec.TargetSystemId && !loopSpec.Lighting.Includes(sun.Slot) &&
+            Vec3.Dot(loopSpec.BackgroundStars[sun.Slot].OffsetKm.Normalized, loopSpec.ToPrimary) > 0.999999f &&
+            Math.Abs(loopSpec.BackgroundStars[sun.Slot].OffsetKm.Length - sun.DistanceKm) / sun.DistanceKm < 1e-6);
+        Check("任务开战携带凯拉三维星点", loopSpec.BackgroundStars.Length == kailaNode.Stars.Length &&
+            loopSpec.BackgroundStars[0].OffsetKm.Y == (float)(kailaNode.Stars[0].Y * DistanceUnits.KilometersPerLightMinute));
         BattlefieldLayoutDefinition kailaLayout;
         new JsonBattlefieldSource(root).TryGet("battlefield.kaila_orbit", out kailaLayout);
         Check("星图任务战斗绑定目标星系固定副本地图", kailaLayout != null &&
@@ -2702,6 +2772,9 @@ internal static class Program
         var spec = BattleScenarioLoader.Load(root, BattleScenarioLoader.BorderRecon, ships, skills, counters);
         var facade = GameBootstrap.Create(contentRoot: root, scenarioId: BattleScenarioLoader.BorderRecon);
         var unitySpec = facade.LaunchDemoBattle();
+        Check("关卡沙盒加载实际星系远景与近星光源", unitySpec.PrimaryStar?.Id == new EntityId("star.kaila.a") &&
+            unitySpec.BackgroundStars.Length == 90 &&
+            Vec3.Dot(unitySpec.BackgroundStars[unitySpec.PrimaryStar.Slot].OffsetKm.Normalized, unitySpec.ToPrimary) > 0.999999f);
         Check("边境侦察：Unity 和 CLI 读取同一份关卡和布局",
             BattleScenarioLoader.Describe(spec) == BattleScenarioLoader.Describe(unitySpec) && spec.BattleId != unitySpec.BattleId);
 
@@ -2711,6 +2784,23 @@ internal static class Program
             spec.TargetSystemId.ToString());
         Check("星图接入：凯拉星系恒星光照写入 spec",
             Math.Abs(spec.Starlight01 - 0.75f) < 1e-5f, spec.Starlight01.ToString("0.00"));
+        var primary = spec.PrimaryStar;
+        Check("凯拉：关卡、演示、内置星图共享主星，角半径与辐照度来自物理数据",
+            primary != null && unitySpec.PrimaryStar?.Id == primary.Id &&
+            spec.Lighting.Sources.Count == 3 && unitySpec.Lighting.Sources.Count == 3 &&
+            spec.WeightedLightDirection.X == unitySpec.WeightedLightDirection.X &&
+            new BuiltinStarMapSource().Get().Nodes[0].PrimaryStar.Id == primary.Id &&
+            Math.Abs(primary.IrradianceWm2 - 1361) < 0.01 &&
+            Math.Abs(primary.AngularRadiusRad - 0.00465) < 0.00001 &&
+            Math.Abs(primary.LuminosityW / 3.828e26 - 1) < 1e-4);
+        var distant = new PrimaryStar("star.test", "sys.test", "Test", "G2V", 0,
+            primary.RadiusKm, primary.TemperatureK, 2 * primary.X, 2 * primary.Y, 2 * primary.Z);
+        Check("凯拉：两倍距离的辐照度及未饱和光照均为四分之一",
+            Math.Abs(4 * distant.IrradianceWm2 - primary.IrradianceWm2) < 1e-6 &&
+            Math.Abs(4 * distant.Light01 - primary.Light01) < 1e-6);
+        var changed = spec.ForSession(new EntityId("battle.test"), new EntityId("sys.zhongzhou"));
+        Check("跨星系会话不携带原主星", changed.PrimaryStar == null &&
+            changed.ToPrimary.SqrLength == 0 && changed.BackgroundStars.Length == 0);
         Check("星图接入：不同星系光照不同（接口可替换）",
             new StarMapLightSource(root).TryGet(new EntityId("sys.zhongzhou"), out var dimLight) &&
             Math.Abs(dimLight - 0.30f) < 1e-5f && Math.Abs(dimLight - spec.Starlight01) > 0.1f);
@@ -7191,6 +7281,61 @@ internal static class Program
         float baseOptical = DetectionSystem.OpticalExposure(lightWorld, exposureShip, stats.Detection, 0f);
         float baseThermal = DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0f);
         float baseEm = stats.Detection.ElectromagneticBaseExposure;
+        var sun = new BuiltinStarMapSource().Get().Nodes[0].PrimaryStar;
+        lightWorld.Spec.TargetSystemId = sun.SystemId;
+        lightWorld.Spec.BindPrimaryStar(sun);
+        Vec3 toSun = lightWorld.Spec.ToPrimary;
+        float OpticalFrom(Vec3 view) => DetectionSystem.OpticalExposure(lightWorld, exposureShip, stats.Detection, 0f, view);
+        float front = OpticalFrom(toSun), side = OpticalFrom(Vec3.Cross(toSun, Vec3.Up)), back = OpticalFrom(-toSun);
+        Check("凯拉：受光侧光学暴露大于侧面，背光侧最低，热暴露不变",
+            front > side && side > back &&
+            Math.Abs(side - stats.Detection.OpticalBaseExposure * 0.9f) < 1e-5f &&
+            DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0f) == baseThermal,
+            $"front={front}, side={side}, back={back}");
+        foreach (var node in new BuiltinStarMapSource().Get().Nodes)
+        {
+            var star = node.PrimaryStar;
+            lightWorld.Spec.TargetSystemId = star.SystemId;
+            lightWorld.Spec.BindPrimaryStar(star);
+            Vec3 direction = lightWorld.Spec.ToPrimary;
+            float direct = OpticalFrom(direction);
+            float lateral = OpticalFrom(Vec3.Cross(direction, Vec3.Up));
+            float reverse = OpticalFrom(-direction);
+            float expected = stats.Detection.OpticalBaseExposure *
+                (BattleRules.OpticalExposureFloor + BattleRules.OpticalExposureStarlightGain * star.Light01);
+            Check("恒星方位只调节光学暴露 " + node.SystemId,
+                direct > lateral && lateral > reverse && Math.Abs(lateral - expected) < 1e-5f &&
+                DetectionSystem.ThermalExposure(exposureShip, stats.Detection, 0f) == baseThermal &&
+                stats.Detection.ElectromagneticBaseExposure == baseEm);
+        }
+        var fieldMap = new BuiltinStarMapSource().Get();
+        foreach (var node in fieldMap.Nodes)
+        {
+            var spec = lightWorld.Spec;
+            spec.TargetSystemId = node.PrimaryStar.SystemId;
+            spec.BindStarField(node.PrimaryStar, StellarDistribution.ForBattle(fieldMap, node.SystemId));
+            float sum = 0;
+            foreach (var source in spec.Lighting.Sources)
+                sum += (float)(source.IrradianceWm2 / spec.Lighting.IrradianceWm2) *
+                    (1 + BattleRules.OpticalPhaseContrast * Vec3.Dot(toSun, BattleStartSpec.DirectionTo(source)));
+            float expected = stats.Detection.OpticalBaseExposure *
+                (BattleRules.OpticalExposureFloor + BattleRules.OpticalExposureStarlightGain * spec.Starlight01 * sum);
+            Check("多方向近星光学暴露与逐星计算一致 " + node.SystemId, Math.Abs(OpticalFrom(toSun) - expected) < 1e-5f);
+        }
+        lightWorld.Spec.TargetSystemId = sun.SystemId;
+        BattleStar Synthetic(int slot, double x, double temp) => new BattleStar(new StellarBody(
+            "star.fake." + slot, "sys.kaila", "Test", "K", slot, 90000, temp, x, 0, 0));
+        var pair = new[] { Synthetic(0, 1, 3000), Synthetic(1, -1, 3000) };
+        lightWorld.Spec.BindStarField(null, pair);
+        Check("等亮对向光源的方向效应抵消，总辐照度仍叠加", lightWorld.Spec.WeightedLightDirection.SqrLength == 0 &&
+            lightWorld.Spec.Lighting.IrradianceWm2 == 2 * pair[0].Body.IrradianceWm2);
+        var third = Synthetic(2, 2, 3100);
+        lightWorld.Spec.BindStarField(null, new[] { pair[0], pair[1], third });
+        float withoutFarStar = OpticalFrom(toSun);
+        lightWorld.Spec.BindStarField(null, new[] { Synthetic(3, 4, 30000), pair[0], pair[1], third });
+        Check("第四颗高温远星仅作背景", !lightWorld.Spec.Lighting.Includes(3) && OpticalFrom(toSun) == withoutFarStar);
+        lightWorld.Spec.BindPrimaryStar(null);
+        Check("未配置主星时仍使用无方向的旧光照", OpticalFrom(toSun) == baseOptical && OpticalFrom(-toSun) == baseOptical);
         exposureShip.LastFireTime = 0f;
         exposureShip.ThrustSetpoint = BattleRules.MaxThrust;
         lightWorld.Spec.Starlight01 = 1f;

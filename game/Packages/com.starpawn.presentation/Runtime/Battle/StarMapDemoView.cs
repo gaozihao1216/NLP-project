@@ -1,4 +1,4 @@
-// 星图灰盒界面：顶部资源栏 + 左侧航线图 + 右侧任务清单与详情。
+// 星图指挥界面：顶部资源栏 + 左侧航线图 + 右侧任务清单与详情。
 //
 // 全部用 IMGUI 绘制，不依赖场景资产；打开时由 BattleSceneController 停用相机、
 // 隐藏战斗视图并抑制 HUD，所以背景不会透出战场。
@@ -33,9 +33,19 @@ namespace StarPawn.Presentation
         private string _collectFeedback;
         private bool _miningAttackQueued;
 
+        private bool _missionsCollapsed, _infoExpanded;
+        private Vector2 _missionScroll, _briefScroll;
+        private string _briefKey;
+        private GUIStyle _mapCaption, _mapHeading, _mapText, _mapButton, _mapLaunch;
+        private static readonly Color Glass = new Color(0.026f, 0.058f, 0.105f, 0.93f);
+        private static readonly Color Ice = new Color(0.39f, 0.85f, 1f);
+        private static readonly Color Gold = new Color(1f, 0.75f, 0.33f);
         private string _selectedKey;
         private string _hoverMissionKey;
         private string _hoverNodeId;
+        private const float MaxMapZoom = 10f;
+        private const float DetailThreshold = 0.50f;
+        private const float DetailFadeRange = 0.15f;
         private float _mapZoom = 1f;
         private float _mapFocusX;
         private float _mapFocusZ;
@@ -56,7 +66,7 @@ namespace StarPawn.Presentation
         private Texture2D _ringTexture;
         private Texture2D _diamondTexture;
         private Texture2D _galaxyTexture;
-        private string _galaxyTextureKey;
+        private int _nebulaSeed;
         private Texture2D _panelAlt;
         private Texture2D _accent;
         private bool _built;
@@ -134,11 +144,20 @@ namespace StarPawn.Presentation
 
             var map = Controller.StarMap;
             GUI.color = Color.white;
-            GUI.DrawTexture(new Rect(0f, 0f, w, h), _background);
+            if (_tab != MainTab.StarMap)
+                GUI.DrawTexture(new Rect(0f, 0f, w, h), _background);
             if (map == null)
             {
                 Fill(new Rect(0f, 0f, w, h), _panelDarkColor);
                 GUI.Label(new Rect(24f, 24f, w - 48f, 30f), "星图数据未装配（GameServices.StarMaps 为空）", _titleStyle);
+                return;
+            }
+
+            if (_tab == MainTab.StarMap)
+            {
+                DrawMapPanel(map, w, h);
+                DrawMissionPanel(map, w, h);
+                DrawChartHeader(map, w);
                 return;
             }
 
@@ -157,10 +176,6 @@ namespace StarPawn.Presentation
                     break;
                 case MainTab.Collection:
                     DrawCollectionPage(w, h);
-                    break;
-                default:
-                    DrawMapPanel(map, w, h);
-                    DrawMissionPanel(map, w, h);
                     break;
             }
         }
@@ -1204,85 +1219,132 @@ namespace StarPawn.Presentation
 
         // ---- 世界投影星图 ----
 
+        private static readonly string[] ChartTabs = { "星图", "战舰升级", "技能升级", "战舰维修", "资源采集" };
+
+        private void DrawChartHeader(StarMapSnapshot map, float w)
+        {
+            Fill(new Rect(0, 0, w, 64), Glass);
+            Fill(new Rect(0, 63, w, 1), _lineColor);
+            float slot = Mathf.Min(110f, w * 0.116f);
+            float start = w - slot * 5;
+            bool wide = w >= 880;
+            if (wide)
+            {
+                var center = new Vector2(38, 32);
+                DrawGlow(center, 86, new Color(0.15f, 0.65f, 1f, 0.38f));
+                DrawRing(center, 40, Ice);
+                DrawDiamond(center, 14, Ice);
+                DrawDiamond(center + new Vector2(14, -14), 7, Gold);
+            }
+            float left = wide ? 74 : 12;
+            GUI.Label(new Rect(left, 7, start - left - 6, 28), map.Title ?? "星图", _mapHeading);
+            GUI.Label(new Rect(left, 35, start - left - 6, 22),
+                "当前位置   /   " + NodeName(map, map.CurrentSystemId.ToString()), _mapCaption);
+
+            void Stat(int i, string title, int value)
+            {
+                float x = start + i * slot;
+                Fill(new Rect(x, 15, 1, 34), _lineColor);
+                GUI.Label(new Rect(x + 10, 9, slot - 10, 18), title, _mapCaption);
+                GUI.Label(new Rect(x + 10, 27, slot - 10, 28), value.ToString(), _mapHeading);
+            }
+            Stat(0, "信用点", map.Credits);
+            Stat(1, "合金", map.Alloy);
+            Stat(2, "技能点", map.SkillPoints);
+            Stat(3, "军功", map.Merit);
+            Stat(4, "在编舰", map.FleetShips);
+
+            float step = Mathf.Min(124, (w - 156) / 5);
+            for (int i = 0; i < ChartTabs.Length; i++)
+            {
+                var tab = new Rect(16 + i * step, 72, step - 4, 32);
+                if (GUI.Button(tab, ChartTabs[i], _mapButton)) _tab = (MainTab)i;
+                if (i == 0) Fill(new Rect(tab.x, tab.yMax - 2, tab.width, 2), Ice);
+            }
+            if (w >= 1080)
+                GUI.Label(new Rect(656, 77, w - 810, 22), map.Subtitle ?? "", _mapCaption);
+            int available = 0;
+            if (map.Missions != null)
+                foreach (var m in map.Missions) if (m.Available) available++;
+            if (GUI.Button(new Rect(w - 140, 72, 124, 32),
+                _missionsCollapsed ? "任务清单  " + available + " 可接" : "收起任务清单  ›", _mapButton))
+            {
+                _missionsCollapsed = !_missionsCollapsed;
+            }
+        }
+
+        private static float BriefWidth(float w) => Mathf.Min(w * 0.48f, Mathf.Clamp(w * 0.29f, 328, 430));
+
+        // 固定投影与界面层独立。面板显隐只影响遮挡和输入，不参与相机计算。
+        private static Rect ChartBounds(float w, float h) =>
+            new Rect(16, ContentTop, Mathf.Max(1, w - 32), Mathf.Max(1, h - ContentTop - 56));
+
+        private static Rect MissionBounds(float w, float h) =>
+            new Rect(w - BriefWidth(w) - 16, ContentTop, BriefWidth(w), Mathf.Max(1, h - ContentTop - 12));
+
         private void DrawMapPanel(StarMapSnapshot map, float w, float h)
         {
-            float margin = 20f;
-            float top = ContentTop;
-            float leftW = MapPanelWidth(w);
-            var panel = new Rect(margin, top, leftW, h - top - margin);
-            Fill(panel, new Color(0.022f, 0.035f, 0.065f, 1f));
-            Fill(new Rect(panel.x, panel.y, panel.width, 1f), new Color(0.28f, 0.48f, 0.66f, 0.55f));
-            Fill(new Rect(panel.x, panel.y + panel.height - 1f, panel.width, 1f), new Color(0.12f, 0.22f, 0.34f, 0.8f));
-            Fill(new Rect(panel.x, panel.y, 3f, panel.height), _accentColor);
+            Rect chart = ChartBounds(w, h);
+            Rect panel = MissionBounds(w, h);
+            Rect info = new Rect(chart.x + 8, chart.y + 8, 150, 28);
+            var mouse = Event.current.mousePosition;
+            var expanded = new Rect(info.x, info.y, Mathf.Min(410, panel.x - info.x - 8), 70);
+            _infoExpanded = (_infoExpanded ? expanded : info).Contains(mouse);
+            if (_infoExpanded) info = expanded;
+            bool blocked = _infoExpanded || (!_missionsCollapsed && panel.Contains(mouse));
+            var basis = ComputeBaseMapView(map, chart);
+            ResetMapViewIfNeeded(map, chart, basis);
+            if (!blocked) HandleMapZoom(chart, basis);
+            var view = ApplyMapZoom(basis);
+            if (!blocked || _mapDragging)
+                HandleMapInput(map, chart, basis, view);
+            else
+                _hoverMissionKey = _hoverNodeId = null;
 
-            float footerH = 42f;
-            var chart = new Rect(panel.x + 14f, panel.y + 58f, panel.width - 28f, panel.height - 58f - footerH - 4f);
-            var baseView = ComputeBaseMapView(map, chart);
-            ResetMapViewIfNeeded(map, chart, baseView);
-            HandleMapZoom(chart, baseView);
-            var view = ApplyMapZoom(baseView);
-            EnsureGalaxyTexture(map, chart, baseView);
-
-            GUI.Label(new Rect(panel.x + 18f, panel.y + 9f, panel.width - 36f, 26f), "星区星图投影", _sectionStyle);
-            GUI.Label(new Rect(panel.x + 18f, panel.y + 34f, panel.width - 36f, 18f),
-                "全局 Y 轴投影 · X/Z 世界平面 · " + (map.Nodes != null ? map.Nodes.Length : 0) +
-                " 个恒星系 · 点击标记选择任务 · 滚轮缩放 " + _mapZoom.ToString("0.0") + "x · 拖动平移", _smallStyle);
-
-            Fill(chart, new Color(0.008f, 0.013f, 0.03f, 1f));
-            HandleMapInput(map, chart, baseView, view);
-            // 输入在 MouseDown / MouseDrag / MouseUp / ScrollWheel 阶段处理，其余事件等待 Repaint 绘制。
-            if (Event.current != null && Event.current.type != EventType.Repaint) return;
-
-            if (_galaxyTexture != null)
+            if (Event.current.type == EventType.Repaint)
             {
-                float bw = Mathf.Max(0.001f, baseView.MaxX - baseView.MinX);
-                float bh = Mathf.Max(0.001f, baseView.MaxZ - baseView.MinZ);
-                float u0 = Mathf.Clamp01((view.MinX - baseView.MinX) / bw);
-                float v0 = Mathf.Clamp01((view.MinZ - baseView.MinZ) / bh);
-                float u1 = Mathf.Clamp01((view.MaxX - baseView.MinX) / bw);
-                float v1 = Mathf.Clamp01((view.MaxZ - baseView.MinZ) / bh);
-                GUI.color = Color.white;
-                GUI.DrawTextureWithTexCoords(chart, _galaxyTexture, new Rect(u0, v0, u1 - u0, v1 - v0));
+                if (_galaxyTexture == null || _nebulaSeed != map.WorldSeed)
+                {
+                    if (_galaxyTexture != null) Destroy(_galaxyTexture);
+                    _nebulaSeed = map.WorldSeed;
+                    _galaxyTexture = BuildNebula(_nebulaSeed);
+                }
+                var sky = new Rect(0, 0, w, h);
+                GUI.DrawTexture(sky, _galaxyTexture, ScaleMode.ScaleAndCrop);
+                DrawMapVignette(sky);
+                DrawChartLayers(map, chart, view);
+                Fill(info, Glass);
+                GUI.Label(new Rect(info.x + 8, info.y + 4, info.width - 12, 20),
+                    "星区信息   /   " + (map.Nodes?.Length ?? 0) + " 星系", _mapCaption);
+                if (_infoExpanded)
+                {
+                    GUI.Label(new Rect(info.x + 8, info.y + 24, info.width - 12, 20), map.Subtitle ?? "", _mapCaption);
+                    GUI.Label(new Rect(info.x + 8, info.y + 44, info.width - 12, 20),
+                        $"{map.MapId}    X {view.MinX:0} … {view.MaxX:0}    Z {view.MinZ:0} … {view.MaxZ:0}", _subtitleStyle);
+                }
             }
+            // 操作条常驻左下，任务面板展开时同样可用。
+            var footer = chart;
+            footer.xMax = panel.x - 12;
+            DrawMapFooter(map, footer, basis);
+        }
+
+        private void DrawChartLayers(StarMapSnapshot map, Rect chart, MapView view)
+        {
             // 地图内容统一裁剪在 chart 内：后续图层放在以 chart 为原点的 Group 中，
             // 坐标使用局部 chart/view，避免缩放平移后光晕、连线、节点与标签溢出边框。
             GUI.BeginGroup(chart);
             var localChart = new Rect(0f, 0f, chart.width, chart.height);
             var localView = view;
             localView.Chart = localChart;
-            DrawMapVignette(localChart);
             DrawMapFrame(localChart);
             DrawMapGrid(map, localChart, localView);
+            DrawStellarSystems(map, localChart, localView);
             DrawRoutes(map, localChart, localView);
-            DrawLocalClusters(map, localChart, localView);
             DrawNodes(map, localChart, localView);
             DrawMissionMarkers(map, localChart, localView);
             DrawMapTooltip(map, localChart, localView);
             GUI.EndGroup();
-            DrawMapFooter(map, panel, footerH);
-        }
-
-        private static float MapPanelWidth(float w)
-        {
-            float left = Mathf.Min(w * 0.64f, w - 440f);
-            return Mathf.Max(420f, left);
-        }
-
-        private void EnsureGalaxyTexture(StarMapSnapshot map, Rect chart, MapView baseView)
-        {
-            int tw = Mathf.Clamp(Mathf.RoundToInt(chart.width * 1.15f), 400, 1150);
-            int th = Mathf.Clamp(Mathf.RoundToInt(tw * chart.height / Mathf.Max(1f, chart.width)), 240, 760);
-            string key = (map.MapId ?? "") + "|" + map.WorldSeed + "|" + map.WorldStarCount + "|" + tw + "x" + th + "|";
-            if (map.Nodes != null)
-                foreach (var node in map.Nodes)
-                    key += node.SystemId + ":" + node.WorldX.ToString("0.0") + "," + node.WorldZ.ToString("0.0") + ";";
-            if (map.Missions != null)
-                foreach (var mission in map.Missions)
-                    key += mission.TargetSystemId + ":" + mission.Key + ";";
-            if (_galaxyTexture != null && _galaxyTextureKey == key) return;
-            if (_galaxyTexture != null) UnityEngine.Object.Destroy(_galaxyTexture);
-            _galaxyTexture = BuildGalaxyTexture(map, baseView, tw, th);
-            _galaxyTextureKey = key;
         }
 
         private void ResetMapViewIfNeeded(StarMapSnapshot map, Rect chart, MapView baseView)
@@ -1304,10 +1366,10 @@ namespace StarPawn.Presentation
             float delta = evt.delta.y;
             if (Mathf.Abs(delta) < 0.0001f) return;
 
-            float oldZoom = Mathf.Clamp(_mapZoom, 1f, 3.2f);
+            float oldZoom = Mathf.Clamp(_mapZoom, 1f, MaxMapZoom);
             // 滚轮方向：向下滚放大，向上滚缩小。
             float factor = delta > 0f ? 1f / 1.18f : 1.18f;
-            float newZoom = Mathf.Clamp(oldZoom * factor, 1f, 3.2f);
+            float newZoom = Mathf.Clamp(oldZoom * factor, 1f, MaxMapZoom);
             if (Mathf.Abs(newZoom - oldZoom) < 0.0001f) { evt.Use(); return; }
 
             MapView oldView = ApplyMapZoom(baseView);
@@ -1335,7 +1397,7 @@ namespace StarPawn.Presentation
 
         private MapView ApplyMapZoom(MapView baseView)
         {
-            float zoom = Mathf.Clamp(_mapZoom, 1f, 3.2f);
+            float zoom = Mathf.Clamp(_mapZoom, 1f, MaxMapZoom);
             if (zoom <= 1.0001f) return baseView;
             float bw = baseView.MaxX - baseView.MinX;
             float bh = baseView.MaxZ - baseView.MinZ;
@@ -1459,6 +1521,7 @@ namespace StarPawn.Presentation
         {
             if (!string.IsNullOrEmpty(missionKey))
             {
+                _missionsCollapsed = false;
                 _selectedKey = missionKey;
                 return;
             }
@@ -1469,7 +1532,11 @@ namespace StarPawn.Presentation
                 if (mission.TargetSystemId != nodeId) continue;
                 if (pick == null || (mission.Available && !pick.Available)) pick = mission;
             }
-            if (pick != null) _selectedKey = pick.Key;
+            if (pick != null)
+            {
+                _missionsCollapsed = false;
+                _selectedKey = pick.Key;
+            }
         }
 
         private void DrawMapVignette(Rect chart)
@@ -1493,13 +1560,13 @@ namespace StarPawn.Presentation
 
         private void DrawMapFrame(Rect chart)
         {
-            Color edge = new Color(0.24f, 0.42f, 0.62f, 0.55f);
+            Color edge = new Color(0.24f, 0.42f, 0.62f, 0.19f);
             Fill(new Rect(chart.x, chart.y, chart.width, 1f), edge);
             Fill(new Rect(chart.x, chart.y + chart.height - 1f, chart.width, 1f), edge);
             Fill(new Rect(chart.x, chart.y, 1f, chart.height), edge);
             Fill(new Rect(chart.x + chart.width - 1f, chart.y, 1f, chart.height), edge);
             Color tick = new Color(0.56f, 0.82f, 1f, 0.8f);
-            float l = 12f;
+            float l = 20f;
             Fill(new Rect(chart.x, chart.y, l, 1f), tick);
             Fill(new Rect(chart.x, chart.y, 1f, l), tick);
             Fill(new Rect(chart.x + chart.width - l, chart.y, l, 1f), tick);
@@ -1547,9 +1614,6 @@ namespace StarPawn.Presentation
                     break;
                 }
             }
-            GUI.Label(new Rect(chart.x + 10f, chart.y + 8f, 260f, 16f),
-                "X " + view.MinX.ToString("0") + " … " + view.MaxX.ToString("0") +
-                "   Z " + view.MinZ.ToString("0") + " … " + view.MaxZ.ToString("0"), _smallStyle);
         }
 
         private void DrawRoutes(StarMapSnapshot map, Rect chart, MapView view)
@@ -1565,14 +1629,17 @@ namespace StarPawn.Presentation
                 foreach (var neighbor in node.Neighbors)
                 {
                     int index = IndexOf(map, neighbor);
-                    if (index <= i) continue;
+                    if (index < 0 || index == i) continue;
+                    // 有些航道只在一端登记，只有已经画过反向边时才跳过。
+                    if (index < i && map.Nodes[index].Neighbors != null &&
+                        System.Array.IndexOf(map.Nodes[index].Neighbors, node.SystemId) >= 0) continue;
                     var other = map.Nodes[index];
                     var p2 = NodeScreen(other, view);
                     bool highlight = !string.IsNullOrEmpty(selectedTarget) &&
                         (node.SystemId == selectedTarget || other.SystemId == selectedTarget);
                     Color color = highlight
-                        ? new Color(0.56f, 0.86f, 1f, 0.72f)
-                        : new Color(0.34f, 0.56f, 0.78f, 0.32f);
+                        ? new Color(0.42f, 0.89f, 1f, 0.96f)
+                        : new Color(0.45f, 0.66f, 0.95f, 0.68f);
                     DrawCurvedLane(p1, p2, color, (float)((i * 0.37 + index * 0.23) % 1.0));
                 }
             }
@@ -1587,37 +1654,95 @@ namespace StarPawn.Presentation
             float nx = -dy / len, ny = dx / len;
             float cx = (a.x + b.x) * 0.5f + nx * curve;
             float cy = (a.y + b.y) * 0.5f + ny * curve;
-            int steps = Mathf.Clamp(Mathf.RoundToInt(len / 7f), 12, 64);
-            for (int i = 0; i <= steps; i++)
+            // 用相接的线段描出弧线，避免虚线被误认成一串小星点。
+            int steps = Mathf.Clamp(Mathf.CeilToInt(len / 26f), 6, 24);
+            Vector2 prev = a;
+            Matrix4x4 saved = GUI.matrix;
+            float thickness = color.a > 0.9f ? 2.5f : 1.5f;
+            for (int i = 1; i <= steps; i++)
             {
                 float t = i / (float)steps;
                 float u = 1f - t;
-                float x = u * u * a.x + 2f * u * t * cx + t * t * b.x;
-                float y = u * u * a.y + 2f * u * t * cy + t * t * b.y;
-                Fill(new Rect(x - 1.5f, y - 1.5f, 3f, 3f), color);
+                var next = u * u * a + 2f * u * t * new Vector2(cx, cy) + t * t * b;
+                var delta = next - prev;
+                GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg, prev);
+                Fill(new Rect(prev.x, prev.y - thickness * 0.5f, delta.magnitude + 0.6f, thickness), color);
+                GUI.matrix = saved;
+                prev = next;
             }
-            float pt = (Time.time * 0.11f + pulseOffset) % 1f;
+            float pt = (Time.unscaledTime * 0.11f + pulseOffset) % 1f;
             if (pt < 0f) pt += 1f;
             float pu = 1f - pt;
             float px = pu * pu * a.x + 2f * pu * pt * cx + pt * pt * b.x;
             float py = pu * pu * a.y + 2f * pu * pt * cy + pt * pt * b.y;
+            DrawGlow(new Vector2(px, py), 22, color);
             Fill(new Rect(px - 2f, py - 2f, 4f, 4f), new Color(color.r, color.g, color.b, 0.85f));
         }
 
-        private void DrawLocalClusters(StarMapSnapshot map, Rect chart, MapView view)
+        // 水平切片估算圆与视口相交的面积。仅放大但镜头没有对准星系时，不显示细节。
+        private static float ClusterOpacity(Rect chart, Vector2 center, float radius)
+        {
+            float area = chart.width * chart.height;
+            if (area <= 0 || System.Math.PI * radius * radius <= area * DetailThreshold) return 0;
+            float top = Mathf.Max(chart.y, center.y - radius);
+            float bottom = Mathf.Min(chart.yMax, center.y + radius);
+            if (bottom <= top || center.x + radius <= chart.x || center.x - radius >= chart.xMax) return 0;
+
+            const int slices = 64;
+            float step = (bottom - top) / slices;
+            float visible = 0;
+            for (int i = 0; i < slices; i++)
+            {
+                float dy = top + (i + 0.5f) * step - center.y;
+                float dx = Mathf.Sqrt(Mathf.Max(0, radius * radius - dy * dy));
+                float left = Mathf.Max(chart.x, center.x - dx);
+                float right = Mathf.Min(chart.xMax, center.x + dx);
+                visible += Mathf.Max(0, right - left) * step;
+            }
+            float t = Mathf.Clamp01((visible / area - DetailThreshold) / DetailFadeRange);
+            return t * t * (3 - 2 * t);
+        }
+
+        private void DrawStellarSystems(StarMapSnapshot map, Rect chart, MapView view)
         {
             if (map.Nodes == null) return;
-            var selected = SelectedMission(map);
-            string selectedTarget = selected != null ? selected.TargetSystemId : null;
             foreach (var node in map.Nodes)
             {
-                if (node.LocalBodies == null || node.LocalBodies.Length == 0) continue;
-                var center = NodeScreen(node, view);
-                bool focused = node.SystemId == selectedTarget || node.SystemId == _hoverNodeId || node.IsCurrent;
-                float clusterR = focused ? 31f : 25f;
-                Color ringTint = focused
-                    ? new Color(0.6f, 0.86f, 1f, 0.34f)
-                    : new Color(0.45f, 0.62f, 0.8f, 0.14f);
+                if (node == null || string.IsNullOrEmpty(node.SystemId)) continue;
+                Vector2 center = NodeScreen(node, view);
+                float radius = node.ClusterRadiusLightMinutes * view.Scale;
+                float opacity = ClusterOpacity(chart, center, radius);
+                if (opacity <= 0) continue;
+                for (int index = 0; index < node.Stars.Length; index++)
+                {
+                    var star = node.Stars[index];
+                    bool primary = node.PrimaryStar?.Slot == index;
+                    // 沿 Y 轴俯视，屏幕向下为负 Z。与战斗共用同一组三维星点。
+                    float scale = primary ? view.Scale * node.PrimaryChartScale : view.Scale;
+                    var p = center + new Vector2(star.X * scale, -star.Z * scale);
+                    if (!chart.Contains(p)) continue;
+                    // 给主航点和局部天体留出空间，星点不参与点击命中。
+                    float fade = Mathf.Clamp01(((p - center).magnitude - 38) / 22);
+                    if (fade <= 0) continue;
+                    float brightness = star.Brightness;
+                    float size = primary ? 7f : 1.6f + 2.2f * brightness;
+                    Color tint = primary ? StarfieldBuilder.PrimaryTint(star.Warmth) : StarfieldBuilder.StellarTint(star.Warmth);
+                    tint.a = opacity * fade * (primary ? 1f : 0.52f + 0.42f * brightness);
+                    if (primary)
+                    {
+                        DrawRing(p, 25, tint);
+                        GUI.color = new Color(1, 1, 1, tint.a);
+                        GUI.Label(new Rect(p.x + 13, p.y - 10, 130, 20),
+                            node.PrimaryStar.Name + " · " + node.PrimaryStar.SpectralClass, _mapCaption);
+                        GUI.color = Color.white;
+                    }
+                    DrawGlow(p, size * 4, new Color(tint.r, tint.g, tint.b, tint.a * 0.48f));
+                    GUI.DrawTexture(new Rect(p.x - size / 2, p.y - size / 2, size, size),
+                        _white, ScaleMode.StretchToFill, true, 0, tint, 0, size / 2);
+                }
+                if (node.LocalBodies == null || node.LocalBodies.Length == 0 || !chart.Contains(center)) continue;
+                float clusterR = 31f;
+                Color ringTint = new Color(0.6f, 0.86f, 1f, 0.34f * opacity);
                 DrawRing(center, clusterR * 2.7f, ringTint);
                 for (int i = 0; i < node.LocalBodies.Length; i++)
                 {
@@ -1626,7 +1751,8 @@ namespace StarPawn.Presentation
                     float by = center.y - body.OffsetZ * clusterR;
                     float size = Mathf.Clamp(body.Radius01 * 24f, 1.8f, 4.2f);
                     Color bodyColor = LocalBodyColor(i);
-                    DrawGlow(new Vector2(bx, by), size * 4.2f, new Color(bodyColor.r, bodyColor.g, bodyColor.b, 0.30f));
+                    bodyColor.a = opacity;
+                    DrawGlow(new Vector2(bx, by), size * 4.2f, new Color(bodyColor.r, bodyColor.g, bodyColor.b, 0.30f * opacity));
                     Fill(new Rect(bx - size * 0.5f, by - size * 0.5f, size, size), bodyColor);
                 }
             }
@@ -1661,32 +1787,45 @@ namespace StarPawn.Presentation
                 if (!visited && !focused) size *= 0.86f;
                 if (current) size *= 1.12f;
 
-                float dim = visited ? 1f : 0.62f;
+                float dim = visited ? 1f : 0.85f;
                 Color glow = new Color(starColor.r, starColor.g, starColor.b,
                     0.18f * dim * (focused || hovered ? 1.8f : 1f));
                 DrawGlow(p, size * 10f, glow);
                 DrawGlow(p, size * 4.8f, new Color(starColor.r, starColor.g, starColor.b, 0.62f * dim));
-                DrawGlow(p, size * 2.4f, Color.Lerp(starColor, Color.white, 0.62f));
+                DrawGlow(p, size * 3.6f, starColor);
+                // 真实航点始终有不透明星核和定位环，未访问星系也清晰可见。
+                float radius = Mathf.Max(5, size * 0.78f);
+                var core = new Rect(p.x - radius, p.y - radius, radius * 2, radius * 2);
+                GUI.DrawTexture(core, _white, ScaleMode.StretchToFill, true, 0,
+                    Color.Lerp(starColor, Color.white, 0.65f), 0, radius);
+                DrawRing(p, radius * 4.6f, current ? Ice : starColor);
 
                 if (focused || hovered)
                     DrawRing(p, size * (hovered ? 9.5f : 8.2f), new Color(0.8f, 0.94f, 1f, hovered ? 0.75f : 0.45f));
                 if (current)
                 {
-                    float pulse = 1f + 0.04f * (float)System.Math.Sin(Time.time * 2.4f);
+                    float pulse = 1f + 0.04f * (float)System.Math.Sin(Time.unscaledTime * 2.4f);
                     DrawRing(p, size * 10.5f * pulse, new Color(0.46f, 0.88f, 1f, 0.88f));
-                    DrawDiamond(new Vector2(p.x, p.y - size * 7f - 8f), 9f, new Color(0.52f, 0.92f, 1f, 0.95f));
+                    DrawRing(p, size * 7.4f, Ice);
                 }
 
+                if (!chart.Contains(p)) continue;
                 var nameStyle = current ? _nodeCurrentCenterStyle : visited ? _nodeNameCenterStyle : _nodeDimCenterStyle;
                 string name = node.Name + (current ? " （当前）" : "");
-                float labelW = 190f;
+                bool expanded = hovered || _mapZoom >= 1.45f;
+                bool above = false;
+                if (map.Missions != null)
+                    foreach (var marker in map.Missions)
+                        if (marker.TargetSystemId == node.SystemId && marker.MarkerOffsetY < 0) { above = true; break; }
+                float labelW = Mathf.Min(chart.width - 8, expanded ? 190f : current ? 150f : 116f);
                 float labelX = Mathf.Clamp(p.x - labelW * 0.5f, chart.x + 4f, chart.x + chart.width - labelW - 4f);
-                float labelY = p.y + size * 1.4f + 4f;
-                Fill(new Rect(labelX + 14f, labelY, labelW - 28f, 34f), new Color(0.02f, 0.03f, 0.06f, 0.42f));
+                float labelY = above ? p.y - size * 1.4f - (expanded ? 38 : 22) : p.y + size * 1.4f + 4f;
+                Fill(new Rect(labelX + 14f, labelY, labelW - 28f, expanded ? 34 : 18), new Color(0.02f, 0.03f, 0.06f, 0.54f));
                 GUI.Label(new Rect(labelX, labelY - 1f, labelW, 18f), name, nameStyle);
+                if (!expanded) continue;
                 string sub = (string.IsNullOrEmpty(node.Threat) ? "" : "威胁 " + node.Threat) +
                     (visited ? "" : " · 未探明") +
-                    (node.LocalBodies != null && node.LocalBodies.Length > 0 ? " · 副本 " + node.LocalBodies.Length + " 天体" : "");
+                    (node.LocalBodies != null && node.LocalBodies.Length > 0 ? " · " + node.LocalBodies.Length + " 天体" : "");
                 GUI.Label(new Rect(labelX, labelY + 14f, labelW, 16f), sub, _smallCenterStyle);
             }
         }
@@ -1721,29 +1860,28 @@ namespace StarPawn.Presentation
                 bool selected = mission.Key == _selectedKey;
                 bool hovered = mission.Key == _hoverMissionKey;
                 Color color = mission.Available
-                    ? new Color(0.5f, 0.95f, 0.64f, 1f)
-                    : new Color(0.95f, 0.68f, 0.38f, 1f);
+                    ? Gold : new Color(0.61f, 0.68f, 0.79f);
                 float scale = selected ? 1.32f : hovered ? 1.18f : 1f;
                 DrawGlow(pos, 40f * scale, new Color(color.r, color.g, color.b,
                     selected ? 0.5f : hovered ? 0.45f : 0.24f));
                 if (selected || hovered)
                 {
-                    float pulse = selected ? 1f + 0.06f * (float)System.Math.Sin(Time.time * 3.2f) : 1f;
+                    float pulse = selected ? 1f + 0.06f * (float)System.Math.Sin(Time.unscaledTime * 3.2f) : 1f;
                     DrawRing(pos, 32f * scale * pulse, new Color(color.r, color.g, color.b, selected ? 0.9f : 0.68f));
                 }
                 DrawDiamond(pos, 16f * scale, Color.Lerp(color, Color.white, selected ? 0.35f : 0f));
                 Fill(new Rect(pos.x - 2f * scale, pos.y - 2f * scale, 4f * scale, 4f * scale),
                     new Color(0.04f, 0.06f, 0.11f, 1f));
 
-                if (selected || hovered)
+                if ((selected || hovered) && chart.Contains(pos))
                 {
-                    string label = mission.Title ?? mission.Key;
-                    float labelW = 180f;
+                    string label = (mission.Available ? "" : "锁定 · ") + (mission.Title ?? mission.Key);
+                    float labelW = Mathf.Min(chart.width - 8, 148f);
                     float lx = Mathf.Clamp(pos.x - labelW * 0.5f, chart.x + 4f, chart.x + chart.width - labelW - 4f);
-                    float ly = Mathf.Clamp(pos.y - 38f, chart.y + 6f, chart.y + chart.height - 44f);
+                    float ly = Mathf.Clamp(pos.y + (mission.MarkerOffsetY < 0 ? 20 : -40), chart.y + 6, chart.yMax - 24);
                     Fill(new Rect(lx + 12f, ly, labelW - 24f, 18f), new Color(0.02f, 0.035f, 0.065f, 0.86f));
                     Fill(new Rect(lx + 12f, ly, 2f, 18f), color);
-                    GUI.Label(new Rect(lx, ly + 1f, labelW, 17f), label, _smallCenterStyle);
+                    GUI.Label(new Rect(lx + 14, ly, labelW - 28, 18), label, _centerStyle);
                 }
             }
         }
@@ -1760,8 +1898,8 @@ namespace StarPawn.Presentation
                     if (n.SystemId == _hoverNodeId) { node = n; break; }
             if (mission == null && node == null) return;
 
-            float boxW = Mathf.Min(390f, chart.width - 24f);
-            float boxH = mission != null ? 88f : 104f;
+            float boxW = Mathf.Min(390f, chart.width - BriefWidth(chart.width + 32) - 36);
+            float boxH = mission != null ? 88f : node.PrimaryStar != null ? 126f : 104f;
             var box = new Rect(chart.x + 12f, chart.y + chart.height - boxH - 10f, boxW, boxH);
             Fill(box, new Color(0.018f, 0.03f, 0.058f, 0.92f));
             Fill(new Rect(box.x, box.y, 3f, box.height), _accentColor);
@@ -1778,7 +1916,7 @@ namespace StarPawn.Presentation
             else
             {
                 GUI.Label(new Rect(box.x + 14f, box.y + 8f, box.width - 28f, 20f),
-                    node.Name + "  ·  威胁 " + (node.Threat ?? "-"), _nodeNameStyle);
+                    node.Name + "  ·  " + node.Morphology + "  ·  " + node.Stars.Length + " 颗恒星  ·  威胁 " + (node.Threat ?? "-"), _nodeNameStyle);
                 GUI.Label(new Rect(box.x + 14f, box.y + 28f, box.width - 28f, 40f),
                     node.Description ?? "", _bodyStyle);
                 string local = node.LocalBodies != null && node.LocalBodies.Length > 0
@@ -1788,137 +1926,177 @@ namespace StarPawn.Presentation
                 GUI.Label(new Rect(box.x + 14f, box.y + 72f, box.width - 28f, 18f),
                     "恒星类型 " + (node.StarClass ?? "-") + " · 光照 " + node.Starlight01.ToString("0.00") + " · " + local,
                     _smallStyle);
+                if (node.Lighting.Sources.Count > 0)
+                {
+                    string names = "";
+                    foreach (var star in node.Lighting.Sources)
+                        names += (names.Length == 0 ? "" : " / ") + star.Name;
+                    GUI.Label(new Rect(box.x + 14, box.y + 94, box.width - 28, 22),
+                        $"近星 {names}   ·   合计 {node.Lighting.IrradianceWm2:0} W/m²", _mapCaption);
+                }
             }
         }
 
-        private void DrawMapFooter(StarMapSnapshot map, Rect panel, float footerH)
+        private void DrawMapFooter(StarMapSnapshot map, Rect chart, MapView basis)
         {
-            var footer = new Rect(panel.x + 16f, panel.y + panel.height - footerH + 6f,
-                panel.width - 32f, footerH - 12f);
-            GUI.Label(new Rect(footer.x, footer.y, footer.width * 0.62f, 18f),
-                "● 恒星系    ◆ 任务    ─ 航道    ◎ 当前所在    · 副本局部星群", _smallStyle);
-            GUI.Label(new Rect(footer.x + footer.width * 0.58f, footer.y, footer.width * 0.42f, 18f),
-                "Y 轴投影 · " + map.WorldStarCount + " 星点 · seed " + map.WorldSeed, _rightSmallStyle);
+            float y = chart.yMax + 8;
+            float end = chart.xMax;
+            Fill(new Rect(chart.x, y, chart.width, 36), Glass);
+            if (chart.width >= 560)
+                GUI.Label(new Rect(chart.x + 12, y + 7, chart.width - 330, 22),
+                    "◎ 当前舰队    ◆ 任务    滚轮缩放 · 拖动平移", _mapCaption);
+            if (GUI.Button(new Rect(end - 74, y, 74, 36), "全景", _mapButton))
+            {
+                _mapZoom = 1;
+                _mapFocusValid = false;
+            }
+            if (GUI.Button(new Rect(end - 166, y, 88, 36), "定位舰队", _mapButton))
+            {
+                int index = IndexOf(map, map.CurrentSystemId.ToString());
+                if (index >= 0)
+                {
+                    var n = map.Nodes[index];
+                    _mapZoom = Mathf.Max(2, _mapZoom);
+                    _mapFocusX = basis.UseWorld ? n.WorldX : (n.X - 0.5f) * 100;
+                    _mapFocusZ = basis.UseWorld ? n.WorldZ : (n.Y - 0.5f) * 100;
+                    ClampMapFocus(basis, _mapZoom, ref _mapFocusX, ref _mapFocusZ);
+                    _mapFocusValid = true;
+                }
+            }
+            if (chart.width < 306) return;
+            if (GUI.Button(new Rect(end - 206, y, 36, 36), "+", _mapButton))
+                _mapZoom = Mathf.Min(MaxMapZoom, _mapZoom * 1.18f);
+            if (GUI.Button(new Rect(end - 302, y, 36, 36), "−", _mapButton))
+                _mapZoom = Mathf.Max(1, _mapZoom / 1.18f);
+            GUI.Label(new Rect(end - 266, y, 60, 36), _mapZoom.ToString("0.0") + "x", _centerStyle);
+            ClampMapFocus(basis, _mapZoom, ref _mapFocusX, ref _mapFocusZ);
         }
 
-        // ---- 右侧任务清单与详情 ----
+        private void RevealTarget(StarMapSnapshot map, StarMapMissionView mission, float w, float h)
+        {
+            if (mission == null) return;
+            Rect chart = ChartBounds(w, h);
+            MapView basis = ComputeBaseMapView(map, chart);
+            var view = ApplyMapZoom(basis);
+            var pos = MissionScreenPosition(map, mission, view);
+            Rect visible = chart;
+            visible.xMax = MissionBounds(w, h).x - 12;
+            if (pos.x >= visible.x + 24 && pos.x <= visible.xMax - 24 &&
+                pos.y >= chart.y + 40 && pos.y <= chart.yMax - 40) return;
+
+            // 只平移镜头，保留用户的缩放级别。
+            _mapFocusX = (view.MinX + view.MaxX) * 0.5f + (pos.x - visible.center.x) / view.Scale;
+            _mapFocusZ = (view.MinZ + view.MaxZ) * 0.5f - (pos.y - chart.center.y) / view.Scale;
+            ClampMapFocus(basis, _mapZoom, ref _mapFocusX, ref _mapFocusZ);
+            _mapFocusValid = true;
+        }
 
         private void DrawMissionPanel(StarMapSnapshot map, float w, float h)
         {
-            float leftW = MapPanelWidth(w);
-            float x = 20f + leftW + 16f;
-            var panel = new Rect(x, ContentTop, w - x - 20f, h - ContentTop - 20f);
-            Fill(panel, _panelColor);
-            Fill(new Rect(panel.x, panel.y, panel.width, 1f), new Color(0.28f, 0.48f, 0.66f, 0.55f));
-            Fill(new Rect(panel.x, panel.y, 3f, panel.height), _accentColor);
-
+            if (_missionsCollapsed) return;
+            Rect panel = MissionBounds(w, h);
+            float width = panel.width;
+            Fill(panel, Glass);
+            Fill(new Rect(panel.x, panel.y, width, 1), _lineColor);
+            Fill(new Rect(panel.x, panel.y, 62, 2), Ice);
+            float x = panel.x + 14;
+            float inner = width - 28;
             var selected = SelectedMission(map);
-            int available = 0;
-            if (map.Missions != null)
-                foreach (var mission in map.Missions) if (mission.Available) available++;
-
-            GUI.Label(new Rect(panel.x + 18f, panel.y + 12f, panel.width - 36f, 26f),
-                "任务清单   " + available + " / " + (map.Missions != null ? map.Missions.Length : 0) + " 可接", _sectionStyle);
-            GUI.Label(new Rect(panel.x + 18f, panel.y + 32f, panel.width - 36f, 16f),
-                "点击星图任务标记或右侧卡片选择", _smallStyle);
-
-            float y = panel.y + 56f;
-            if (map.Missions != null)
-            {
-                foreach (var mission in map.Missions)
-                {
-                    var card = new Rect(panel.x + 14f, y, panel.width - 28f, 52f);
-                    bool selectedCard = mission.Key == _selectedKey;
-                    var style = selectedCard ? _cardSelectedStyle : mission.Available ? _cardStyle : _cardLockedStyle;
-                    string text = (selectedCard ? "▶ " : "   ") + mission.Title + "    [" + mission.Category +
-                        " / 难度 " + mission.Difficulty + "]\n   " + MissionStatusLine(mission);
-                    if (GUI.Button(card, text, style)) _selectedKey = mission.Key;
-                    Fill(new Rect(card.x, card.y + 8f, 3f, card.height - 16f),
-                        mission.Available ? _goodColor : new Color(0.6f, 0.48f, 0.34f));
-                    y += 58f;
-                }
-            }
-
-            float detailTop = y + 2f;
-            var detail = new Rect(panel.x + 14f, detailTop, panel.width - 28f,
-                panel.y + panel.height - detailTop - 14f);
-            Fill(detail, _panelDarkColor);
+            GUI.Label(new Rect(x, panel.y + 10, inner, 26), "任务清单", _mapHeading);
             if (selected == null)
             {
-                GUI.Label(new Rect(detail.x + 18f, detail.y + 18f, detail.width - 36f, 24f),
-                    "没有可显示的任务。", _labelStyle);
+                GUI.Label(new Rect(x, panel.y + 54, inner, 28), "暂无任务", _mapCaption);
                 return;
             }
-            // 点击卡片后同一帧就刷新详情，IMGUI 的下一帧再统一重画高亮。
-            DrawMissionDetail(map, detail, SelectedMission(map));
-        }
+            int count = map.Missions.Length;
+            int available = 0;
+            foreach (var m in map.Missions) if (m.Available) available++;
+            GUI.Label(new Rect(x, panel.y + 11, inner, 24), available + " / " + count + " 可接", _rightStyle);
 
-        private void DrawMissionDetail(StarMapSnapshot map, Rect detail, StarMapMissionView mission)
-        {
-            float x = detail.x + 18f;
-            float w = detail.width - 36f;
-            float y = detail.y + 12f;
-
-            // 出发按钮固定在详情右上角：无论下方正文多长都不会和按钮互相挤压。
-            float actionW = 168f;
-            var action = new Rect(detail.x + detail.width - actionW - 16f, y, actionW, 34f);
-            GUI.Label(new Rect(x, y, w - actionW - 12f, 26f), mission.Title, _detailTitleStyle);
-            if (mission.Available)
+            const float stride = 49;
+            float listHeight = Mathf.Min(count * stride, Mathf.Max(stride, (panel.height - 100) * 0.42f));
+            var list = new Rect(x, panel.y + 44, inner, listHeight);
+            float rowWidth = inner - (listHeight < count * stride ? 20 : 0);
+            if (_briefKey != selected.Key)
             {
-                if (GUI.Button(action, "开始任务 · 出发", _primaryStyle))
-                    Controller.StartStarMapMission(mission.Key);
+                _briefScroll = Vector2.zero;
+                _briefKey = selected.Key;
+                float top = System.Array.IndexOf(map.Missions, selected) * stride;
+                _missionScroll.y = Mathf.Clamp(_missionScroll.y, Mathf.Max(0, top + stride - listHeight), top);
+            }
+            _missionScroll = GUI.BeginScrollView(list, _missionScroll, new Rect(0, 0, rowWidth, count * stride));
+            for (int i = 0; i < count; i++)
+            {
+                var m = map.Missions[i];
+                bool active = m.Key == _selectedKey;
+                var row = new Rect(0, i * stride, rowWidth, stride - 4);
+                if (GUI.Button(row, GUIContent.none, active ? _cardSelectedStyle : m.Available ? _cardStyle : _cardLockedStyle))
+                {
+                    _selectedKey = m.Key;
+                    RevealTarget(map, m, w, h);
+                }
+                Fill(new Rect(0, row.y, 3, row.height), active ? Ice : _lineColor);
+                DrawDiamond(new Vector2(16, row.center.y), 9, m.Available ? Gold : Color.gray);
+                GUI.Label(new Rect(30, row.y + 3, rowWidth - 110, 21), m.Title, _sectionStyle);
+                GUI.Label(new Rect(rowWidth - 82, row.y + 3, 74, 20), "难度 " + m.Difficulty, _rightSmallStyle);
+                GUI.Label(new Rect(30, row.y + 23, rowWidth - 38, 19), MissionStatusLine(m), _mapCaption);
+            }
+            GUI.EndScrollView();
+
+            var action = new Rect(x, panel.yMax - 54, inner, 40);
+            var detail = new Rect(x, list.yMax + 10, inner, Mathf.Max(1, action.y - list.yMax - 20));
+            Fill(new Rect(x, list.yMax + 4, inner, 1), _lineColor);
+            DrawMissionDetail(map, detail, selected);
+            if (selected.Available)
+            {
+                if (GUI.Button(action, "开始任务  /  出发", _mapLaunch))
+                    Controller.StartStarMapMission(selected.Key);
             }
             else
             {
-                Fill(action, new Color(0.16f, 0.14f, 0.12f, 1f));
+                Fill(action, _panelAltColor);
                 GUI.Label(action, "任务锁定", _centerStyle);
             }
-            y += 38f;
+        }
 
-            GUI.Label(new Rect(x, y, w, 18f),
-                mission.Category + " · 难度 " + mission.Difficulty + " · 目标 " + NodeName(map, mission.TargetSystemId),
-                _smallStyle);
-            y += 20f;
-
-            if (!string.IsNullOrEmpty(Controller.StarMapMessage))
+        private void DrawMissionDetail(StarMapSnapshot map, Rect area, StarMapMissionView mission)
+        {
+            // 按实际换行高度排版，出发按钮始终留在滚动区外。
+            float width = area.width - 20;
+            float y = 0;
+            void Line(string text, GUIStyle style, float gap, bool draw)
             {
-                GUI.Label(new Rect(x, y, w, 18f), Controller.StarMapMessage, _warnStyle);
-                y += 18f;
+                if (string.IsNullOrEmpty(text)) return;
+                var content = new GUIContent(text);
+                float height = Mathf.Ceil(style.CalcHeight(content, width));
+                if (draw) GUI.Label(new Rect(0, y, width, height), content, style);
+                y += height + gap;
             }
-
-            Fill(new Rect(x, y, w, 1f), _lineColor);
-            y += 8f;
-
-            GUI.Label(new Rect(x, y, w, 18f), "任务目标", _sectionStyle);
-            y += 19f;
-            GUI.Label(new Rect(x, y, w, 36f), mission.Objective ?? "-", _bodyStyle);
-            y += 38f;
-
-            bool compact = detail.height < 300f;
-            bool veryCompact = detail.height < 230f;
-            if (!compact)
-            {
-                GUI.Label(new Rect(x, y, w, 18f), "简报", _sectionStyle);
-                y += 19f;
-                GUI.Label(new Rect(x, y, w, 38f), mission.Summary ?? "-", _bodyStyle);
-                y += 40f;
-            }
-
-            GUI.Label(new Rect(x, y, w, 18f), "条件与奖励", _sectionStyle);
-            y += 19f;
             string requirement = RequirementLine(map, mission);
             if (!mission.Available && !string.IsNullOrEmpty(mission.LockHint))
                 requirement = mission.LockHint + " · " + requirement;
-            GUI.Label(new Rect(x, y, w, 34f), requirement, _bodyStyle);
-            y += 34f;
-
-            if (!veryCompact)
+            string location = mission.Category + "   /   " + NodeName(map, mission.TargetSystemId);
+            string completed = mission.CompletionCount > 0 ? "已执行 " + mission.CompletionCount + " 次" : null;
+            void Brief(bool draw)
             {
-                GUI.Label(new Rect(x, y, w, 18f), "奖励：" + (mission.RewardHint ?? "-"), _labelStyle);
-                y += 18f;
-                if (mission.CompletionCount > 0)
-                    GUI.Label(new Rect(x, y, w, 16f), "该任务已执行 " + mission.CompletionCount + " 次", _smallStyle);
+                y = 0;
+                Line(mission.Title, _mapHeading, 2, draw);
+                Line(location, _mapCaption, 10, draw);
+                Line(Controller.StarMapMessage, _warnStyle, 6, draw);
+                Line("任务目标", _mapCaption, 2, draw);
+                Line(mission.Objective ?? "-", _mapText, 8, draw);
+                Line("任务奖励", _mapCaption, 2, draw);
+                Line(mission.RewardHint ?? "-", _mapText, 8, draw);
+                Line("接取条件", _mapCaption, 2, draw);
+                Line(requirement, _mapText, 6, draw);
+                Line(completed, _mapCaption, 6, draw);
+                Line("简报", _mapCaption, 2, draw);
+                Line(mission.Summary ?? "-", _mapText, 4, draw);
             }
+            Brief(false);
+            _briefScroll = GUI.BeginScrollView(area, _briefScroll, new Rect(0, 0, width, y));
+            Brief(true);
+            GUI.EndScrollView();
         }
 
         private static string RequirementLine(StarMapSnapshot map, StarMapMissionView mission)
@@ -1985,6 +2163,20 @@ namespace StarPawn.Presentation
             Color muted = new Color(0.58f, 0.67f, 0.78f, 1f);
             Color faint = new Color(0.45f, 0.53f, 0.63f, 1f);
 
+            _mapCaption = Clone(GUI.skin.label, 12, new Color(0.52f, 0.76f, 0.88f), TextAnchor.MiddleLeft, false);
+            _mapCaption.clipping = TextClipping.Clip;
+            _mapHeading = Clone(GUI.skin.label, 18, bright, TextAnchor.MiddleLeft, true);
+            _mapHeading.clipping = TextClipping.Clip;
+            _mapText = Clone(GUI.skin.label, 14, bright, TextAnchor.UpperLeft, true);
+            _mapButton = Clone(GUI.skin.button, 13, bright, TextAnchor.MiddleCenter, false);
+            _mapButton.normal.background = Solid(new Color(0.05f, 0.11f, 0.18f, 0.92f));
+            _mapButton.hover.background = Solid(new Color(0.1f, 0.25f, 0.36f));
+            _mapButton.active.background = _accent;
+            _mapLaunch = Clone(GUI.skin.button, 15, Glass, TextAnchor.MiddleCenter, false);
+            _mapLaunch.normal.background = Solid(Ice);
+            _mapLaunch.hover.background = Solid(new Color(0.65f, 0.94f, 1f));
+            _mapLaunch.active.background = _accent;
+
             _titleStyle = Clone(GUI.skin.label, 21, bright, TextAnchor.UpperLeft, false);
             _subtitleStyle = Clone(GUI.skin.label, 11, muted, TextAnchor.UpperLeft, false);
             _sectionStyle = Clone(GUI.skin.label, 13, new Color(0.70f, 0.84f, 0.96f, 1f), TextAnchor.UpperLeft, false);
@@ -2000,9 +2192,9 @@ namespace StarPawn.Presentation
             _nodeNameStyle = Clone(GUI.skin.label, 11, bright, TextAnchor.UpperLeft, false);
             _nodeCurrentStyle = Clone(GUI.skin.label, 11, _accentColor, TextAnchor.UpperLeft, false);
             _nodeDimStyle = Clone(GUI.skin.label, 11, faint, TextAnchor.UpperLeft, false);
-            _nodeNameCenterStyle = Clone(GUI.skin.label, 11, bright, TextAnchor.UpperCenter, false);
-            _nodeCurrentCenterStyle = Clone(GUI.skin.label, 11, _accentColor, TextAnchor.UpperCenter, false);
-            _nodeDimCenterStyle = Clone(GUI.skin.label, 11, faint, TextAnchor.UpperCenter, false);
+            _nodeNameCenterStyle = Clone(GUI.skin.label, 13, bright, TextAnchor.UpperCenter, false);
+            _nodeCurrentCenterStyle = Clone(GUI.skin.label, 13, Ice, TextAnchor.UpperCenter, false);
+            _nodeDimCenterStyle = Clone(GUI.skin.label, 13, muted, TextAnchor.UpperCenter, false);
             _smallCenterStyle = Clone(GUI.skin.label, 10, faint, TextAnchor.UpperCenter, false);
 
             _cardStyle = Clone(GUI.skin.button, 12, bright, TextAnchor.MiddleLeft, false);
@@ -2164,14 +2356,18 @@ namespace StarPawn.Presentation
 
             float spanX = Mathf.Max(1f, maxX - minX);
             float spanZ = Mathf.Max(1f, maxZ - minZ);
-            float pad = Mathf.Max(spanX, spanZ) * 0.32f + 8f;
+            float pad = Mathf.Max(spanX, spanZ) * 0.21f + 8f;
             minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
             float worldW = maxX - minX;
             float worldH = maxZ - minZ;
-            float aspect = chart.width / Mathf.Max(1f, chart.height);
+            // 初始构图给右侧控件留白，但始终在完整视口上投影和拖动。
+            float inset = Mathf.Min(chart.width * 0.48f, BriefWidth(chart.width + 32) + 12);
+            float aspect = (chart.width - inset) / Mathf.Max(1f, chart.height);
             if (worldW / worldH < aspect) worldW = worldH * aspect;
             else worldH = worldW / aspect;
-            float cx = (minX + maxX) * 0.5f;
+            float extra = worldW * inset / (chart.width - inset);
+            worldW += extra;
+            float cx = (minX + maxX + extra) * 0.5f;
             float cz = (minZ + maxZ) * 0.5f;
             return new MapView
             {
@@ -2199,8 +2395,11 @@ namespace StarPawn.Presentation
                 return new Vector2(view.Chart.x + view.Chart.width * 0.5f,
                     view.Chart.y + view.Chart.height * 0.5f);
             var p = NodeScreen(map.Nodes[index], view);
-            return new Vector2(p.x + mission.MarkerOffsetX * view.Chart.width,
-                p.y - mission.MarkerOffsetY * view.Chart.height);
+            // 小窗口下也为恒星和任务保留独立的命中区域。
+            var delta = new Vector2(mission.MarkerOffsetX * view.Chart.width,
+                -mission.MarkerOffsetY * view.Chart.height);
+            if (delta.sqrMagnitude > 0 && delta.sqrMagnitude < 32 * 32) delta = delta.normalized * 32;
+            return p + delta;
         }
 
         private static int IndexOf(StarMapSnapshot map, string systemId)
@@ -2299,231 +2498,31 @@ namespace StarPawn.Presentation
             }
         }
 
-        // ---- 世界星图快照烘焙（固定种子，一次性生成，不随帧变化） ----
-
-        private static Texture2D BuildGalaxyTexture(StarMapSnapshot map, MapView view, int width, int height)
+        // 纯紫色云气，无随机星点。节点、轨道和任务图标全部由前景快照绘制。
+        private static Texture2D BuildNebula(int seed)
         {
-            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            int count = width * height;
-            var r = new float[count];
-            var g = new float[count];
-            var b = new float[count];
-            int seed = map.WorldSeed;
-            float spanX = Mathf.Max(1f, view.MaxX - view.MinX);
-            float spanZ = Mathf.Max(1f, view.MaxZ - view.MinZ);
-            float centerX = (view.MinX + view.MaxX) * 0.5f;
-            float centerZ = (view.MinZ + view.MaxZ) * 0.5f;
-
+            const int width = 512, height = 288;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            var pixels = new Color32[width * height];
+            Color dark = new Color(0.025f, 0.015f, 0.068f);
+            Color violet = new Color(0.26f, 0.105f, 0.42f);
             for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
             {
-                float v = y / (float)Mathf.Max(1, height - 1);
-                for (int x = 0; x < width; x++)
-                {
-                    float u = x / (float)Mathf.Max(1, width - 1);
-                    float n1 = Fbm(seed, u * 2.6f, v * 2.6f, 4);
-                    float n2 = Fbm(seed + 117, u * 5.2f + 3.1f, v * 5.2f + 1.7f, 3);
-                    float n3 = Fbm(seed + 931, u * 1.4f + 9.2f, v * 1.4f + 4.4f, 2);
-                    float bandDist = (float)System.Math.Abs((v - 0.56f) + (u - 0.5f) * 0.33f);
-                    float band = (float)System.Math.Exp(-bandDist * bandDist * 16f);
-                    float cloud = Mathf.Clamp01(n1 * 0.62f + n2 * 0.22f + n3 * 0.16f);
-                    float glow = cloud * cloud * (0.35f + band * 0.65f);
-                    float haze = Mathf.Clamp01(n2 - 0.35f) * band;
-                    float dust = Fbm(seed + 409, u * 3.8f + 5.5f, v * 3.8f + 2.2f, 3);
-                    dust = Mathf.Clamp01((dust - 0.48f) * 3.2f) * (0.35f + band * 0.65f);
-                    float grain = (Hash01(seed + x * 131 + y * 977) - 0.5f) * 0.012f;
-                    int idx = y * width + x;
-                    r[idx] = 0.006f + 0.010f * (1f - v) + glow * 0.047f + haze * 0.082f + n3 * 0.010f - dust * 0.020f + grain;
-                    g[idx] = 0.011f + 0.016f * (1f - v) + glow * 0.038f + haze * 0.028f + n3 * 0.016f - dust * 0.022f + grain;
-                    b[idx] = 0.030f + 0.032f * (1f - v) + glow * 0.068f + haze * 0.045f + n3 * 0.050f - dust * 0.028f + grain;
-
-                    float core = (float)System.Math.Exp(
-                        -((u - 0.54f) * (u - 0.54f) * 12f + (v - 0.52f) * (v - 0.52f) * 12f));
-                    r[idx] += core * 0.035f;
-                    g[idx] += core * 0.026f;
-                    b[idx] += core * 0.014f;
-
-                    float vx = (u - 0.5f) * 2f, vy = (v - 0.5f) * 2f;
-                    float vig = 1f - Mathf.Clamp01((vx * vx + vy * vy) * 0.42f);
-                    r[idx] *= vig; g[idx] *= vig; b[idx] *= vig;
-                }
-            }
-
-            // 任务目标星系作为视觉焦点：星点优先围绕任务点分布，离任务点越远越暗。
-            var focus = new List<Vector2>();
-            if (map.Missions != null && map.Nodes != null)
-            {
-                foreach (var mission in map.Missions)
-                {
-                    int index = IndexOf(map, mission.TargetSystemId);
-                    if (index < 0) continue;
-                    var node = map.Nodes[index];
-                    if (node == null) continue;
-                    float fx = view.UseWorld ? node.WorldX : (node.X - 0.5f) * 100f;
-                    float fz = view.UseWorld ? node.WorldZ : (node.Y - 0.5f) * 100f;
-                    bool duplicate = false;
-                    for (int f = 0; f < focus.Count; f++)
-                        if (Mathf.Abs(focus[f].x - fx) < 0.01f && Mathf.Abs(focus[f].y - fz) < 0.01f)
-                        { duplicate = true; break; }
-                    if (!duplicate) focus.Add(new Vector2(fx, fz));
-                }
-            }
-            if (focus.Count == 0 && map.Nodes != null)
-            {
-                foreach (var node in map.Nodes)
-                {
-                    if (node == null) continue;
-                    focus.Add(new Vector2(
-                        view.UseWorld ? node.WorldX : (node.X - 0.5f) * 100f,
-                        view.UseWorld ? node.WorldZ : (node.Y - 0.5f) * 100f));
-                }
-            }
-            float minSpan = Mathf.Min(spanX, spanZ);
-            float focusSigma = minSpan * 0.16f;
-            float focusSigmaSq2 = Mathf.Max(0.0001f, 2f * focusSigma * focusSigma);
-
-            var rng = new DeterministicRandom(seed ^ 0x6A09E667);
-            int starCount = Mathf.Clamp(Mathf.RoundToInt(map.WorldStarCount * 0.60f), 160, 2400);
-            for (int i = 0; i < starCount; i++)
-            {
-                float wx, wz;
-                int mode = i % 20;
-                if (mode < 11 && focus.Count > 0)
-                {
-                    var anchor = focus[rng.NextInt(0, focus.Count)];
-                    float gx = rng.NextFloat() + rng.NextFloat() + rng.NextFloat() - 1.5f;
-                    float gz = rng.NextFloat() + rng.NextFloat() + rng.NextFloat() - 1.5f;
-                    wx = anchor.x + gx * minSpan * 0.075f;
-                    wz = anchor.y + gz * minSpan * 0.075f;
-                }
-                else if (mode < 15 && map.Nodes != null && map.Nodes.Length > 0)
-                {
-                    var anchor = map.Nodes[rng.NextInt(0, map.Nodes.Length)];
-                    float ax = anchor != null ? (view.UseWorld ? anchor.WorldX : (anchor.X - 0.5f) * 100f) : centerX;
-                    float az = anchor != null ? (view.UseWorld ? anchor.WorldZ : (anchor.Y - 0.5f) * 100f) : centerZ;
-                    float gx = rng.NextFloat() + rng.NextFloat() - 1f;
-                    float gz = rng.NextFloat() + rng.NextFloat() - 1f;
-                    wx = ax + gx * minSpan * 0.055f;
-                    wz = az + gz * minSpan * 0.055f;
-                }
-                else if (mode < 18)
-                {
-                    float t = rng.NextFloat();
-                    wx = view.MinX + t * spanX;
-                    float gauss = (rng.NextFloat() + rng.NextFloat() + rng.NextFloat() - 1.5f) * 1.35f;
-                    wz = centerZ + (wx - centerX) * -0.34f + gauss * spanZ * 0.05f;
-                }
-                else
-                {
-                    wx = view.MinX + rng.NextFloat() * spanX;
-                    wz = view.MinZ + rng.NextFloat() * spanZ;
-                }
-
-                float px = (wx - view.MinX) / spanX * (width - 1);
-                // 纹理像素行 0 在底部：低 Z 放底行，与节点的 WorldToY 方向一致。
-                float py = (wz - view.MinZ) / spanZ * (height - 1);
-                if (px < -8f || px > width + 8f || py < -8f || py > height + 8f) continue;
-
-                float proximity = 0f;
-                for (int f = 0; f < focus.Count; f++)
-                {
-                    float dx = wx - focus[f].x, dz = wz - focus[f].y;
-                    float wgt = (float)System.Math.Exp(-(dx * dx + dz * dz) / focusSigmaSq2);
-                    if (wgt > proximity) proximity = wgt;
-                }
-                float proximityWeight = 0.10f + 0.90f * proximity;
-                if (proximityWeight < 0.12f && rng.NextFloat() < 0.55f) continue;
-
-                float mag = (float)System.Math.Pow(rng.NextFloat(), 2.7f);
-                float brightness = (0.16f + mag * 0.84f) * proximityWeight;
-                if (brightness < 0.045f) continue;
-                float radius = 0.48f + mag * 1.35f * (0.55f + 0.45f * proximityWeight);
-                Color starColor = TemperatureColor(StarTemperature(rng.NextFloat()));
-                SplatStar(r, g, b, width, height, px, py, radius, brightness, starColor);
-            }
-
-            var pixels = new Color32[count];
-            for (int i = 0; i < count; i++)
-            {
-                pixels[i] = new Color32(
-                    (byte)Mathf.RoundToInt(Mathf.Clamp01(r[i]) * 255f),
-                    (byte)Mathf.RoundToInt(Mathf.Clamp01(g[i]) * 255f),
-                    (byte)Mathf.RoundToInt(Mathf.Clamp01(b[i]) * 255f), 255);
+                float u = x / (float)width, v = y / (float)height;
+                float warp = Fbm(seed, u * 3, v * 2, 4) - 0.5f;
+                float cloud = Fbm(seed + 117, u * 6 + warp, v * 4 - warp, 5);
+                float d = v - 0.54f + (u - 0.5f) * 0.56f + warp * 0.65f;
+                float band = Mathf.Exp(-d * d * 14);
+                pixels[y * width + x] = Color.Lerp(dark, violet, (0.15f + band) * cloud * cloud);
             }
             texture.SetPixels32(pixels);
-            texture.Apply();
-            texture.filterMode = FilterMode.Bilinear;
+            texture.Apply(false, true);
             return texture;
-        }
-
-        private static void SplatStar(float[] r, float[] g, float[] b, int width, int height,
-            float px, float py, float radius, float brightness, Color color)
-        {
-            int reach = Mathf.Max(2, Mathf.CeilToInt(radius * (brightness > 0.7f ? 4.2f : 2.0f)));
-            int x0 = Mathf.Max(0, (int)System.Math.Floor(px - reach));
-            int x1 = Mathf.Min(width - 1, (int)System.Math.Ceiling(px + reach));
-            int y0 = Mathf.Max(0, (int)System.Math.Floor(py - reach));
-            int y1 = Mathf.Min(height - 1, (int)System.Math.Ceiling(py + reach));
-            float invCore = 1f / (2f * radius * radius);
-            float halo = radius * 2.4f;
-            float invHalo = 1f / (2f * halo * halo);
-            for (int y = y0; y <= y1; y++)
-            {
-                float dy = y - py;
-                for (int x = x0; x <= x1; x++)
-                {
-                    float dx = x - px;
-                    float d2 = dx * dx + dy * dy;
-                    float core = (float)System.Math.Exp(-d2 * invCore);
-                    float glow = (float)System.Math.Exp(-d2 * invHalo) * 0.22f;
-                    float value = (core + glow) * brightness * 1.35f;
-                    if (value <= 0.001f) continue;
-                    int idx = y * width + x;
-                    r[idx] += color.r * value;
-                    g[idx] += color.g * value;
-                    b[idx] += color.b * value;
-                }
-            }
-            if (brightness <= 0.78f) return;
-            float spike = radius * 5.5f + brightness * 2.5f;
-            float strength = (brightness - 0.78f) * 0.55f;
-            for (int k = 1; k <= (int)spike; k++)
-            {
-                float fall = (float)System.Math.Exp(-(k * k) / (spike * spike * 0.35f)) * strength;
-                AddPixel(r, g, b, width, height, (int)px + k, (int)py, color, fall);
-                AddPixel(r, g, b, width, height, (int)px - k, (int)py, color, fall);
-                AddPixel(r, g, b, width, height, (int)px, (int)py + k, color, fall);
-                AddPixel(r, g, b, width, height, (int)px, (int)py - k, color, fall);
-            }
-        }
-
-        private static void AddPixel(float[] r, float[] g, float[] b, int width, int height,
-            int x, int y, Color c, float value)
-        {
-            if (x < 0 || x >= width || y < 0 || y >= height) return;
-            int idx = y * width + x;
-            r[idx] += c.r * value;
-            g[idx] += c.g * value;
-            b[idx] += c.b * value;
-        }
-
-        private static float StarTemperature(float u)
-        {
-            if (u < 0.10f) return 0.86f + 0.14f * (u / 0.10f);
-            if (u < 0.25f) return 0.64f + 0.22f * ((u - 0.10f) / 0.15f);
-            if (u < 0.48f) return 0.42f + 0.22f * ((u - 0.25f) / 0.23f);
-            if (u < 0.75f) return 0.22f + 0.20f * ((u - 0.48f) / 0.27f);
-            return 0.02f + 0.20f * ((u - 0.75f) / 0.25f);
-        }
-
-        private static Color TemperatureColor(float t)
-        {
-            if (t < 0.25f)
-                return Color.Lerp(new Color(1f, 0.42f, 0.28f, 1f), new Color(1f, 0.72f, 0.45f, 1f), t / 0.25f);
-            if (t < 0.50f)
-                return Color.Lerp(new Color(1f, 0.72f, 0.45f, 1f), new Color(1f, 0.90f, 0.72f, 1f), (t - 0.25f) / 0.25f);
-            if (t < 0.75f)
-                return Color.Lerp(new Color(1f, 0.90f, 0.72f, 1f), new Color(0.96f, 0.98f, 1f, 1f), (t - 0.50f) / 0.25f);
-            return Color.Lerp(new Color(0.90f, 0.95f, 1f, 1f), new Color(0.62f, 0.78f, 1f, 1f), (t - 0.75f) / 0.25f);
         }
 
         private static float Fbm(int seed, float x, float y, int octaves)

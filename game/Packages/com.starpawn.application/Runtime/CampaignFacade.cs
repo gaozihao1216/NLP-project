@@ -155,8 +155,15 @@ namespace StarPawn.Application
             if (spec == null)
                 return LaunchBattle(new[] { new EntityId("enemy.0"), new EntityId("enemy.1"), new EntityId("enemy.2") });
 
-            var system = _s.Navigation.Read().CurrentSystemId;
+            var system = spec.TargetSystemId.IsEmpty ? _s.Navigation.Read().CurrentSystemId : spec.TargetSystemId;
             spec = spec.ForSession(new EntityId("battle." + Guid.NewGuid().ToString("N")), system);
+            var targetNode = FindStarMapNode(system);
+            if (system != _s.DemoScenario.TargetSystemId)
+            {
+                spec.Starlight01 = targetNode?.Starlight01 ?? BattleRules.DefaultStarlight01;
+            }
+            if (targetNode != null)
+                spec.BindStarField(targetNode.PrimaryStar, StellarDistribution.ForBattle(_s.StarMaps.Get(), system.ToString()));
             _s.Combat.Initialize(spec);
             _activeBattleId = spec.BattleId;
             _activeMissionId = spec.MissionId;
@@ -518,6 +525,7 @@ namespace StarPawn.Application
                 MaxAllyFlagships = request.MaxAllyFlagships,
                 RandomSeed = request.RandomSeed, FixedStep = request.FixedStep
             };
+            spec.BindStarField(targetNode?.PrimaryStar, StellarDistribution.ForBattle(_s.StarMaps?.Get(), targetSystem.ToString()));
             var check = BattleRules.ValidateSpec(spec);
             if (!check.Success) throw new InvalidOperationException("生成了非法战斗输入: " + check.Error);
             _activeBattleId = spec.BattleId;
@@ -1106,13 +1114,21 @@ namespace StarPawn.Application
                             });
                     localBodies = bodies.ToArray();
                 }
+                float clusterRadius = StellarDistribution.Radius(definition, node);
+                var catalog = StellarDistribution.Catalog(definition.WorldSeed, node, clusterRadius);
+                var lighting = node.PrimaryStar == null ? StellarLighting.Empty : new StellarLighting(catalog);
                 nodeViews.Add(new StarMapNodeView
                 {
+                    Morphology = StellarDistribution.Morphology(node.SystemId),
+                    ClusterRadiusLightMinutes = clusterRadius,
+                    PrimaryStar = node.PrimaryStar,
+                    Lighting = lighting,
+                    Stars = Array.ConvertAll(catalog, star => new StellarPoint(star)),
                     SystemId = node.SystemId, Name = node.Name, Kind = node.Kind,
                     Description = node.Description, Threat = node.Threat, X = node.X, Y = node.Y,
                     WorldX = node.WorldX, WorldY = node.WorldY, WorldZ = node.WorldZ,
                     StarClass = node.StarClass, BattlefieldId = node.BattlefieldId,
-                    Starlight01 = node.Starlight01, Neighbors = node.Neighbors ?? new string[0],
+                    Starlight01 = lighting.Sources.Count > 0 ? lighting.Light01 : node.Starlight01, Neighbors = node.Neighbors ?? new string[0],
                     IsCurrent = string.Equals(node.SystemId, currentSystem, StringComparison.Ordinal),
                     IsVisited = visited.Contains(node.SystemId),
                     LocalBodies = localBodies

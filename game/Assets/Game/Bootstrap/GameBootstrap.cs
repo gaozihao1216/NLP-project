@@ -47,7 +47,9 @@ namespace StarPawn.Bootstrap
             if (scenario != null) UnityEngine.Debug.Log("[BattleDemo] " + BattleScenarioLoader.Describe(scenario));
 
             INarrativeRuntime narrative = new FakeNarrativeRuntime();
-            IStarMapDefinitionSource starMaps = null;
+            // 沙盒也需要星图数据生成目标星系的三维远景。是否进入剧情由启动器单独决定。
+            IStarMapDefinitionSource starMaps = scenario != null
+                ? new JsonStarMapSource(contentRoot) : null;
             if (useStoryFlow)
             {
                 if (string.IsNullOrEmpty(contentRoot))

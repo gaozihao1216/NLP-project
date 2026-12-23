@@ -8,6 +8,11 @@
 using System;
 using System.Collections.Generic;
 
+namespace UnityEngine.Rendering
+{
+    public enum AmbientMode { Skybox, Trilight, Flat, Custom }
+}
+
 namespace UnityEngine
 {
     // Unity 6 的 UnityEngine 自带 EntityId（Entities 包迁移进核心后新增）。
@@ -23,6 +28,14 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero => default;
+        public float sqrMagnitude => x * x + y * y;
+        public float magnitude => Mathf.Sqrt(sqrMagnitude);
+        public Vector2 normalized => magnitude > 1e-5f ? (1f / magnitude) * this : zero;
+        public static Vector2 operator +(Vector2 a, Vector2 b) => new Vector2(a.x + b.x, a.y + b.y);
+        public static Vector2 operator -(Vector2 a, Vector2 b) => new Vector2(a.x - b.x, a.y - b.y);
+        public static Vector2 operator *(float k, Vector2 v) => new Vector2(k * v.x, k * v.y);
+        public static Vector2 operator *(Vector2 v, float k) => k * v;
     }
 
     public struct Vector3
@@ -166,6 +179,11 @@ namespace UnityEngine
 
     public struct Color32
     {
+        public static implicit operator Color32(Color c)
+        {
+            byte Channel(float v) => (byte)Mathf.RoundToInt(Mathf.Clamp01(v) * 255);
+            return new Color32(Channel(c.r), Channel(c.g), Channel(c.b), Channel(c.a));
+        }
         public byte r, g, b, a;
         public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
     }
@@ -177,7 +195,8 @@ namespace UnityEngine
         {
             this.x = x; this.y = y; this.width = width; this.height = height;
         }
-        public float xMax => x + width;
+        public float xMax { get => x + width; set => width = value - x; }
+        public Vector2 center => new Vector2(x + width * 0.5f, y + height * 0.5f);
         public float yMax => y + height;
         public bool Contains(Vector2 point)
         {
@@ -195,6 +214,9 @@ namespace UnityEngine
         public static int Clamp(int v, int min, int max) => v < min ? min : (v > max ? max : v);
         public static int FloorToInt(float v) => (int)Math.Floor(v);
         public static int CeilToInt(float v) => (int)Math.Ceiling(v);
+        public static float Ceil(float v) => (float)Math.Ceiling(v);
+        public static float Exp(float v) => (float)Math.Exp(v);
+        public static float Atan2(float y, float x) => (float)Math.Atan2(y, x);
         public static int RoundToInt(float v) => (int)Math.Round(v);
         public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
         public static float Min(float a, float b) => a < b ? a : b;
@@ -241,6 +263,7 @@ namespace UnityEngine
 
     public class Object
     {
+        public static T[] FindObjectsByType<T>() where T : Object => Array.Empty<T>();
         public string name { get; set; }
         public static void Destroy(Object obj) { }
         public static void Destroy(Object obj, float t) { }
@@ -385,8 +408,13 @@ namespace UnityEngine
 
     public enum LightType { Point, Directional, Spot }
 
+    public enum LightRenderMode { Auto, ForcePixel, ForceVertex }
+    public enum LightShadows { None, Hard, Soft }
     public class Light : Behaviour
     {
+        public int cullingMask { get; set; } = -1;
+        public LightRenderMode renderMode { get; set; }
+        public LightShadows shadows { get; set; }
         public LightType type { get; set; }
         public Color color { get; set; }
         public float intensity { get; set; }
@@ -447,6 +475,7 @@ namespace UnityEngine
         public Color32[] GetPixels32() { return _pixels ?? new Color32[0]; }
         public void SetPixel(int x, int y, Color color) { }
         public void Apply() { }
+        public void Apply(bool updateMipmaps, bool makeNoLongerReadable) { }
     }
 
     public class Material : Object
@@ -461,6 +490,9 @@ namespace UnityEngine
 
     public static class RenderSettings
     {
+        public static Light sun { get; set; }
+        public static Rendering.AmbientMode ambientMode { get; set; }
+        public static float reflectionIntensity { get; set; }
         public static Material skybox { get; set; }
         public static Color ambientLight { get; set; }
         public static bool fog { get; set; }
@@ -517,8 +549,23 @@ namespace UnityEngine
     }
 
     /// <summary>IMGUI 样式。桩覆盖表现层实际用到的成员（对齐、字号、换行、三种状态）。</summary>
+    public enum ScaleMode { StretchToFill, ScaleAndCrop, ScaleToFit }
+    public enum TextClipping { Overflow, Clip }
+    public struct Matrix4x4 { }
+    public static class GUIUtility
+    {
+        public static void RotateAroundPivot(float angle, Vector2 pivot) { }
+    }
+    public class GUIContent
+    {
+        public static readonly GUIContent none = new GUIContent("");
+        public string text;
+        public GUIContent(string text) { this.text = text; }
+    }
     public class GUIStyle
     {
+        public TextClipping clipping { get; set; }
+        public float CalcHeight(GUIContent content, float width) => fontSize + 4;
         public TextAnchor alignment { get; set; } = TextAnchor.UpperLeft;
         public int fontSize { get; set; } = 12;
         public bool wordWrap { get; set; } = false;
@@ -556,6 +603,12 @@ namespace UnityEngine
 
     public static class GUI
     {
+        public static Matrix4x4 matrix { get; set; }
+        public static bool Button(Rect rect, GUIContent content, GUIStyle style) => false;
+        public static void Label(Rect rect, GUIContent content, GUIStyle style) { }
+        public static void DrawTexture(Rect rect, Texture image, ScaleMode mode) { }
+        public static void DrawTexture(Rect rect, Texture image, ScaleMode mode, bool alphaBlend,
+            float imageAspect, Color color, float borderWidth, float borderRadius) { }
         public static Color color { get; set; } = Color.white;
         public static Color backgroundColor { get; set; } = Color.white;
         public static GUISkin skin { get; set; } = new GUISkin();

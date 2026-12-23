@@ -123,6 +123,92 @@ namespace StarPawn.Presentation
         private bool _usesModel;
         private bool _hasPosition;
 
+        // 视觉包络（舰体坐标 km）：引擎尾焰 / RCS 喷口 / 蓄力炮口的落点都从这里取，Prefab 与灰盒通用。
+        // Build 时舰体位于原点且无旋转（GetOrCreateShip 刚创建），世界包围盒即舰体坐标。
+        public Color AccentColor => _baseColor;
+        public Vector3 TailLocal { get; private set; }
+        public Vector3 NoseLocal { get; private set; }
+        public Vector3 BodyCenterLocal { get; private set; }
+        public float EngineSpan { get; private set; }
+        public float BodyHalfWidth { get; private set; }
+        public float BodyHalfHeight { get; private set; }
+        public float VisualLength { get; private set; }
+
+        // 模型挂点（HP_Engine_Main_L/R、HP_Muzzle_Fore_L/R）是建模侧定的真实喷口/炮口位置，
+        // 有挂点时尾焰从挂点出；灰盒或旧 Prefab 没挂点时退回包围盒推算。
+        public bool UsesModelAnchors { get; private set; }
+        public Vector3 EngineLocalL { get; private set; }
+        public Vector3 EngineLocalR { get; private set; }
+        public Vector3 RetroLocalL { get; private set; }
+        public Vector3 RetroLocalR { get; private set; }
+        public float EngineSpacing { get; private set; }
+
+        private Transform FindAnchor(string baseName)
+        {
+            Transform[] all = GetComponentsInChildren<Transform>(true);
+            string prefixed = "HP_" + baseName;
+            for (int i = 0; i < all.Length; i++)
+            {
+                string n = all[i].name;
+                if (n == prefixed || n == baseName) return all[i];
+            }
+            return null;
+        }
+
+        private void ComputeVisualGeometry()
+        {
+            Renderer[] rs = GetComponentsInChildren<Renderer>(true);
+            bool has = false;
+            Bounds b = new Bounds(Vector3.zero, FlagshipBodyScale * _visualScale);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                if (rs[i] == null) continue;
+                Bounds rb = rs[i].bounds;
+                if (!has) { b = rb; has = true; }
+                else b.Encapsulate(rb);
+            }
+            Vector3 size = b.size;
+            Vector3 center = b.center;
+            VisualLength = Mathf.Max(0.05f, size.z);
+            BodyHalfWidth = Mathf.Max(0.01f, size.x * 0.5f);
+            BodyHalfHeight = Mathf.Max(0.01f, size.y * 0.5f);
+            BodyCenterLocal = center;
+            TailLocal = new Vector3(center.x, center.y, b.min.z + size.z * 0.02f);
+            NoseLocal = new Vector3(center.x, center.y, b.max.z - size.z * 0.02f);
+            EngineSpan = Mathf.Max(0.01f, size.x * 0.22f);
+
+            // Build 时本组件在原点、无旋转且模型根局部缩放已设好，InverseTransformPoint 即舰体坐标。
+            Transform el = FindAnchor("Engine_Main_L");
+            Transform er = FindAnchor("Engine_Main_R");
+            if (el != null && er != null)
+            {
+                EngineLocalL = transform.InverseTransformPoint(el.position);
+                EngineLocalR = transform.InverseTransformPoint(er.position);
+                EngineSpacing = Mathf.Max(0.05f, Vector3.Distance(EngineLocalL, EngineLocalR));
+                UsesModelAnchors = true;
+            }
+            else
+            {
+                EngineLocalL = TailLocal + new Vector3(-EngineSpan, 0f, 0f);
+                EngineLocalR = TailLocal + new Vector3(EngineSpan, 0f, 0f);
+                EngineSpacing = Mathf.Max(0.05f, EngineSpan * 2f);
+                UsesModelAnchors = false;
+            }
+
+            Transform ml = FindAnchor("Muzzle_Fore_L");
+            Transform mr = FindAnchor("Muzzle_Fore_R");
+            if (ml != null && mr != null)
+            {
+                RetroLocalL = transform.InverseTransformPoint(ml.position);
+                RetroLocalR = transform.InverseTransformPoint(mr.position);
+            }
+            else
+            {
+                RetroLocalL = NoseLocal + new Vector3(-EngineSpan * 0.7f, 0f, 0f);
+                RetroLocalR = NoseLocal + new Vector3(EngineSpan * 0.7f, 0f, 0f);
+            }
+        }
+
         // 护航舰换位过渡：局部坐标（主舰共动系）三阶段插值，2.5 s 后回到跟随快照。
         private bool _slotActive;
         private float _slotElapsed;
@@ -150,6 +236,7 @@ namespace StarPawn.Presentation
                 model.transform.localScale = Vector3.one * _visualScale;
                 _body = model.transform;
                 foreach (Collider c in model.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+                ComputeVisualGeometry();
                 return; // 模型自带炮塔/舰首细节，不再叠加灰盒舰首标
             }
 
@@ -169,6 +256,7 @@ namespace StarPawn.Presentation
             nose.transform.localScale = new Vector3(0.3f, 0.3f, 0.9f) * _visualScale;
             SetColor(nose, new Color(1f, 0.85f, 0.3f));
             DisableCollider(nose);
+            ComputeVisualGeometry();
         }
 
         /// <summary>开始一次换位过渡。坐标来自 Fleet 的换位计划，属于主舰共动系。</summary>

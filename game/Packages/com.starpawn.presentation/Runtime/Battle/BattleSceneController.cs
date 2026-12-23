@@ -380,7 +380,7 @@ namespace StarPawn.Presentation
 
             Snapshot = _facade.ReadBattleSnapshot();
             InputState.BindSnapshot(_facade, Snapshot);
-            _registry.HandleEvents(_facade.DrainBattleEvents());
+            _registry.HandleEvents(_facade.DrainBattleEvents(), Snapshot);
             _registry.HandleEscortReassignments(_facade.DrainEscortReassignments());
         }
 

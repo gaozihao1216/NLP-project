@@ -69,6 +69,12 @@ namespace StarPawn.Presentation
                     ShipView view = GetOrCreateShip(s);
                     view.gameObject.SetActive(true);
                     view.Sync(s, flagship);
+                    if (Fx != null)
+                    {
+                        Fx.SyncEngine(s, view);
+                        Fx.SyncCharge(s, view);
+                        Fx.SyncSpeedDust(s, view);
+                    }
                 }
             }
 
@@ -101,6 +107,7 @@ namespace StarPawn.Presentation
                     view.Sync(p);
                 }
             }
+            if (Fx != null) Fx.SyncProjectiles(snap.Projectiles);
 
             // 快照里消失的弹丸 = 已命中或超时，销毁视觉。
             List<EntityId> dead = new List<EntityId>();
@@ -152,7 +159,11 @@ namespace StarPawn.Presentation
             }
         }
 
-        public void HandleEvents(BattleEvent[] events)
+        /// <summary>
+        /// 消费本 tick 的战斗事件。snap 传 StepBattle 之后的最新快照（可为 null，退回上一帧缓存）：
+        /// 护盾命中判定要读「这一击结算后」的 ShieldBroken / FaceDr / Energy01，缓存快照晚一拍会误判。
+        /// </summary>
+        public void HandleEvents(BattleEvent[] events, BattleSnapshot snap = null)
         {
             if (events == null || Fx == null) return;
 
@@ -164,38 +175,140 @@ namespace StarPawn.Presentation
                     case "Fire":
                         if (e.Shot != null)
                         {
+                            Vector3 origin = SimMath.ToWorld(e.Shot.Origin);
                             if (e.Shot.Kind == WeaponKind.Beam && e.Shot.ImpactPoint.HasValue)
-                                Fx.Beam(SimMath.ToWorld(e.Shot.Origin), SimMath.ToWorld(e.Shot.ImpactPoint.Value));
+                            {
+                                Fx.Beam(origin, SimMath.ToWorld(e.Shot.ImpactPoint.Value));
+                            }
                             else
-                                Fx.Flash(SimMath.ToWorld(e.Shot.Origin),
-                                    new Color(1f, 0.9f, 0.45f), 0.55f, 0.12f);
+                            {
+                                // 炮口焰按弹种分色：实弹暖黄、制导橙红、热标记青绿。
+                                Color fireColor = e.Shot.Kind == WeaponKind.Missile
+                                    ? new Color(1f, 0.55f, 0.25f)
+                                    : (e.Shot.Kind == WeaponKind.HeatMarker
+                                        ? new Color(0.55f, 1f, 0.75f)
+                                        : new Color(1f, 0.88f, 0.5f));
+                                Fx.MuzzleFlash(origin, SimMath.ToWorldDir(e.Shot.Direction), fireColor, 0.62f, 0.12f);
+                            }
                         }
                         break;
 
                     case "Hit":
-                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.2f)),
-                            new Color(1f, 0.75f, 0.25f), 1.1f);
+                    {
+                        Vector3 hitPos = e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOfIn(snap, e.TargetId, 1.2f);
+                        ShipSnapshot target = FindShip(snap, e.TargetId);
+                        if (TryShieldFace(target, hitPos, out Vector3 normal, out float faceDr))
+                        {
+                            // 护盾接住这一击：着弹面冷青涟漪（亮度随该面 DR），不冒暖色火花。
+                            ShipView tv = TryGetShipView(e.TargetId);
+                            float sz = tv != null ? Mathf.Clamp(tv.VisualLength * 0.35f, 0.8f, 3.2f) : 1.8f;
+                            Fx.ShieldHit(hitPos, normal, faceDr, sz);
+                        }
+                        else
+                        {
+                            Fx.Flash(hitPos, new Color(1f, 0.72f, 0.28f), 1.1f, 0.24f);
+                            Fx.Sparks(hitPos, Vector3.zero, new Color(1f, 0.78f, 0.42f, 1f), 7, 2.2f, 0.1f, 0.3f);
+                        }
                         break;
+                    }
 
                     case "Critical":
-                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.4f)),
-                            new Color(1f, 0.45f, 0.15f), 1.8f, 0.3f);
+                    {
+                        Vector3 hitPos = e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOfIn(snap, e.TargetId, 1.4f);
+                        Fx.Flash(hitPos, new Color(1f, 0.45f, 0.15f), 1.8f, 0.3f);
+                        Fx.Sparks(hitPos, Vector3.zero, new Color(1f, 0.6f, 0.25f, 1f), 12, 3f, 0.12f, 0.36f);
                         break;
+                    }
 
                     case "Ricochet":
-                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.0f)),
-                            new Color(0.85f, 0.9f, 1f), 0.6f, 0.15f);
+                    {
+                        Vector3 hitPos = e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOfIn(snap, e.TargetId, 1.0f);
+                        Fx.Flash(hitPos, new Color(0.85f, 0.9f, 1f), 0.6f, 0.15f);
                         break;
+                    }
 
                     case "Destroyed":
-                        Fx.Flash((e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOf(e.TargetId, 1.5f)),
-                            new Color(1f, 0.5f, 0.2f), 3.5f, 0.5f);
+                    {
+                        Vector3 pos = e.HitPosition.HasValue ? SimMath.ToWorld(e.HitPosition.Value) : PositionOfIn(snap, e.TargetId, 1.5f);
+                        Fx.Explosion(pos, new Color(1f, 0.5f, 0.2f), 3.2f, 0.55f);
                         break;
+                    }
+
+                    case "ShieldBroken":
+                    {
+                        Vector3 pos = PositionOfIn(snap, e.TargetId, 2f);
+                        Fx.ShieldBreak(pos, ShieldFxSize(e.TargetId));
+                        break;
+                    }
+
+                    case "ShieldRestored":
+                    {
+                        Vector3 pos = PositionOfIn(snap, e.TargetId, 2f);
+                        Fx.ShieldRestore(pos, ShieldFxSize(e.TargetId));
+                        break;
+                    }
 
                     default:
-                        break; // PowerLow / LockLost / NotReady 等：灰盒阶段不做成特效
+                        break; // PowerLow / LockLost / NotReady 等：暂不做成特效
                 }
             }
+        }
+
+        /// <summary>护盾类特效的尺寸：按舰体视觉长度取，找不到 View 时给 2.4 km 兜底。</summary>
+        private float ShieldFxSize(EntityId id)
+        {
+            ShipView v = TryGetShipView(id);
+            return v != null ? Mathf.Max(1.2f, v.VisualLength * 0.55f) : 2.4f;
+        }
+
+        /// <summary>从最新快照里找舰船；没传快照时退回上一帧缓存。</summary>
+        private ShipSnapshot FindShip(BattleSnapshot snap, EntityId id)
+        {
+            if (snap != null && snap.Ships != null)
+            {
+                for (int i = 0; i < snap.Ships.Length; i++)
+                    if (snap.Ships[i].ShipId.Equals(id)) return snap.Ships[i];
+                return null;
+            }
+            ShipSnapshot s;
+            return _lastShips.TryGetValue(id, out s) ? s : null;
+        }
+
+        /// <summary>
+        /// 判定这一击是否被护盾接住。契约里的 Hit 事件还没带护盾字段（ShieldAbsorbed / Face 等），
+        /// 先用快照推：来向 = 舰心→着弹点，转舰体坐标判正/侧/后三面，读该面「有效 DR」。
+        /// EffectiveDr 在破盾 / 无盾时为 0，能源见底时结算侧会把 DR 削到 0——这两种走装甲命中分支。
+        /// 局限：读的是这一击结算后的快照，同 tick 里刚把盾打空的那一发已是 ShieldBroken，会走装甲分支
+        /// （破盾本身另有 ShieldBroken 事件播全舰破盾）；无法区分「盾全挡」与「盾挡一部分、其余入舰体」，
+        /// 后者只画护盾涟漪、不叠装甲火花。要做到逐发精确，需要 A 在 Hit 事件补结构化的
+        /// ShieldAbsorbed / HullPassed / Face。
+        /// </summary>
+        private static bool TryShieldFace(ShipSnapshot target, Vector3 hitPos, out Vector3 normal, out float faceDr)
+        {
+            normal = Vector3.forward;
+            faceDr = 0f;
+            if (target == null || !target.HasShield || target.ShieldBroken) return false;
+            if (target.Energy01 <= 0.001f) return false;
+
+            Vector3 shipPos = SimMath.ToWorld(target.X, target.Y, target.Z);
+            Vector3 d = hitPos - shipPos;
+            float len = d.magnitude;
+            if (len < 1e-4f) return false;
+            d = d / len;
+            normal = d;
+
+            Quaternion inv = Quaternion.Inverse(Quaternion.Euler(target.Pitch, target.Yaw, target.Roll));
+            float cos = (inv * d).z;
+            faceDr = cos >= 0.70710678f ? target.FaceDrFront
+                : (cos <= -0.70710678f ? target.FaceDrRear : target.FaceDrSide);
+            return faceDr > 0.01f;
+        }
+
+        private Vector3 PositionOfIn(BattleSnapshot snap, EntityId id, float fallbackScaleHint)
+        {
+            ShipSnapshot s = FindShip(snap, id);
+            if (s != null) return SimMath.ToWorld(s.X, s.Y, s.Z);
+            return PositionOf(id, fallbackScaleHint);
         }
 
         /// <summary>事件目标的位置（供特效落点）。找不到实体时返回原点并给出最大可见尺寸提示。</summary>

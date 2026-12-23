@@ -10,6 +10,13 @@ using System.Collections.Generic;
 
 namespace UnityEngine
 {
+    // Unity 6 的 UnityEngine 自带 EntityId（Entities 包迁移进核心后新增）。
+    // 桩里补上它，才能复现「using UnityEngine + StarPawn.Foundation 同时引入 EntityId 会 CS0104」——
+    // 2026-12-22 实际踩过：BuildCheck 通过但 Unity 报歧义。
+    public struct EntityId
+    {
+    }
+
     // ---- 数学 ----
 
     public struct Vector2
@@ -27,6 +34,9 @@ namespace UnityEngine
         public static Vector3 one => new Vector3(1f, 1f, 1f);
         public static Vector3 up => new Vector3(0f, 1f, 0f);
         public static Vector3 forward => new Vector3(0f, 0f, 1f);
+        public static Vector3 back => new Vector3(0f, 0f, -1f);
+        public static Vector3 right => new Vector3(1f, 0f, 0f);
+        public static Vector3 left => new Vector3(-1f, 0f, 0f);
 
         public float magnitude => (float)Math.Sqrt(x * x + y * y + z * z);
         public float sqrMagnitude => x * x + y * y + z * z;
@@ -52,6 +62,17 @@ namespace UnityEngine
         public static Vector3 operator *(Vector3 a, float d) => new Vector3(a.x * d, a.y * d, a.z * d);
         public static Vector3 operator *(float d, Vector3 a) => a * d;
         public static Vector3 operator /(Vector3 a, float d) => new Vector3(a.x / d, a.y / d, a.z / d);
+    }
+
+    public struct Bounds
+    {
+        public Vector3 center { get; set; }
+        public Vector3 size { get; set; }
+        public Vector3 extents => size * 0.5f;
+        public Vector3 min => center - extents;
+        public Vector3 max => center + extents;
+        public Bounds(Vector3 center, Vector3 size) { this.center = center; this.size = size; }
+        public void Encapsulate(Bounds other) { }
     }
 
     public struct Quaternion
@@ -84,6 +105,11 @@ namespace UnityEngine
             if (axis.sqrMagnitude < 1e-8f) axis = Vector3.up;
             float angle = (float)Math.Acos(Math.Min(1f, Math.Max(-1f, d))) * 57.29578f;
             return AngleAxis(angle, axis);
+        }
+
+        public static Quaternion Inverse(Quaternion q)
+        {
+            return new Quaternion { x = -q.x, y = -q.y, z = -q.z, w = q.w };
         }
 
         public static Quaternion AngleAxis(float degrees, Vector3 axis)
@@ -297,10 +323,14 @@ namespace UnityEngine
         public Vector3 localScale { get; set; }
         public Transform parent { get; internal set; }
         public Vector3 forward => rotation * Vector3.forward;
+        public Vector3 right => rotation * new Vector3(1f, 0f, 0f);
+        public Vector3 up => rotation * new Vector3(0f, 1f, 0f);
 
         public void SetParent(Transform parent, bool worldPositionStays) { this.parent = parent; }
         public void SetParent(Transform parent) { this.parent = parent; }
         public void LookAt(Vector3 worldPosition) { }
+        public Vector3 InverseTransformPoint(Vector3 position) => position - this.position;
+        public Vector3 TransformPoint(Vector3 position) => position + this.position;
         public int childCount => 0;
         public Transform GetChild(int index) => null;
     }
@@ -309,15 +339,34 @@ namespace UnityEngine
 
     public class Renderer : Component
     {
+        public bool enabled { get; set; } = true;
         public Material material { get; set; }
         public Material sharedMaterial { get; set; }
+        public Bounds bounds { get; set; }
     }
 
     public class MeshRenderer : Renderer { }
 
+    // 动态网格：BattleFx 每帧重建加色四边形用（签名对齐 Unity 2021.3 / 6）。
+    public class Mesh : Object
+    {
+        public void Clear() { }
+        public void MarkDynamic() { }
+        public void SetVertices(List<Vector3> inVertices) { }
+        public void SetUVs(int channel, List<Vector2> uvs) { }
+        public void SetColors(List<Color> inColors) { }
+        public void SetTriangles(List<int> triangles, int submesh) { }
+        public void RecalculateBounds() { }
+    }
+
+    public class MeshFilter : Component
+    {
+        public Mesh mesh { get; set; }
+        public Mesh sharedMesh { get; set; }
+    }
+
     public class LineRenderer : Renderer
     {
-        public bool enabled { get; set; }
         public bool useWorldSpace { get; set; }
         public bool loop { get; set; }
         public float widthMultiplier { get; set; }
@@ -366,7 +415,7 @@ namespace UnityEngine
         public Vector3 direction;
     }
 
-    public class Shader
+    public class Shader : Object
     {
         public static Shader Find(string name) => null;
     }
@@ -403,6 +452,7 @@ namespace UnityEngine
         public Texture mainTexture { get; set; }
         public void SetColor(string name, Color value) { }
         public void SetFloat(string name, float value) { }
+        public void SetTexture(string name, Texture value) { }
     }
 
     public static class RenderSettings
